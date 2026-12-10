@@ -1619,6 +1619,14 @@ body,
   font-size: 12px;
 }
 
+/* What answered a reply through a route: under its text, quiet. */
+.chat-served-by {
+  align-self: flex-start;
+  margin: -4px 0 0 4px;
+  color: var(--bx-text-3);
+  font-size: 11px;
+}
+
 .chat-approval {
   display: flex;
   flex-wrap: wrap;

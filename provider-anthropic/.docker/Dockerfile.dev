@@ -1,0 +1,44 @@
+# Development image: Rust toolchain + Node, sources are bind-mounted at runtime.
+FROM node:24-trixie-slim AS node
+
+FROM rust:1-trixie
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+# Keep in sync with packageManager in the repo root package.json.
+ARG PNPM_VERSION=10.30.3
+RUN npm install -g pnpm@${PNPM_VERSION}
+
+RUN rustup component add rustfmt clippy \
+ && cargo install --locked watchexec-cli \
+ && rm -rf /usr/local/cargo/registry/*
+
+# Run as a user matching the host so files written to bind mounts keep host ownership.
+# /data stands in for the data dir the system mounts into an installed package. It's a volume in
+# dev, which takes its owner from here.
+ARG UID=1000
+ARG GID=1000
+RUN groupadd -g "${GID}" dev \
+ && useradd -m -u "${UID}" -g "${GID}" -s /bin/bash dev \
+ && mkdir -p /app/node_modules /app/ui-kit/node_modules /app/provider-anthropic/frontend/node_modules \
+    /home/dev/.local/share/pnpm /home/dev/target /usr/local/cargo/registry /data \
+ && chown -R dev:dev /app /home/dev /usr/local/cargo /data
+
+COPY --chmod=755 dev-entrypoint.sh /usr/local/bin/dev-entrypoint.sh
+
+# Vite serves on 8080 (the manifest's port) and proxies api/ to the backend on 3000.
+# The pnpm store is pinned to its volume; otherwise pnpm puts it next to the project, i.e. in the repo.
+ENV CARGO_TARGET_DIR=/home/dev/target \
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
+    NPM_CONFIG_STORE_DIR=/home/dev/.local/share/pnpm/store \
+    LISTEN_ADDR=127.0.0.1:3000 \
+    BACKEND_URL=http://127.0.0.1:3000 \
+    FRONTEND_PORT=8080
+
+USER dev
+WORKDIR /app
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/dev-entrypoint.sh"]

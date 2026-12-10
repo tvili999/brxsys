@@ -120,12 +120,9 @@ pub async fn answer(
     tx: mpsc::Sender<Event>,
 ) {
     let Some(token) = account.token() else {
-        let message = "Claude Code isn't signed in: add a token in its settings".into();
+        let message = "Claude Code isn't signed in: add a token in its settings";
         let _ = tx
-            .send(Event::Error {
-                message,
-                retryable: false,
-            })
+            .send(Event::error(message, false))
             .await;
         return;
     };
@@ -196,10 +193,7 @@ pub async fn answer(
                 Ok(started) => process = Some(started),
                 Err(message) => {
                     let _ = tx
-                        .send(Event::Error {
-                            message,
-                            retryable: true,
-                        })
+                        .send(Event::error(message, true))
                         .await;
                 }
             }
@@ -242,7 +236,11 @@ pub async fn answer(
         }
         Outcome::Failed { message, retryable } => {
             tracing::warn!(%message, "claude failed");
-            let _ = tx.send(Event::Error { message, retryable }).await;
+            let _ = tx.send(Event::error(message, retryable)).await;
+        }
+        Outcome::Limited { message, resets_at } => {
+            tracing::warn!(%message, resets_at, "the account's usage limit is reached");
+            let _ = tx.send(Event::usage_limit(message, resets_at)).await;
         }
         Outcome::CallerLeft => {}
     }
@@ -282,6 +280,12 @@ enum Outcome {
     Failed {
         message: String,
         retryable: bool,
+    },
+    /// The account's usage limit is reached: Claude Code's words, and when it resets (Unix
+    /// seconds) if it said.
+    Limited {
+        message: String,
+        resets_at: Option<u64>,
     },
     CallerLeft,
 }
@@ -475,7 +479,17 @@ struct Parser {
     tool_uses: usize,
     stop_reason: Option<String>,
     usage: Usage,
+    /// This answer's `rate_limit_event` that said a limit refused it: its `rate_limit_info`.
+    rejected: Option<Value>,
 }
+
+/// Words of Claude Code's usage-limit messages, for a failed result that doesn't name its kind.
+const LIMIT_WORDS: [&str; 4] = [
+    "usage limit",
+    "limit reached",
+    "hit your limit",
+    "hit your session limit",
+];
 
 impl Parser {
     /// The events of a line, and how the answer ended if it did.
@@ -483,9 +497,34 @@ impl Parser {
         match message["type"].as_str() {
             Some("stream_event") => self.stream_event(&message["event"]),
             Some("assistant") => (self.assistant(&message["message"], &message["error"]), None),
+            Some("rate_limit_event") => {
+                let info = &message["rate_limit_info"];
+                if info["status"] == "rejected" {
+                    self.rejected = Some(info.clone());
+                }
+                (Vec::new(), None)
+            }
             Some("result") => self.finish(message),
             _ => (Vec::new(), None),
         }
+    }
+
+    /// Whether a failed result is the account's usage limit, and when it resets (Unix seconds) if
+    /// it says. Claude Code types it (`api_error`), and says it in a `rate_limit_event` before the
+    /// result; the words on a 429 are the last resort. A 429 without them is a capacity problem,
+    /// not a limit.
+    fn usage_limit(&self, result: &Value) -> Option<Option<u64>> {
+        let typed = result["api_error"] == "usage_limit_reached";
+        let text = result["result"].as_str().unwrap_or_default().to_lowercase();
+        let worded = result["api_error_status"].as_u64() == Some(429)
+            && LIMIT_WORDS.iter().any(|words| text.contains(words));
+        if !(typed || worded || self.rejected.is_some()) {
+            return None;
+        }
+        let resets_at = result["api_error_params"]["rate_limit_info"]["resetsAt"]
+            .as_f64()
+            .or_else(|| self.rejected.as_ref()?["resetsAt"].as_f64());
+        Some(resets_at.map(unix_seconds))
     }
 
     fn stream_event(&mut self, event: &Value) -> (Vec<Event>, Option<Outcome>) {
@@ -559,6 +598,7 @@ impl Parser {
             Some("message_stop")
                 if self.stop_reason.as_deref() == Some("tool_use") && self.tool_uses > 0 =>
             {
+                self.rejected = None;
                 let events = vec![
                     Event::Usage(self.usage),
                     Event::Stop {
@@ -596,12 +636,18 @@ impl Parser {
     }
 
     fn finish(&mut self, result: &Value) -> (Vec<Event>, Option<Outcome>) {
+        let limit = self.usage_limit(result);
+        // It's this answer's only: the parser lives on with the process.
+        self.rejected = None;
         if result["is_error"].as_bool().unwrap_or(false) {
             let message = result["result"]
                 .as_str()
                 .filter(|message| !message.is_empty())
                 .unwrap_or("Claude Code failed")
                 .to_owned();
+            if let Some(resets_at) = limit {
+                return (Vec::new(), Some(Outcome::Limited { message, resets_at }));
+            }
             // A refused sign-in won't get better by trying again.
             let status = result["api_error_status"].as_u64();
             let retryable = !matches!(status, Some(401 | 403));
@@ -618,6 +664,15 @@ impl Parser {
         };
         let events = vec![Event::Usage(self.usage), Event::Stop { reason }];
         (events, Some(Outcome::Done))
+    }
+}
+
+/// A reset time as Unix seconds: Claude Code gives seconds, but milliseconds are taken too.
+fn unix_seconds(at: f64) -> u64 {
+    if at > 1e12 {
+        (at / 1000.0) as u64
+    } else {
+        at as u64
     }
 }
 
@@ -858,6 +913,60 @@ mod tests {
             end,
             Some(Outcome::Failed { ref message, retryable: false }) if message == error
         ));
+    }
+
+    #[test]
+    fn tells_usage_limits_from_other_errors() {
+        // Typed, with the reset time in the result.
+        let mut parser = Parser::default();
+        let (_, end) = parser.feed(&json!({"type": "result", "is_error": true, "result": "You've hit your limit · resets 7pm", "api_error_status": 429, "api_error": "usage_limit_reached", "api_error_params": {"rate_limit_info": {"status": "rejected", "resetsAt": 1_765_390_800, "rateLimitType": "five_hour"}}}));
+        assert!(matches!(
+            end,
+            Some(Outcome::Limited { ref message, resets_at: Some(1_765_390_800) }) if message.starts_with("You've hit")
+        ));
+
+        // From a rejected rate_limit_event (in ms), with an untyped result.
+        let mut parser = Parser::default();
+        parser.feed(&json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1_765_390_800_000u64}}));
+        let (_, end) = parser.feed(&json!({"type": "result", "is_error": true, "result": "x"}));
+        assert!(matches!(
+            end,
+            Some(Outcome::Limited {
+                resets_at: Some(1_765_390_800),
+                ..
+            })
+        ));
+
+        // Worded only, no reset time.
+        let mut parser = Parser::default();
+        let (_, end) = parser.feed(&json!({"type": "result", "is_error": true, "result": "Claude AI usage limit reached", "api_error_status": 429}));
+        assert!(matches!(
+            end,
+            Some(Outcome::Limited {
+                resets_at: None,
+                ..
+            })
+        ));
+
+        // A capacity 429 isn't a usage limit.
+        let mut parser = Parser::default();
+        let (_, end) = parser.feed(&json!({"type": "result", "is_error": true, "result": "API Error: Request rejected (429) · this may be a temporary capacity issue.", "api_error_status": 429}));
+        assert!(matches!(
+            end,
+            Some(Outcome::Failed {
+                retryable: true,
+                ..
+            })
+        ));
+
+        // A warning that let the answer through counts for nothing, then or later.
+        let mut parser = Parser::default();
+        parser.feed(&json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning"}}));
+        parser.feed(&json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"}}));
+        let (_, end) = parser.feed(&json!({"type": "result", "is_error": false}));
+        assert!(matches!(end, Some(Outcome::Done)));
+        let (_, end) = parser.feed(&json!({"type": "result", "is_error": true, "result": "boom"}));
+        assert!(matches!(end, Some(Outcome::Failed { .. })));
     }
 
     fn message(role: Role, content: Value) -> Message {

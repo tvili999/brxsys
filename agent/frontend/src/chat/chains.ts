@@ -1,4 +1,4 @@
-import type { ContentBlock, FileBlock, Message, ThinkingBlock, ToolUseBlock } from '../api'
+import type { ContentBlock, FileBlock, Message, ServedBy, ThinkingBlock, ToolUseBlock } from '../api'
 
 /** Blocks said in one place: a stored message, or the reply as it comes. */
 export type Source = {
@@ -10,6 +10,8 @@ export type Source = {
   running: boolean
   /** The reply, still coming: its last text ends in a caret, or there are dots before its first block. */
   writing?: boolean
+  /** What answered a stored reply. */
+  servedBy?: ServedBy
 }
 
 /** A block of a chain: one of its calls, or reasoning between them. */
@@ -34,6 +36,8 @@ export type Piece = (
       writing: boolean
       /** How many of its message's texts a compaction kept for the run that answered them. */
       kept: number
+      /** What answered the reply, on its last text that shows. */
+      servedBy?: ServedBy
     }
   /** The dots of a reply that has said nothing yet. */
   | { kind: 'writing'; role: Message['role'] }
@@ -113,6 +117,7 @@ export function buildPieces(
       continue
     }
     const kept = shown.filter(isKeptAnswered).length
+    const lastText = shown.findLastIndex((block) => block.type === 'text' && block.text.trim() !== '')
     shown.forEach((block, index) => {
       if (block.type === 'tool_use') {
         if (seen.has(block.id)) return
@@ -151,6 +156,7 @@ export function buildPieces(
         running: source.running,
         writing: (source.writing ?? false) && index === shown.length - 1,
         kept,
+        servedBy: index === lastText ? source.servedBy : undefined,
       })
     })
   }

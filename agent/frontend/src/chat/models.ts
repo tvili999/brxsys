@@ -1,4 +1,4 @@
-import type { Approvals, Effort, ModelChoice, Provider, Session } from '../api'
+import type { Approvals, Effort, ModelChoice, Provider, ServedBy, Session, Tier } from '../api'
 
 const LAST_KEY = 'agent.last-model'
 
@@ -13,6 +13,26 @@ export const EFFORT_LABELS: Record<Effort, string> = {
 export const APPROVALS_LABELS: Record<Approvals, string> = {
   normal: 'Normal',
   relaxed: 'Relaxed',
+}
+
+export const TIER_LABELS: Record<Tier, string> = {
+  plan: 'Plan',
+  implement: 'Implement',
+}
+
+/** Whether the choice is an auto model, whose requests go to the route of a tier. */
+export function isAutoModel(providers: Provider[], choice: ModelChoice | null): boolean {
+  const provider = providers.find((provider) => provider.id === choice?.provider)
+  return !!choice && !!provider?.auto_models?.includes(choice.model)
+}
+
+/** What answered a reply, in a line: an auto model's tier, then the provider and the model, by
+ * its name while the provider still offers it, e.g. `plan · claude-code / Opus 5.5`. */
+export function servedByLabel(served: ServedBy, providers: Provider[]): string {
+  const provider = providers.find((provider) => provider.id === served.provider)
+  const model = provider?.models.find((model) => model.id === served.model)
+  const what = `${served.provider} / ${model?.name ?? served.model}`
+  return served.tier ? `${served.tier} · ${what}` : what
 }
 
 /**

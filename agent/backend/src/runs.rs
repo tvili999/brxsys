@@ -16,7 +16,11 @@
 //! request when the context is nearly full, and goes on from the summary.
 //!
 //! Each reply is stored with the tokens it took, as the provider reports them, and that's what
-//! the session's context size comes from (see `sessions::ContextSize`).
+//! the session's context size comes from (see `sessions::ContextSize`); and with what answered it
+//! (see `providers::ServedBy`).
+//!
+//! On an auto model, each request goes to the route of a tier, by the session's phase, and a
+//! round's calls that edit a file move it on to implementing (see `router.rs`).
 //!
 //! A subagent's run (a session with a parent, see `agents.rs`) tells its parent's run how it goes,
 //! as `subagent` events for the parent's page. Stopping a run stops its subagents' runs, and so
@@ -52,7 +56,8 @@ use tokio::sync::{broadcast, oneshot, watch};
 use crate::{
     AppState, attachments,
     images::{Block, Loader},
-    providers::Providers,
+    providers::{Providers, ServedBy},
+    router::{Routing, Tier},
     sessions::{self, ContextChange, ContextSize, Message},
     tools::{self, Tools, Toolset},
     user,
@@ -790,6 +795,15 @@ impl Run {
         // How many of the run's compactions by itself failed.
         let mut failures = 0;
         let limit = max_rounds(request.parent);
+        // On an auto model, which tier answers each request.
+        let routing = Routing::of(
+            context.providers.routes(),
+            &request.provider,
+            &request.model,
+            session,
+            request.parent,
+        )
+        .await;
 
         for round in 0.. {
             if round == limit {
@@ -823,7 +837,13 @@ impl Run {
                 // Lets the provider continue its own session for this one.
                 session: Some(format!("agent-session-{session}")),
             };
-            let (ending, usage) = self.relay(&context.providers, &request.provider, &body).await;
+            let tier = match &routing {
+                Some(routing) => Some(routing.tier(&context.db, round == 0).await),
+                None => None,
+            };
+            let (ending, usage, served) = self
+                .relay(&context.providers, &request.provider, &body, tier)
+                .await;
 
             // What was said is kept, also when it was stopped or broke off.
             let reply = std::mem::take(&mut self.progress.lock().unwrap().reply);
@@ -841,7 +861,10 @@ impl Run {
                 }
                 None => ContextChange::Keep,
             };
-            if let Err(err) = self.store(&context.db, session, &reply, measured).await {
+            let stored = self
+                .store(&context.db, session, &reply, measured, served.as_ref())
+                .await;
+            if let Err(err) = stored {
                 return Outcome::Error(err);
             }
             let calls: Vec<_> = reply
@@ -869,6 +892,9 @@ impl Run {
                 }
                 _ => (HashMap::new(), None),
             };
+            if let Some(routing) = &routing {
+                routing.after_calls(&context.db, &calls, &results).await;
+            }
             let not_run = match &ending {
                 Ending::Stopped(StopReason::ToolUse) | Ending::Cancelled => {
                     "the user stopped the run before this call finished"
@@ -886,7 +912,7 @@ impl Run {
             // Stored with the images' references; the provider gets the images (or notes).
             let content = Value::Array(content);
             let stored = self
-                .store_content(&context.db, session, "user", &content, ContextChange::Keep)
+                .store_content(&context.db, session, "user", &content, ContextChange::Keep, None)
                 .await;
             if let Err(err) = stored {
                 return Outcome::Error(err);
@@ -909,7 +935,7 @@ impl Run {
                     content: vec![ContentBlock::Text { text }],
                 };
                 let stored = self
-                    .store(&context.db, session, &message, ContextChange::Keep)
+                    .store(&context.db, session, &message, ContextChange::Keep, None)
                     .await;
                 if let Err(err) = stored {
                     return Outcome::Error(err);
@@ -1068,19 +1094,22 @@ impl Run {
             .and_then(Result::ok)
     }
 
+    /// Stores a message; a reply with what answered it.
     async fn store(
         &self,
         db: &SqlitePool,
         session: i64,
         message: &ProviderMessage,
         context: ContextChange,
+        served_by: Option<&ServedBy>,
     ) -> Result<(), String> {
         let role = match message.role {
             Role::User => "user",
             Role::Assistant => "assistant",
         };
         let content = serde_json::to_value(&message.content).expect("blocks serialize");
-        self.store_content(db, session, role, &content, context).await
+        self.store_content(db, session, role, &content, context, served_by)
+            .await
     }
 
     /// Stores a message as it's given, e.g. with marks on its blocks that the provider API doesn't
@@ -1092,8 +1121,9 @@ impl Run {
         role: &str,
         content: &Value,
         context: ContextChange,
+        served_by: Option<&ServedBy>,
     ) -> Result<(), String> {
-        match sessions::store_message(db, session, role, content, context).await {
+        match sessions::store_message(db, session, role, content, context, served_by).await {
             Ok(message) => {
                 self.send(RunEvent::Message(Arc::new(message)));
                 if let Some(size) = context.size() {
@@ -1108,28 +1138,31 @@ impl Run {
         }
     }
 
-    /// Passes the provider's answer on until it ends or the run is stopped. Returns how it ended,
-    /// with the tokens it took if the provider said (the last report, should it send more).
+    /// Passes the provider's answer on until it ends or the run is stopped; an auto model's comes
+    /// from the route of `tier`. Returns how it ended, with the tokens it took if the provider said
+    /// (the last report, should it send more), and what answered, unless nothing did.
     async fn relay(
         &self,
         providers: &Providers,
         provider: &str,
         request: &MessagesRequest,
-    ) -> (Ending, Option<Usage>) {
-        let answer = match providers.answer(provider, request).await {
+        tier: Option<Tier>,
+    ) -> (Ending, Option<Usage>, Option<ServedBy>) {
+        let (served, answer) = match providers.answer(provider, request, tier).await {
             Ok(answer) => answer,
-            Err(error) => return (Ending::Failed(error), None),
+            Err(error) => return (Ending::Failed(error), None, None),
         };
+        let served = Some(served);
         let mut answer = std::pin::pin!(answer);
         let mut usage = None;
         loop {
             let event = tokio::select! {
                 event = answer.next() => event,
                 // Dropping the answer closes the connection, which stops the provider.
-                () = self.stopped() => return (Ending::Cancelled, usage),
+                () = self.stopped() => return (Ending::Cancelled, usage, served),
             };
             let Some(event) = event else {
-                return (Ending::Failed("the answer ended early".into()), usage);
+                return (Ending::Failed("the answer ended early".into()), usage, served);
             };
             match event {
                 Event::Text { text } => self.send(RunEvent::Text(text)),
@@ -1138,8 +1171,8 @@ impl Run {
                     self.send(RunEvent::ToolUse { id, name, input });
                 }
                 Event::Usage(reported) => usage = Some(reported),
-                Event::Error { message, .. } => return (Ending::Failed(message), usage),
-                Event::Stop { reason } => return (Ending::Stopped(reason), usage),
+                Event::Error { message, .. } => return (Ending::Failed(message), usage, served),
+                Event::Stop { reason } => return (Ending::Stopped(reason), usage, served),
                 Event::Unknown => {}
             }
         }

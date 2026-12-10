@@ -154,13 +154,55 @@ pub enum Event {
         message: String,
         /// Whether trying again may work (e.g. an overload), unlike a revoked sign-in.
         retryable: bool,
+        /// What failed, when the provider knows (since 1.2): callers may act on it, e.g. stop
+        /// using a provider whose usage limit is reached. `None` from older providers, and for
+        /// failures of no particular kind.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<ErrorKind>,
+        /// For [`ErrorKind::UsageLimit`]: when the limit resets, in Unix seconds, if the provider
+        /// knows (since 1.2).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<u64>,
     },
     /// A kind from a newer version of the API.
     #[serde(other)]
     Unknown,
 }
 
+/// What an [`Event::Error`] was (since 1.2).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    /// The account's usage limit is reached (e.g. a subscription's 5-hour or weekly limit, or a
+    /// spend limit): nothing will be answered until it resets, so trying again soon is pointless.
+    /// Not an overload or a short rate limit, which are just `retryable`.
+    UsageLimit,
+    /// A kind from a newer revision.
+    #[serde(other)]
+    Unknown,
+}
+
 impl Event {
+    /// An error of no particular kind.
+    pub fn error(message: impl Into<String>, retryable: bool) -> Self {
+        Self::Error {
+            message: message.into(),
+            retryable,
+            kind: None,
+            resets_at: None,
+        }
+    }
+
+    /// The account's usage limit is reached: not retryable, until `resets_at` (Unix seconds).
+    pub fn usage_limit(message: impl Into<String>, resets_at: Option<u64>) -> Self {
+        Self::Error {
+            message: message.into(),
+            retryable: false,
+            kind: Some(ErrorKind::UsageLimit),
+            resets_at,
+        }
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             Self::Text { .. } => "text",
@@ -270,13 +312,45 @@ mod tests {
     }
 
     #[test]
+    fn reads_and_writes_error_kinds() {
+        // A 1.1 error reads with no kind, and writes as it was.
+        let old = json!({"type": "error", "message": "boom", "retryable": true});
+        let event: Event = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(event, Event::error("boom", true));
+        assert_eq!(serde_json::to_value(&event).unwrap(), old);
+
+        let limit = Event::usage_limit("You've hit your limit", Some(1_765_390_800));
+        assert_eq!(
+            serde_json::to_value(&limit).unwrap(),
+            json!({"type": "error", "message": "You've hit your limit", "retryable": false,
+                   "kind": "usage_limit", "resets_at": 1_765_390_800u64})
+        );
+        assert!(limit.is_last());
+
+        let later: Event = serde_json::from_value(
+            json!({"type": "error", "message": "x", "retryable": false, "kind": "quota_moved"}),
+        )
+        .unwrap();
+        assert!(matches!(
+            later,
+            Event::Error {
+                kind: Some(ErrorKind::Unknown),
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn reads_and_writes_tool_blocks() {
         let message: Message = serde_json::from_value(json!({"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "ok"}]},
             {"type": "tool_result", "tool_use_id": "t2", "content": [], "is_error": true},
         ]}))
         .unwrap();
-        let results: Vec<_> = message.tool_results().map(|(id, _, error)| (id, error)).collect();
+        let results: Vec<_> = message
+            .tool_results()
+            .map(|(id, _, error)| (id, error))
+            .collect();
         assert_eq!(results, [("t1", false), ("t2", true)]);
         assert_eq!(
             serde_json::to_value(&message.content[0]).unwrap(),

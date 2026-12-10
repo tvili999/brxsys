@@ -1,0 +1,12 @@
+/* App-specific layout. Tokens, base styles and components come from @brxsys/ui-kit. */
+
+/* Inside the system's settings column, which already sets the margins. A little room is kept for
+   the cards' shadows, which the iframe would cut off at its edges. */
+.settings {
+  padding: 2px 2px 16px;
+}
+
+/* Errors can quote long keys or URLs: they wrap instead of widening the page. */
+.settings .bx-banner-text {
+  overflow-wrap: anywhere;
+}

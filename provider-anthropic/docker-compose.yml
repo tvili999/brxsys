@@ -1,0 +1,82 @@
+# Development: sources are bind-mounted, backend and frontend hot-reload, and the dev client
+# tunnels the app to the system as dev_provider-anthropic.
+# The whole repo is mounted so the frontend can use the workspace's @brxsys/ui-kit; kit edits hot-reload too.
+# The system must be running (system/docker-compose.yml): the dev client reaches it on the shared
+# external brxsys network. Create it once with: docker network create brxsys
+# Put an API token (system settings → API tokens) in .env as BRXSYS_API_TOKEN=bxu_...
+# Open http://localhost:8080/pkg/dev_provider-anthropic/
+name: brxsys-provider-anthropic
+
+services:
+  provider-anthropic:
+    build:
+      context: .docker
+      dockerfile: Dockerfile.dev
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    image: brxsys/provider-anthropic:dev
+    init: true
+    environment:
+      RUST_LOG: ${RUST_LOG:-info,brxsys_provider_anthropic=debug}
+      # What the system gives an installed package, for the app as tunnelled: its name, where it's
+      # served (the dev server needs it for its URLs), and the system's address. The dev client's
+      # API token stands in for the package token.
+      BRXSYS_PKG_NAME: dev_provider-anthropic
+      BRXSYS_PUBLIC_PATH: /pkg/dev_provider-anthropic/
+      BRXSYS_URL: http://brxsys-system:8080
+      BRXSYS_TOKEN: ${BRXSYS_API_TOKEN:-}
+      # Another address for the Anthropic API, e.g. a stand-in; the real one when empty.
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5m
+      start_interval: 5s
+    volumes:
+      - ..:/app
+      # The package's data dir, as the system mounts it.
+      - data:/data
+      # pnpm workspace installs live in volumes, so they don't mix with node_modules on the host.
+      - node-modules:/app/node_modules
+      - ui-kit-node-modules:/app/ui-kit/node_modules
+      - frontend-node-modules:/app/provider-anthropic/frontend/node_modules
+      - pnpm-store:/home/dev/.local/share/pnpm
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-target:/home/dev/target
+    networks:
+      - default
+      - brxsys
+
+  dev-client:
+    image: brxsys/dev-client:latest
+    init: true
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      BRXSYS_SERVER: http://brxsys-system:8080
+      BRXSYS_API_TOKEN: ${BRXSYS_API_TOKEN:-}
+      # Named after the project, not "app": other projects' services share the brxsys network too.
+      TARGET: http://provider-anthropic:8080
+      MANIFEST: /manifest.json
+      # Tunnels the app as dev_provider-anthropic, so it doesn't collide with the installed package.
+      NAME_PREFIX: dev_
+    volumes:
+      - ./manifest.json:/manifest.json:ro
+      - ./icon.svg:/icon.svg:ro
+    networks:
+      - default
+      - brxsys
+
+networks:
+  brxsys:
+    external: true
+
+volumes:
+  data:
+  node-modules:
+  ui-kit-node-modules:
+  frontend-node-modules:
+  pnpm-store:
+  cargo-registry:
+  cargo-target:

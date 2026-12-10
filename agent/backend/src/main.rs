@@ -12,6 +12,8 @@ mod package_skills;
 mod patch;
 mod providers;
 mod queue;
+mod router;
+mod routes;
 mod runs;
 mod sessions;
 mod settings;
@@ -103,6 +105,8 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .merge(queue::router())
         .merge(drafts::router())
         .merge(providers::router())
+        .merge(routes::router())
+        .merge(router::router())
         .merge(automations::router())
         .merge(settings::router())
         .layer(axum::middleware::from_fn_with_state(
@@ -172,7 +176,7 @@ async fn main() {
     tokio::spawn(system::register_pages());
 
     let system_api = system_api::SystemApi::from_env();
-    let providers = providers::Providers::new(system_api.clone());
+    let providers = providers::Providers::new(system_api.clone(), db.clone());
     let state = AppState {
         db: db.clone(),
         providers: providers.clone(),

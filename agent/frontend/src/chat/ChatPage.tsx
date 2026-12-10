@@ -13,12 +13,13 @@ import {
   type Provider,
   type Queued,
   type Session,
+  type Tier,
 } from '../api'
 import { parseCommand } from './commands'
 import { Conversation, type DraftStore } from './Conversation'
 import { Dropdown } from './Dropdown'
-import { ModelPicker } from './ModelPicker'
-import { APPROVALS_LABELS, rememberChoice, resolveChoice, sessionChoice } from './models'
+import { ModelPicker, TierPicker } from './ModelPicker'
+import { APPROVALS_LABELS, isAutoModel, rememberChoice, resolveChoice, sessionChoice } from './models'
 import { SessionTree, type Item } from './SessionTree'
 import { SubagentPanel } from './SubagentPanel'
 import { isOver, liveState, type SubagentsInfo } from './subagentState'
@@ -435,6 +436,13 @@ export function ChatPage() {
     api.updateSession(active, { approvals: next }).then(updateSession, fail)
   }
 
+  /** Chooses the tier of the next request, for a session on an auto model. */
+  const chooseTier = (next: Tier | null) => {
+    if (active === null || !activeSession) return
+    updateSession({ ...activeSession, next_phase: next })
+    api.setPhase(active, next).catch(fail)
+  }
+
   const updateSession = (session: Session) =>
     setSessions((current) => sortSessions((current ?? []).map((s) => (s.id === session.id ? session : s))))
 
@@ -752,6 +760,7 @@ export function ChatPage() {
               reconnecting={!!activeRun?.reconnecting || unreachable}
               context={activeSession?.context ?? null}
               subagents={subagentsInfo}
+              providers={providers}
               readOnly={activeSession?.parent_id != null}
               footer={
                 <p className="chat-read-only">
@@ -766,6 +775,9 @@ export function ChatPage() {
               settings={
                 <>
                   <ModelPicker providers={providers} choice={choice} onChoose={choose} />
+                  {activeSession && isAutoModel(providers, choice) && (
+                    <TierPicker phase={activeSession.phase} next={activeSession.next_phase} onChoose={chooseTier} />
+                  )}
                   <Dropdown<Approvals>
                     label="Approvals"
                     value={approvals}

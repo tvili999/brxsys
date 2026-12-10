@@ -148,7 +148,8 @@ async fn answer(
     request: &MessagesRequest,
 ) -> Result<Message, String> {
     let failed = |message: String| format!("the search failed: {message}");
-    let answer = providers.answer(provider, request).await.map_err(failed)?;
+    // An auto model answers with its tier for quick jobs.
+    let (_, answer) = providers.answer(provider, request, None).await.map_err(failed)?;
     let mut answer = std::pin::pin!(answer);
     let mut content: Vec<ContentBlock> = Vec::new();
     while let Some(event) = answer.next().await {

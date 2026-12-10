@@ -21,6 +21,11 @@
 //!   1.0 reads them as `Unknown` and skips them.
 //! - [`Model::vision`]: whether the model can see images. Callers send images only to models that
 //!   say so, and describe them in text for the others; a model list without it means no vision.
+//!
+//! Version 1.2 adds typed errors, compatibly:
+//! - [`Event::Error`]'s `kind` and `resets_at`: a provider whose account reached its usage limit
+//!   says so with [`ErrorKind::UsageLimit`] and, if it knows, when the limit resets. Callers of 1.1
+//!   ignore them and see an ordinary error; a provider of 1.1 sends neither.
 
 mod messages;
 mod models;
@@ -33,6 +38,6 @@ pub const LABEL: &str = "brxsys.ai-provider";
 pub const VERSION: &str = "1";
 /// The revision of [`VERSION`] this crate describes: changes in a revision are compatible, so
 /// providers and callers of the same version work together whichever revision each speaks.
-pub const REVISION: &str = "1.1";
+pub const REVISION: &str = "1.2";
 pub const MODELS_PATH: &str = "/ai/v1/models";
 pub const MESSAGES_PATH: &str = "/ai/v1/messages";

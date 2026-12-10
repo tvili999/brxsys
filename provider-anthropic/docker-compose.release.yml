@@ -1,0 +1,56 @@
+# Release: builds the image that goes into the .brx package and runs it with the same config as
+# dev, tunnelled to the system as dev_provider-anthropic.
+# Installing the package itself: scripts/build-brx.sh.
+# Usage: docker compose -f docker-compose.release.yml up --build
+name: brxsys-provider-anthropic
+
+services:
+  provider-anthropic:
+    build:
+      # Repo root, so the image can include the workspace's ui-kit.
+      context: ..
+      dockerfile: provider-anthropic/.docker/Dockerfile
+    image: brxsys/provider-anthropic:latest
+    init: true
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      BRXSYS_PKG_NAME: dev_provider-anthropic
+      BRXSYS_PUBLIC_PATH: /pkg/dev_provider-anthropic/
+      BRXSYS_URL: http://brxsys-system:8080
+      BRXSYS_TOKEN: ${BRXSYS_API_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      start_interval: 2s
+    volumes:
+      - data:/data
+    networks:
+      - default
+      - brxsys
+
+  dev-client:
+    image: brxsys/dev-client:latest
+    init: true
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      BRXSYS_SERVER: http://brxsys-system:8080
+      BRXSYS_API_TOKEN: ${BRXSYS_API_TOKEN:-}
+      # Named after the project, not "app": other projects' services share the brxsys network too.
+      TARGET: http://provider-anthropic:8080
+      MANIFEST: /manifest.json
+      NAME_PREFIX: dev_
+    volumes:
+      - ./manifest.json:/manifest.json:ro
+      - ./icon.svg:/icon.svg:ro
+    networks:
+      - default
+      - brxsys
+
+networks:
+  brxsys:
+    external: true
+
+volumes:
+  data:

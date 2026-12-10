@@ -1,0 +1,15 @@
+# The build context is the repo root: send only what the release image needs.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!ui-kit
+!client
+!agent/provider-api
+!provider-anthropic/backend
+!provider-anthropic/frontend
+
+**/node_modules
+**/dist
+**/target
+**/.env

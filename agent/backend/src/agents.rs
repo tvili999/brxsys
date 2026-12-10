@@ -1014,6 +1014,7 @@ mod tests {
             id: "p".into(),
             name: "Provider".into(),
             dev: false,
+            auto_models: Vec::new(),
             models: vec![
                 model(
                     "big",

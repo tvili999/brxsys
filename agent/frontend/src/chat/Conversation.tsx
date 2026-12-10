@@ -19,7 +19,9 @@ import {
   type ContextSize,
   type FileBlock,
   type Message,
+  type Provider,
   type Queued,
+  type ServedBy,
   type ToolResultBlock,
   type ToolUseBlock,
 } from '../api'
@@ -29,7 +31,7 @@ import { buildPieces, type Piece, type Source } from './chains'
 import { matchCommands } from './commands'
 import { ContextMeter } from './ContextMeter'
 import { Markdown } from './Markdown'
-import { APPROVALS_LABELS } from './models'
+import { APPROVALS_LABELS, servedByLabel } from './models'
 import { SubagentCard, SubagentWait } from './Subagents'
 import {
   START_TOOL,
@@ -94,6 +96,8 @@ export type ConversationProps = {
   footer?: ReactNode
   /** The subagents its runs start, shown as cards; their calls show as tool calls without it. */
   subagents?: SubagentsInfo
+  /** The providers there are, for the names of the models that answered. */
+  providers?: Provider[]
   /** Scrolls to the call that waits for approval when one does (a subagent opened to answer it). */
   revealApproval?: boolean
   /** The session has older messages than the first one in `messages`: `onLoadOlder` loads them,
@@ -116,6 +120,7 @@ export type DraftStore = { load: () => Promise<string>; save: (text: string) => 
 const DRAFT_SAVE_MS = 1000
 
 const NO_QUEUE: Queued[] = []
+const NO_PROVIDERS: Provider[] = []
 
 /** How long after sending or removing a queued item the queue's buttons ignore clicks, in ms. */
 const QUEUE_ACTION_GAP_MS = 500
@@ -200,6 +205,7 @@ export function Conversation({
   readOnly = false,
   footer,
   subagents,
+  providers = NO_PROVIDERS,
   revealApproval = false,
   hasMore = false,
   loadingOlder = false,
@@ -662,7 +668,13 @@ export function Conversation({
   const pieces = useMemo(() => {
     const sources: Source[] = (messages ?? [])
       .filter((message) => !isToolResults(message))
-      .map((message) => ({ key: `m${message.id}`, role: message.role, blocks: message.content, running }))
+      .map((message) => ({
+        key: `m${message.id}`,
+        role: message.role,
+        blocks: message.content,
+        running,
+        servedBy: message.served_by,
+      }))
     if (showReply && reply) sources.push({ key: 'reply', role: 'assistant', blocks: reply, running: true, writing: true })
     const card = (block: ToolUseBlock, running: boolean) =>
       subagentsContext !== null && cardKind(block, callState(block, results, running, current, approval), results) !== null
@@ -691,6 +703,7 @@ export function Conversation({
         current={current}
         approval={approval}
         onAnswer={onAnswer}
+        providers={providers}
       />
     )
 
@@ -880,12 +893,14 @@ function BlockView({
   current,
   approval,
   onAnswer,
+  providers,
 }: {
   piece: Extract<Piece, { kind: 'block' }>
   results: Map<string, ToolResultBlock>
   current: string | null
   approval: Approval | null
   onAnswer: (call: string, approve: boolean) => void
+  providers: Provider[]
 }) {
   const subagents = useContext(SubagentsContext)
   const { role, block } = piece
@@ -906,7 +921,10 @@ function BlockView({
       </p>
     )
   }
-  if (block.type === 'text') return <Bubble role={role} text={block.text} writing={piece.writing} />
+  if (block.type === 'text') {
+    const bubble = <Bubble role={role} text={block.text} writing={piece.writing} />
+    return piece.servedBy ? <ServedByLabel bubble={bubble} served={piece.servedBy} providers={providers} /> : bubble
+  }
   if (block.type === 'thinking') return <Bubble role={role} text="" thinking={block.thinking} />
   if (block.type !== 'tool_use') return null
   const result = results.get(block.id) ?? null
@@ -923,6 +941,20 @@ function BlockView({
       approval={approval?.id === block.id ? approval.reason : ''}
       onAnswer={(approve) => onAnswer(block.id, approve)}
     />
+  )
+}
+
+/** A reply's text with what answered it under it, when it went through a route (or an auto model's
+ * tier): what the session's model doesn't say. */
+function ServedByLabel({ bubble, served, providers }: { bubble: ReactNode; served: ServedBy; providers: Provider[] }) {
+  if (!served.route) return bubble
+  return (
+    <>
+      {bubble}
+      <p className="chat-served-by" title={`Route: ${served.route}`}>
+        {servedByLabel(served, providers)}
+      </p>
+    </>
   )
 }
 

@@ -1,7 +1,7 @@
 import { Pill } from '@brxsys/ui-kit'
-import type { Effort, ModelChoice, Provider } from '../api'
+import { TIERS, type Effort, type ModelChoice, type Provider, type Tier } from '../api'
 import { Dropdown } from './Dropdown'
-import { EFFORT_LABELS, withEffort } from './models'
+import { EFFORT_LABELS, TIER_LABELS, withEffort } from './models'
 
 export type ModelPickerProps = {
   providers: Provider[]
@@ -53,5 +53,30 @@ export function ModelPicker({ providers, choice, onChoose }: ModelPickerProps) {
         />
       )}
     </>
+  )
+}
+
+export type TierPickerProps = {
+  /** The tier the session's requests go to now; null before the first. */
+  phase: Tier | null
+  /** The tier chosen for the next request; null to go by the phase. */
+  next: Tier | null
+  onChoose: (next: Tier | null) => void
+}
+
+/** For a session on an auto model: the tier of its next request, by its phase (a turn plans until
+ * a file is edited in it, then implements) unless chosen here. */
+export function TierPicker({ phase, next, onChoose }: TierPickerProps) {
+  const byPhase = `By phase${phase ? ` (${TIER_LABELS[phase]})` : ''}`
+  return (
+    <Dropdown<Tier | 'phase'>
+      label="Next request"
+      value={next ?? 'phase'}
+      options={[
+        { value: 'phase', label: byPhase, title: 'A new message plans; an edited file moves on to implementing.' },
+        ...TIERS.map((tier) => ({ value: tier, label: TIER_LABELS[tier] })),
+      ]}
+      onChange={(value) => onChoose(value === 'phase' ? null : value)}
+    />
   )
 }

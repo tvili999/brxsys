@@ -21,6 +21,7 @@ use crate::{
     error::ApiError,
     folders,
     patch::Patch,
+    providers::ServedBy,
     runs::{self, RunEvent},
     user::User,
 };
@@ -62,7 +63,7 @@ macro_rules! session_columns {
         concat!(
             "id, folder_id, title, provider, model, effort, approvals, created_at, updated_at, \
              context_used, context_window, parent_id, parent_call, last_end, last_error, \
-             last_end_at, saved_at, \
+             last_end_at, saved_at, phase, next_phase, \
              CASE WHEN saved_at IS NULL AND parent_id IS NULL THEN strftime('%Y-%m-%dT%H:%M:%fZ', ",
             last_active!(),
             ", '+' || (SELECT temporary_session_days FROM settings WHERE id = 1) || ' days') \
@@ -107,6 +108,10 @@ pub struct Session {
     /// When it was saved; null while it's temporary, and deleted once it's been inactive for the
     /// days the settings say (see [`remove_expired`]).
     saved_at: Option<String>,
+    /// For an auto model (see `router.rs`): the tier its requests go to (null until the first),
+    /// and the one the user chose for the next request, until it's made.
+    phase: Option<String>,
+    next_phase: Option<String>,
     /// When a temporary session will be deleted if nothing happens in it; null for a saved one and
     /// for a subagent, which goes with its parent.
     expires_at: Option<String>,
@@ -164,6 +169,7 @@ struct MessageRow {
     role: String,
     content: String,
     usage: Option<String>,
+    served_by: Option<String>,
     created_at: String,
 }
 
@@ -179,6 +185,10 @@ pub struct Message {
     /// The tokens a reply took, when its provider said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
+    /// What answered a reply: its provider and model, and the route and the auto model's tier
+    /// when it went through them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub served_by: Option<ServedBy>,
     created_at: String,
 }
 
@@ -202,6 +212,10 @@ impl TryFrom<MessageRow> for Message {
             content: serde_json::from_str(&row.content).map_err(ApiError::internal)?,
             usage: match row.usage {
                 Some(usage) => Some(serde_json::from_str(&usage).map_err(ApiError::internal)?),
+                None => None,
+            },
+            served_by: match row.served_by {
+                Some(served) => Some(serde_json::from_str(&served).map_err(ApiError::internal)?),
                 None => None,
             },
             created_at: row.created_at,
@@ -588,7 +602,7 @@ async fn load_page(
 ) -> Result<Page, ApiError> {
     let (before, after) = (range.before.unwrap_or(i64::MAX), range.after.unwrap_or(i64::MIN));
     let rows: Vec<MessageRow> = sqlx::query_as(
-        "SELECT id, role, content, usage, created_at FROM messages
+        "SELECT id, role, content, usage, served_by, created_at FROM messages
          WHERE session_id = ? AND id < ? AND id > ? ORDER BY id DESC LIMIT ?",
     )
     .bind(id)
@@ -604,7 +618,7 @@ async fn load_page(
         .collect::<Result<VecDeque<_>, _>>()?;
     while let Some(first) = page.front().filter(|first| first.holds_tool_results()) {
         let row: Option<MessageRow> = sqlx::query_as(
-            "SELECT id, role, content, usage, created_at FROM messages
+            "SELECT id, role, content, usage, served_by, created_at FROM messages
              WHERE session_id = ? AND id < ? AND id > ? ORDER BY id DESC LIMIT 1",
         )
         .bind(id)
@@ -640,7 +654,7 @@ async fn load_page(
 /// The session's messages, oldest first.
 pub async fn load_messages<'e>(db: impl SqliteExecutor<'e>, id: i64) -> Result<Vec<Message>, ApiError> {
     let rows: Vec<MessageRow> = sqlx::query_as(
-        "SELECT id, role, content, usage, created_at FROM messages WHERE session_id = ? ORDER BY id",
+        "SELECT id, role, content, usage, served_by, created_at FROM messages WHERE session_id = ? ORDER BY id",
     )
     .bind(id)
     .fetch_all(db)
@@ -748,7 +762,7 @@ pub async fn start_turn(
     if approvals_in_effect(&earlier) != approvals {
         content.insert(0, approvals_note(&approvals));
     }
-    let sent = insert_message(&mut *tx, id, "user", &Value::Array(content), None).await?;
+    let sent = insert_message(&mut *tx, id, "user", &Value::Array(content), None, None).await?;
     touch(&mut *tx, id, &sent.created_at).await?;
     tx.commit().await?;
     let messages = [earlier, vec![sent.clone()]].concat();
@@ -799,7 +813,7 @@ pub async fn add_note(
         return Err(already_running());
     }
     let content = json!([{ "type": "text", "text": text.trim(), NOTE: package }]);
-    let note = insert_message(&mut *tx, id, "user", &content, None).await?;
+    let note = insert_message(&mut *tx, id, "user", &content, None, None).await?;
     touch(&mut *tx, id, &note.created_at).await?;
     tx.commit().await?;
     Ok(note)
@@ -1052,21 +1066,23 @@ pub fn already_running() -> ApiError {
     ApiError::Conflict("a reply is still on the way".into())
 }
 
-/// Stores a message of a run (a reply, tool results or a summary) and marks the session's activity
-/// and how full its context is.
+/// Stores a message of a run (a reply, with what answered it, tool results or a summary) and marks
+/// the session's activity and how full its context is.
 pub async fn store_message(
     db: &sqlx::SqlitePool,
     session: i64,
     role: &str,
     content: &Value,
     context: ContextChange,
+    served_by: Option<&ServedBy>,
 ) -> Result<Message, ApiError> {
     let usage = match context {
         ContextChange::Measured { usage, .. } => Some(usage),
         ContextChange::Keep | ContextChange::Cleared => None,
     };
     let mut tx = db.begin().await?;
-    let reply = insert_message(&mut *tx, session, role, content, usage.as_ref()).await?;
+    let reply =
+        insert_message(&mut *tx, session, role, content, usage.as_ref(), served_by).await?;
     touch(&mut *tx, session, &reply.created_at).await?;
     if let Some(size) = context.size() {
         sqlx::query("UPDATE sessions SET context_used = ?, context_window = ? WHERE id = ?")
@@ -1105,17 +1121,20 @@ async fn insert_message<'e>(
     role: &str,
     content: &Value,
     usage: Option<&Usage>,
+    served_by: Option<&ServedBy>,
 ) -> Result<Message, ApiError> {
     let content = content.to_string();
     let usage = usage.map(|usage| serde_json::to_string(usage).expect("usage serializes"));
+    let served_by = served_by.map(|served| serde_json::to_string(served).expect("it serializes"));
     let row: MessageRow = sqlx::query_as(
-        "INSERT INTO messages (session_id, role, content, usage) VALUES (?, ?, ?, ?)
-         RETURNING id, role, content, usage, created_at",
+        "INSERT INTO messages (session_id, role, content, usage, served_by) VALUES (?, ?, ?, ?, ?)
+         RETURNING id, role, content, usage, served_by, created_at",
     )
     .bind(session)
     .bind(role)
     .bind(content)
     .bind(usage)
+    .bind(served_by)
     .fetch_one(db)
     .await?;
     row.try_into()
@@ -1228,6 +1247,7 @@ mod tests {
             role: "user".into(),
             content,
             usage: None,
+            served_by: None,
             created_at: String::new(),
         }
     }
@@ -1260,7 +1280,7 @@ mod tests {
 
         /// Stores a message in the session; its id.
         async fn add(agent: &Agent, session: i64, role: &str, content: Value) -> i64 {
-            store_message(&agent.db, session, role, &content, ContextChange::Keep)
+            store_message(&agent.db, session, role, &content, ContextChange::Keep, None)
                 .await
                 .unwrap()
                 .id

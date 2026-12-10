@@ -9,7 +9,8 @@ finds environment providers; every page finds the file viewer.
 ```
 browser ──▶ system (:8080)  shell UI, login, tokens, file store, notifications
               │  /pkg/<name>/…  reverse proxy (HTTP, SSE, WebSocket)
-              ├──▶ agent ──▶ provider-claude-code       (label brxsys.ai-provider)
+              ├──▶ agent ──▶ provider-claude-code,      (label brxsys.ai-provider)
+              │      │       provider-anthropic
               │      ├────▶ environment, sandbox        (label brxsys.ai-tools)
               │      └────▶ kanban, scripts, vault      (label brxsys.ai-skills)
               ├──▶ environment ──▶ environment-incus,   (label brxsys.environment-provider)
@@ -34,8 +35,9 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
 
 | Package | What it does |
 |---|---|
-| `agent/` | The AI agent: chat sessions, subagents, tool approvals, queued messages, skills, automations. Talks to models through provider packages (`agent/provider-api`) and gets tools and skills from other packages (`agent/tool-api`). Its `brx_request` tool calls other packages' APIs as the session's user. |
+| `agent/` | The AI agent: chat sessions, subagents, tool approvals, queued messages, skills, automations. Talks to models through provider packages (`agent/provider-api`), directly or through model routes (another model when one's usage limit is reached, if the user chooses) and auto models (a route for planning and one for implementing, picked per request), and gets tools and skills from other packages (`agent/tool-api`). Its `brx_request` tool calls other packages' APIs as the session's user. |
 | `provider-claude-code/` | A model provider for the agent, backed by Claude Code. |
+| `provider-anthropic/` | A model provider for the agent, backed by the Anthropic API with an API key (billed per token). |
 | `environment/` | The environment core: lists every provider's environments (VMs, containers, remote machines) on one page and gives the agent the `environment_*` tools (shell, read/write files). Keeps no state. The provider API is in [`environment/provider-api`](environment/provider-api/README.md). |
 | `environment-incus/` | Environment provider: Incus VMs (runs privileged). |
 | `environment-remote/` | Environment provider: existing machines over SSH. |
@@ -171,7 +173,7 @@ Checks: `cargo test` and `cargo clippy --all-targets` in `backend/`; `npx tsc -b
 
 | Label | API | Implemented by |
 |---|---|---|
-| `brxsys.ai-provider` | Models for the agent: `GET` models, `POST` messages as SSE. See `agent/provider-api`. | `provider-claude-code` |
+| `brxsys.ai-provider` | Models for the agent: `GET` models, `POST` messages as SSE. See `agent/provider-api`. | `provider-claude-code`, `provider-anthropic` |
 | `brxsys.ai-tools` | Tools for the agent, seen as `<package>_<tool>`. See `agent/tool-api`. | `environment`, `sandbox` |
 | `brxsys.ai-skills` | Skills (`SKILL.md`) for the agent, seen as `<package>/<skill>`. See `agent/tool-api`. | `agent`, `kanban`, `scripts`, `vault` |
 | `brxsys.environment-provider` | Environments for the environment core. See [`environment/provider-api`](environment/provider-api/README.md). | `environment-incus`, `environment-remote` |

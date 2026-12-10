@@ -16,6 +16,8 @@ export type Provider = {
   /** A dev tunnel rather than an installed package. */
   dev: boolean
   models: Model[]
+  /** The ids of its models that are auto models; only the routes provider has them. */
+  auto_models?: string[]
 }
 
 export type Model = {
@@ -29,6 +31,27 @@ export type Model = {
   /** One short sentence on what the model is good for; left out when the provider doesn't say. */
   hint?: string
 }
+
+/** A model route: an ordered list of provider models (see the backend's `routes.rs`). */
+export type RouteEntry = { provider: string; model: string }
+export type RouteDraft = { name: string; entries: RouteEntry[] }
+export type RouteLimit = { provider: string; reason: string; resets_at: number; reset_known: boolean }
+export type RouteView = RouteDraft & {
+  id: number
+  /** The index of the entry runs go to. */
+  active: number
+  limits: RouteLimit[]
+  /** Why runs are stopped, while the active entry is at its usage limit. */
+  stopped: string | null
+}
+
+/** What an auto model's requests are for, which picks its route (see the backend's `router.rs`),
+ * in the order they're shown: a turn plans until a file is edited in it, then implements. */
+export const TIERS = ['plan', 'implement'] as const
+export type Tier = (typeof TIERS)[number]
+/** An auto model: a model of the routes provider with a route for each tier, by route id. */
+export type AutoModelDraft = { name: string; tiers: Record<Tier, number> }
+export type AutoModel = AutoModelDraft & { id: number }
 
 /** What a session talks to. */
 export type ModelChoice = { provider: string; model: string; effort: Effort | null }
@@ -73,6 +96,10 @@ export type Session = {
   /** When a temporary session will be deleted if nothing happens in it; null for a saved one and a
    * subagent, which goes with its parent. */
   expires_at: string | null
+  /** For an auto model: the tier its requests go to (null until the first), and the one chosen
+   * for the next request, until it's made. */
+  phase: Tier | null
+  next_phase: Tier | null
 }
 
 /** Where a subagent is: `starting` until its session exists, then as its parent's run tells it.
@@ -148,12 +175,18 @@ export type ContentBlock =
 /** The tokens a reply took, as its provider reported them. */
 export type Usage = { input: number; output: number; cache_read: number; cache_write: number }
 
+/** What answered a reply: the provider and its model, and the route and the auto model's tier when
+ * it went through them. */
+export type ServedBy = { provider: string; model: string; route?: string; tier?: Tier }
+
 export type Message = {
   id: number
   role: 'user' | 'assistant'
   content: ContentBlock[]
   /** On replies whose provider said what they took. */
   usage?: Usage
+  /** On replies stored since the agent kept it. */
+  served_by?: ServedBy
   created_at: string
 }
 
@@ -402,6 +435,9 @@ export const api = {
   follow: async (sessionId: number, { signal, onActivity }: StreamOptions = {}) =>
     runEvents(await call(`sessions/${sessionId}/events`, { signal }), onActivity),
   stop: (sessionId: number) => request<void>(`sessions/${sessionId}/stop`, { method: 'POST' }),
+  /** Chooses the tier of an auto model's next request in the session; null takes it back. */
+  setPhase: (sessionId: number, next: Tier | null) =>
+    request<void>(`sessions/${sessionId}/phase`, { method: 'PUT', json: { next } }),
   /** Answers the tool call the run waits on; declining may say what to do instead. */
   approve: (sessionId: number, call: string, approve: boolean, message?: string) =>
     request<void>(`sessions/${sessionId}/approval`, {
@@ -438,6 +474,21 @@ export const api = {
       keepalive: new Blob([body]).size <= KEEPALIVE_MAX_BYTES,
     })
   },
+
+  /** The model routes, with where each is: its active entry, the limits reached, and why it's stopped. */
+  routes: () => request<RouteView[]>('routes'),
+  createRoute: (route: RouteDraft) => request<RouteView>('routes', { method: 'POST', json: route }),
+  updateRoute: (id: number, route: RouteDraft) => request<RouteView>(`routes/${id}`, { method: 'PUT', json: route }),
+  deleteRoute: (id: number) => request<void>(`routes/${id}`, { method: 'DELETE' }),
+  /** Goes on with the route's next entry, while the one in use is at its usage limit. */
+  continueRoute: (id: number) => request<RouteView>(`routes/${id}/continue`, { method: 'POST' }),
+  /** Back to the first entry. */
+  restartRoute: (id: number) => request<RouteView>(`routes/${id}/continue`, { method: 'DELETE' }),
+  autoModels: () => request<AutoModel[]>('auto-models'),
+  createAutoModel: (auto: AutoModelDraft) => request<AutoModel>('auto-models', { method: 'POST', json: auto }),
+  updateAutoModel: (id: number, auto: AutoModelDraft) =>
+    request<AutoModel>(`auto-models/${id}`, { method: 'PUT', json: auto }),
+  deleteAutoModel: (id: number) => request<void>(`auto-models/${id}`, { method: 'DELETE' }),
 
   settings: () => request<Settings>('settings'),
   /** Changes the settings given; the others stay. */

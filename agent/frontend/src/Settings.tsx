@@ -2,6 +2,7 @@ import { Banner, Button, Card, CardHeader, EmptyState, Field, Input, useToast } 
 import { LockKeyhole } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { api, type Settings } from './api'
+import { RoutesCard } from './Routes'
 import { session } from './session'
 
 type Limit = keyof Settings
@@ -81,6 +82,7 @@ export function SettingsPage() {
         <CardHeader title="Temporary sessions" description={SESSIONS_DESCRIPTION} />
         <LimitsForm fields={SESSION_LIMITS} />
       </Card>
+      <RoutesCard />
     </div>
   )
 }
