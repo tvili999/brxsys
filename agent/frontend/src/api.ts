@@ -79,7 +79,8 @@ export type Session = {
   updated_at: string
   /** Whether a reply is on the way. */
   running: boolean
-  /** Whether its run waits for the user to approve a tool call. */
+  /** Whether it waits for the user: its run for them to approve a tool call, or its questions for
+   * their answers. */
   waiting: boolean
   context: ContextSize
   /** For a subagent: the session that started it, and the id of the `agents_start` call that did. */
@@ -147,7 +148,17 @@ export type TextBlock = {
   /** Set on a note a package (e.g. a script's reminder) added for the user without asking for a
    * reply, with the package's name; empty when the call didn't name one. No run answered it. */
   note?: string
+  /** Set on the user's answers to the questions a reply asked them, as they sent them: the text
+   * says them for the model, and the questions' card shows them. */
+  answers?: Answers
 }
+
+/** The user's answers to the questions of a reply's `ask_user` call. A question left out wasn't
+ * answered. */
+export type Answers = { call: string; answers: Answer[] }
+/** The answer to one question: the options picked, and what the user wrote (a text question's
+ * answer, or an answer of their own besides the options). */
+export type Answer = { id: string; selected?: string[]; text?: string }
 export type ThinkingBlock = { type: 'thinking'; thinking: string }
 /** An image a tool gave, in its result: kept in the system's file store (`/api/files/<id>`). */
 export type ImageBlock = { type: 'image'; file_id: string; media_type: string; width: number; height: number }
@@ -403,16 +414,22 @@ export const api = {
     return request<MessagePage>(`sessions/${sessionId}/messages?${query}`)
   },
   /** Sends a message with the model, with the files attached (by their ids in the file store),
-   * and follows the run that answers it. */
+   * and follows the run that answers it. Answers to the session's questions go on their own,
+   * without text or files. */
   send: async (
     sessionId: number,
     text: string,
     files: string[],
     model: ModelChoice,
     { signal, onActivity }: StreamOptions = {},
+    answers?: Answers,
   ) =>
     runEvents(
-      await call(`sessions/${sessionId}/messages`, { method: 'POST', json: { text, files, ...model }, signal }),
+      await call(`sessions/${sessionId}/messages`, {
+        method: 'POST',
+        json: { text, files, ...model, answers },
+        signal,
+      }),
       onActivity,
     ),
   /** Compacts the session with the model, optionally saying what the summary should focus on, and

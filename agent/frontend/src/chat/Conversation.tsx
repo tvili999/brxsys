@@ -15,6 +15,7 @@ import {
 import {
   isToolResults,
   toolResults,
+  type Answers,
   type ContentBlock,
   type ContextSize,
   type FileBlock,
@@ -25,6 +26,8 @@ import {
   type ToolResultBlock,
   type ToolUseBlock,
 } from '../api'
+import { ASK_TOOL, answeredCalls, parseQuestions, type Answered } from './ask'
+import { AskUser } from './AskUser'
 import { useAttachments } from './attachments'
 import { AttachmentChips, MessageFiles } from './FileChips'
 import { buildPieces, type Piece, type Source } from './chains'
@@ -75,6 +78,8 @@ export type ConversationProps = {
   onSend: (text: string, files: FileBlock[]) => boolean
   onStop: () => void
   onAnswer: (call: string, approve: boolean) => void
+  /** Sends the user's answers to the questions a reply asked them, from its card. */
+  onAnswerQuestions?: (answers: Answers) => void
   /** What the user sent while a run went on, waiting its turn: shown at the end, each of which
    * can be sent at once (stopping the run) or removed. */
   queued?: Queued[]
@@ -112,6 +117,10 @@ export type ConversationProps = {
 }
 
 export type Approval = { id: string; reason: string }
+
+/** What the cards of a reply's questions for the user need: how each call was answered, by its
+ * id, whether the answers can't be sent now, and how they're sent. */
+type AskInfo = { answered: Map<string, Answered>; busy: boolean; onSubmit?: (answers: Answers) => void }
 
 /** Loads and saves what the user writes but hasn't sent. */
 export type DraftStore = { load: () => Promise<string>; save: (text: string) => Promise<void> }
@@ -195,6 +204,7 @@ export function Conversation({
   onSend,
   onStop,
   onAnswer,
+  onAnswerQuestions,
   queued = NO_QUEUE,
   onSendQueuedNow,
   onRemoveQueued,
@@ -677,9 +687,11 @@ export function Conversation({
       }))
     if (showReply && reply) sources.push({ key: 'reply', role: 'assistant', blocks: reply, running: true, writing: true })
     const card = (block: ToolUseBlock, running: boolean) =>
-      subagentsContext !== null && cardKind(block, callState(block, results, running, current, approval), results) !== null
+      cardKind(block, callState(block, results, running, current, approval), results, subagentsContext !== null) !== null
     return buildPieces(sources, card, pending !== null || (running && compacting))
   }, [messages, reply, showReply, running, compacting, pending, results, current, approval, subagentsContext])
+  const answered = useMemo(() => answeredCalls(messages ?? []), [messages])
+  const ask: AskInfo = { answered, busy: readOnly || running || pending !== null, onSubmit: onAnswerQuestions }
   const renderPiece = (piece: Piece) =>
     piece.kind === 'chain' ? (
       <ToolChain
@@ -704,6 +716,7 @@ export function Conversation({
         approval={approval}
         onAnswer={onAnswer}
         providers={providers}
+        ask={ask}
       />
     )
 
@@ -871,22 +884,26 @@ export function Conversation({
   )
 }
 
-/** Which card a call shows as among the subagents' (a start, or a wait for them), if it does:
- * unless it needs an answer, failed, or won't run; those show as the calls they are. */
+/** Which card a call shows as, if it does: questions for the user, or with `subagents`, one of
+ * theirs (a start, or a wait for them). Unless it needs an answer, failed, or won't run; those
+ * show as the calls they are. */
 function cardKind(
   block: ToolUseBlock,
   state: ReturnType<typeof callState>,
   results: Map<string, ToolResultBlock>,
-): 'start' | 'wait' | null {
+  subagents: boolean,
+): 'ask' | 'start' | 'wait' | null {
   const plain = state === 'waiting' || state === 'not-run' || !!results.get(block.id)?.is_error
   if (plain) return null
+  if (block.name === ASK_TOOL && parseQuestions(block.input)) return 'ask'
+  if (!subagents) return null
   if (block.name === START_TOOL) return 'start'
   if (block.name === WAIT_TOOL && waitIds(block.input)) return 'wait'
   return null
 }
 
 /** A block of a message (or of the reply) outside a chain: reasoning folded away, text as a
- * bubble, a tool call as a row, or a subagent's card. */
+ * bubble, a tool call as a row, or a card: questions for the user, or a subagent's. */
 function BlockView({
   piece,
   results,
@@ -894,6 +911,7 @@ function BlockView({
   approval,
   onAnswer,
   providers,
+  ask,
 }: {
   piece: Extract<Piece, { kind: 'block' }>
   results: Map<string, ToolResultBlock>
@@ -901,6 +919,7 @@ function BlockView({
   approval: Approval | null
   onAnswer: (call: string, approve: boolean) => void
   providers: Provider[]
+  ask: AskInfo
 }) {
   const subagents = useContext(SubagentsContext)
   const { role, block } = piece
@@ -929,7 +948,18 @@ function BlockView({
   if (block.type !== 'tool_use') return null
   const result = results.get(block.id) ?? null
   const state = callState(block, results, piece.running, current, approval)
-  const card = subagents ? cardKind(block, state, results) : null
+  const card = cardKind(block, state, results, subagents !== null)
+  if (card === 'ask') {
+    return (
+      <AskUser
+        call={block.id}
+        questions={parseQuestions(block.input)!}
+        answered={ask.answered.get(block.id)}
+        busy={ask.busy}
+        onSubmit={ask.onSubmit}
+      />
+    )
+  }
   if (card === 'start') return <SubagentCard call={block.id} input={block.input} result={result} />
   if (card === 'wait') return <SubagentWait ids={waitIds(block.input)!} state={state} />
   return (

@@ -251,7 +251,8 @@ struct Status {
     id: i64,
     /// Whether a reply is on the way.
     running: bool,
-    /// Whether its run waits for the user to approve a call.
+    /// Whether it waits for the user: its run for them to approve a call, or its questions
+    /// (`ask_user`) for their answers.
     waiting: bool,
     /// How its last run ended: `round_limit`, `error`, `end_turn` or `stopped`; null while it has
     /// never run, and while a run goes on.
@@ -273,7 +274,7 @@ async fn status(
     let user = caller.acting_as(of.user)?;
     sessions::transcript(&state.db, user, id).await?;
     let running = state.runs.is_running(id);
-    let waiting = state.runs.is_waiting(id);
+    let waiting = state.runs.is_waiting(id) || sessions::asks_user(&state.db, id).await?;
     // A run's ending is kept before it's let go, so one that isn't running has it.
     let (last_end, last_error) = if running {
         (None, None)
@@ -424,8 +425,10 @@ pub(crate) mod tests {
     /// it has, `approve` calls a tool that asks for approval, then says `approved`, and `long
     /// report` writes 30000 characters. A line `describe` answers with what the last user message's
     /// blocks are. `edit` writes a file in the shared folder, and `edit badly` fails to edit one,
-    /// then they say `edited`; summarizing `which model`, it says the model it is. Its file store
-    /// has two files, [`DOCX`] and [`PNG`].
+    /// then they say `edited`; summarizing `which model`, it says the model it is. `ask` asks the
+    /// user two questions with `ask_user` and lists /shared in the same reply, `ask badly` asks
+    /// none; asked again with their results, either says `went on`. Its file store has two files,
+    /// [`DOCX`] and [`PNG`].
     pub(crate) async fn fake_system() -> String {
         let fake = Router::new()
             .route(
@@ -622,6 +625,33 @@ pub(crate) mod tests {
                         _ if summarizing && user == Some("which model") => {
                             end(format!("summary by {}", request.model))
                         }
+                        "ask" | "ask badly" if !summarizing && !answered_tools => vec![
+                            Event::ToolUse {
+                                id: format!("ask-{}", request.messages.len()),
+                                name: "ask_user".into(),
+                                input: match last {
+                                    "ask" => json!({ "questions": [
+                                        {
+                                            "id": "db", "question": "Which database?",
+                                            "kind": "single", "allow_other": true,
+                                            "options": [{ "label": "Postgres" }, { "label": "SQLite" }],
+                                            "recommended": ["SQLite"], "why": "It's one file.",
+                                        },
+                                        { "id": "notes", "question": "Anything else?", "kind": "text" },
+                                    ]}),
+                                    _ => json!({ "questions": [] }),
+                                },
+                            },
+                            Event::ToolUse {
+                                id: format!("call-{}", request.messages.len()),
+                                name: "shared_list".into(),
+                                input: json!({ "path": "/shared" }),
+                            },
+                            Event::Stop {
+                                reason: StopReason::ToolUse,
+                            },
+                        ],
+                        "ask" | "ask badly" if !summarizing => end("went on".into()),
                         _ if summarizing => match user.unwrap_or_default() {
                             "count, no summary" | "dig, no summary" => {
                                 if user == Some("dig, no summary") {

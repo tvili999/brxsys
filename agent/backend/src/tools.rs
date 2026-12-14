@@ -1,5 +1,5 @@
 //! A run's tools: the agent's own (see `shared.rs`, `skills.rs`, `transcripts.rs`, `brx.rs`,
-//! `files.rs` and `agents.rs`), and those from packages (or dev tunnels) with the `brxsys.ai-tools` label, called
+//! `files.rs`, `agents.rs` and `ask.rs`), and those from packages (or dev tunnels) with the `brxsys.ai-tools` label, called
 //! through the system's proxy (see `brxsys-tool-api`). Skills from packages with the
 //! `brxsys.ai-skills` label come with them. They're looked up at the start of each run, so a run
 //! has the same tools and skills throughout, and a package that doesn't answer is left out of it.
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
 use crate::{
-    agents, brx, files,
+    agents, ask, brx, files,
     images::{self, Block},
     providers::Providers,
     runs,
@@ -102,6 +102,7 @@ enum Own {
     Brx,
     Files,
     Agents,
+    Ask,
 }
 
 impl Own {
@@ -113,6 +114,7 @@ impl Own {
             Self::Brx => brx::NAME,
             Self::Files => files::NAME,
             Self::Agents => agents::NAME,
+            Self::Ask => ask::NAME,
         }
     }
 }
@@ -146,9 +148,10 @@ impl Tools {
         &self.api
     }
 
-    /// The agent's own tools and those the packages have now, and the packages' skills. With
-    /// `agents`, the tools for starting subagents too, which list the models they can use.
-    pub async fn discover(&self, agents: bool) -> Toolset {
+    /// The agent's own tools and those the packages have now, and the packages' skills. Unless
+    /// it's for a `subagent`, the tools for starting subagents too, which list the models they can
+    /// use, and the one for asking the user questions.
+    pub async fn discover(&self, subagent: bool) -> Toolset {
         let mut own = vec![
             (Own::Shared, shared::definitions()),
             (Own::Skills, skills::definitions()),
@@ -157,9 +160,9 @@ impl Tools {
             (Own::Files, files::definitions()),
         ];
         let providers = async {
-            match agents {
-                true => Some(self.providers.list().await),
-                false => None,
+            match subagent {
+                false => Some(self.providers.list().await),
+                true => None,
             }
         };
         let (tools, package_skills, providers) = tokio::join!(
@@ -169,6 +172,7 @@ impl Tools {
         );
         if let Some(providers) = providers {
             own.push((Own::Agents, agents::definitions(&providers)));
+            own.push((Own::Ask, ask::definitions()));
         }
         let mut toolset = Toolset::new(own, tools);
         toolset.skills = package_skills
@@ -321,6 +325,7 @@ impl Tools {
             Source::Own(Own::Agents) => {
                 return agents::call(caller, &entry.definition.name, input).await;
             }
+            Source::Own(Own::Ask) => return ask::call(&entry.definition.name, input),
             Source::Package(package) => package,
         };
         let output = self
@@ -393,8 +398,10 @@ impl Toolset {
                     tracing::warn!(prefix, tool = definition.name, "skipping a tool");
                     continue;
                 }
+                // Asking the user questions needs no approval of theirs.
                 let asks = !definition.requires_approval
-                    && definition.input_schema["properties"].get(APPROVAL_FIELD).is_none();
+                    && definition.input_schema["properties"].get(APPROVAL_FIELD).is_none()
+                    && !matches!(source, Source::Own(Own::Ask));
                 tools.push(Entry {
                     name,
                     source: source.clone(),

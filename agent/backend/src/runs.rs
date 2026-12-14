@@ -11,6 +11,9 @@
 //! hears about it before it goes on. The user may decline with a message, which is stored after the
 //! results as theirs.
 //!
+//! A reply that asks the user questions (`ask_user`, see `ask.rs`) ends the run once its calls are
+//! done, rather than waiting for the answers: they come as the user's next message.
+//!
 //! A run may compact the session instead of answering (see `compact.rs`): the model sees the
 //! conversation from the last summary on. A run that answers compacts it by itself before a
 //! request when the context is nearly full, and goes on from the summary.
@@ -54,7 +57,7 @@ use sqlx::SqlitePool;
 use tokio::sync::{broadcast, oneshot, watch};
 
 use crate::{
-    AppState, attachments,
+    AppState, ask, attachments,
     images::{Block, Loader},
     providers::{Providers, ServedBy},
     router::{Routing, Tier},
@@ -96,6 +99,11 @@ and the call waits for their answer. The rules below say which calls need it, al
 asked for exactly that call: asking isn't approving. When the user declines a call, don't do the \
 same another way: ask them what they want.";
 
+/// What the system prompt adds for a session the user talks to: a subagent can't ask them.
+const ASK: &str = "When you need a decision or information only the user has, especially a choice \
+among options, ask with ask_user rather than in your reply: the chat shows the questions as a \
+form, and your turn ends there.";
+
 /// What a subagent's system prompt adds, with its parent's id for `{parent}`.
 const SUBAGENT: &str = "You are a subagent of session {parent}: that session's agent started you \
 to do one job for it, given in your first message. Do exactly that job, nothing more. You can't \
@@ -131,7 +139,8 @@ impl Approvals {
     }
 
     /// The system prompt, with what it says about skills, for a subagent (of `parent`) what it's
-    /// there for, and the session's id and its user's name (when the agent knows it).
+    /// there for (else when to ask the user questions), and the session's id and its user's name
+    /// (when the agent knows it).
     fn system_prompt(
         self,
         skills: &str,
@@ -143,9 +152,10 @@ impl Approvals {
             Self::Normal => NORMAL,
             Self::Relaxed => RELAXED,
         };
-        let subagent = parent
-            .map(|parent| format!("\n\n{}", SUBAGENT.replace("{parent}", &parent.to_string())))
-            .unwrap_or_default();
+        let role = match parent {
+            Some(parent) => SUBAGENT.replace("{parent}", &parent.to_string()),
+            None => ASK.to_owned(),
+        };
         let whose = match username {
             Some(username) => format!(
                 "You're working for the user `{username}` (their username on the system), in \
@@ -153,7 +163,7 @@ impl Approvals {
             ),
             None => format!("You're in session {session} of the agent."),
         };
-        format!("{SYSTEM_PROMPT} {rules}{subagent}\n\n{whose}\n\n{skills}")
+        format!("{SYSTEM_PROMPT} {rules}\n\n{role}\n\n{whose}\n\n{skills}")
     }
 }
 
@@ -754,9 +764,9 @@ impl Run {
 
     async fn answer_rounds(&self, context: &Context, request: Request) -> Outcome {
         // The model that answers: its window, for its replies' context size, and whether it sees
-        // images; asked meanwhile. A subagent can't start subagents of its own.
+        // images; asked meanwhile. A subagent can't start subagents of its own, nor ask the user.
         let (toolset, model) = tokio::join!(
-            context.tools.discover(request.parent.is_none()),
+            context.tools.discover(request.parent.is_some()),
             context.providers.model(&request.provider, &request.model),
         );
         let window = model.as_ref().and_then(|model| model.context_window);
@@ -895,6 +905,12 @@ impl Run {
             if let Some(routing) = &routing {
                 routing.after_calls(&context.db, &calls, &results).await;
             }
+            // Questions for the user end the turn: nothing waits for the answers. Unless the user
+            // declined a later call with a message, which the model answers first.
+            let asked = message.is_none()
+                && calls.iter().any(|(id, name, _)| {
+                    name == ask::TOOL && results.get(id).is_some_and(|(_, is_error)| !is_error)
+                });
             let not_run = match &ending {
                 Ending::Stopped(StopReason::ToolUse) | Ending::Cancelled => {
                     "the user stopped the run before this call finished"
@@ -945,6 +961,9 @@ impl Run {
             match ending {
                 Ending::Stopped(StopReason::ToolUse) if !*self.stopped.borrow() => {}
                 ending => return self.ended(Some(ending)),
+            }
+            if asked {
+                return Outcome::EndTurn;
             }
             messages.push(reply);
             messages.push(results_message);
@@ -1318,6 +1337,14 @@ mod tests {
         let prompt = Approvals::Relaxed.system_prompt("SKILLS", None, 7, None);
         assert!(prompt.contains("\n\nYou're in session 7 of the agent.\n\nSKILLS"));
         assert!(!prompt.contains("working for"));
+    }
+
+    #[test]
+    fn only_sessions_the_user_talks_to_are_told_to_ask_them() {
+        let prompt = Approvals::Normal.system_prompt("", None, 1, None);
+        assert!(prompt.contains(&format!("\n\n{ASK}\n\nYou're in session 1")), "{prompt}");
+        let prompt = Approvals::Relaxed.system_prompt("", Some(3), 1, None);
+        assert!(!prompt.contains("ask_user"), "{prompt}");
     }
 
     #[test]

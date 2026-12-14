@@ -811,7 +811,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn subagents_cant_start_subagents() {
+    async fn subagents_cant_start_subagents_or_ask_the_user() {
         let agent = Agent::new().await;
         let parent = parent(&agent, "list tools").await;
         agent.ended(parent).await;
@@ -819,12 +819,15 @@ mod tests {
         let tools = tools.as_str().unwrap();
         assert!(tools.contains("agents_start"), "{tools}");
         assert!(tools.contains("sessions_read"), "{tools}");
+        assert!(tools.contains("ask_user"), "{tools}");
 
+        // Nor ask the user anything.
         let id = start(&agent, parent, "list tools").await.unwrap();
         let reports = wait(&agent, parent, &[id], 10).await;
         let tools = reports[0].1.as_str().unwrap();
         assert!(tools.contains("sessions_read"), "{tools}");
         assert!(!tools.contains("agents_"), "{tools}");
+        assert!(!tools.contains("ask_user"), "{tools}");
     }
 
     #[tokio::test]

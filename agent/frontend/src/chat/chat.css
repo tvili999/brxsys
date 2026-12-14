@@ -1922,6 +1922,123 @@ body,
   font-weight: 600;
 }
 
+/* A reply's questions for the user, in place of its call: a card with a form, peach while it waits
+   for the answers (it's the user's turn), then what they answered. */
+.chat-ask {
+  display: grid;
+  gap: 10px;
+  align-self: flex-start;
+  width: min(100%, 560px);
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--bx-line);
+  border-radius: 10px;
+  background: var(--bx-surface);
+  font-size: var(--bx-text-small);
+}
+
+.chat-ask--open {
+  border-color: var(--bx-peach);
+  background: var(--bx-peach-soft);
+}
+
+.chat-ask-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-ask-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--bx-text-3);
+}
+
+.chat-ask--open .chat-ask-icon {
+  color: var(--bx-peach);
+}
+
+.chat-ask-title {
+  font-weight: 600;
+}
+
+.chat-ask-form,
+.chat-ask-question,
+.chat-ask-options {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-ask-form {
+  gap: 14px;
+}
+
+.chat-ask-options {
+  gap: 2px;
+}
+
+.chat-ask-header {
+  margin: 0 0 2px;
+  color: var(--bx-text-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* A whole row picks its option: a big target on a phone. */
+.chat-ask-option {
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+
+.chat-ask-option:hover {
+  background: var(--bx-surface-2);
+}
+
+.chat-ask-option .bx-check-row-title {
+  font-size: var(--bx-text-small);
+}
+
+.chat-ask-radio {
+  border-radius: 50%;
+}
+
+.chat-ask-recommended {
+  margin-left: 6px;
+  vertical-align: 1px;
+}
+
+textarea.chat-ask-textarea {
+  min-height: 72px;
+}
+
+.chat-ask :is(.chat-ask-why, .chat-ask-answer) {
+  margin: 0;
+}
+
+.chat-ask-why {
+  color: var(--bx-text-2);
+  font-size: 12px;
+}
+
+.chat-ask-answer {
+  padding-left: 10px;
+  border-left: 2px solid var(--bx-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-ask-answer--none {
+  color: var(--bx-text-3);
+}
+
+.chat-ask-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
 /* A subagent's session opened by itself: no composer, a line saying why. */
 .chat-read-only {
   display: flex;

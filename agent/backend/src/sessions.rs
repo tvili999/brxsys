@@ -17,7 +17,7 @@ use sqlx::{FromRow, SqliteExecutor};
 use brxsys_provider_api::{Effort, Usage};
 
 use crate::{
-    AppState, attachments,
+    AppState, ask, attachments,
     error::ApiError,
     folders,
     patch::Patch,
@@ -41,6 +41,9 @@ const WATCHDOG: &str = "watchdog";
 /// [`add_note`]), with the package's name. The model sees it, introduced as such, with the next
 /// message (see `runs::provider_messages`).
 pub const NOTE: &str = "note";
+/// The field that marks a text block as the user's answers to the questions a reply asked them
+/// (see `ask.rs`), with the answers as the page sent them. The model sees the block's text.
+const ANSWERS: &str = "answers";
 /// What `last_end` holds while a run goes on.
 const RUNNING: &str = "running";
 
@@ -56,6 +59,24 @@ macro_rules! last_active {
     };
 }
 
+/// Whether a session waits for the user's answers: its last message holds the results of a reply
+/// that asked them questions, and the call worked (see `ask.rs`). `ask_user` is `ask::TOOL`.
+macro_rules! asking {
+    () => {
+        "EXISTS (SELECT 1 FROM messages AS results
+                 JOIN messages AS reply ON reply.id = (SELECT max(id) FROM messages
+                     WHERE session_id = sessions.id AND id < results.id)
+                 JOIN json_each(reply.content) AS call
+                 JOIN json_each(results.content) AS result
+                 WHERE results.id = (SELECT max(id) FROM messages WHERE session_id = sessions.id)
+                   AND results.role = 'user' AND reply.role = 'assistant'
+                   AND json_extract(call.value, '$.type') = 'tool_use'
+                   AND json_extract(call.value, '$.name') = 'ask_user'
+                   AND json_extract(result.value, '$.tool_use_id') = json_extract(call.value, '$.id')
+                   AND NOT COALESCE(json_extract(result.value, '$.is_error'), 0))"
+    };
+}
+
 /// The session columns, as a macro so queries stay `&'static str` (sqlx only takes dynamic SQL
 /// marked safe).
 macro_rules! session_columns {
@@ -67,7 +88,9 @@ macro_rules! session_columns {
              CASE WHEN saved_at IS NULL AND parent_id IS NULL THEN strftime('%Y-%m-%dT%H:%M:%fZ', ",
             last_active!(),
             ", '+' || (SELECT temporary_session_days FROM settings WHERE id = 1) || ' days') \
-             END AS expires_at"
+             END AS expires_at, ",
+            asking!(),
+            " AS asking"
         )
     };
 }
@@ -92,9 +115,13 @@ pub struct Session {
     /// Whether a reply is on the way.
     #[sqlx(skip)]
     running: bool,
-    /// Whether its run waits for the user to approve a call.
+    /// Whether it waits for the user: its run for them to approve a call, or its questions for
+    /// their answers.
     #[sqlx(skip)]
     waiting: bool,
+    /// Whether its questions wait for the user's answers (see [`asking!`]).
+    #[serde(skip)]
+    asking: bool,
     /// For a subagent: the session that started it, and the id of the `agents_start` call that
     /// did.
     pub parent_id: Option<i64>,
@@ -245,7 +272,7 @@ async fn list(user: User, State(state): State<AppState>) -> Result<Json<Vec<Sess
     .await?;
     for session in &mut sessions {
         session.running = state.runs.is_running(session.id);
-        session.waiting = state.runs.is_waiting(session.id);
+        session.waiting = state.runs.is_waiting(session.id) || session.asking;
     }
     Ok(Json(sessions))
 }
@@ -361,7 +388,7 @@ pub async fn get_owned(state: &AppState, user: User, id: i64) -> Result<Session,
     let session = fetch(&mut *conn, id).await?;
     Ok(Session {
         running: state.runs.is_running(id),
-        waiting: state.runs.is_waiting(id),
+        waiting: state.runs.is_waiting(id) || session.asking,
         ..session
     })
 }
@@ -452,7 +479,7 @@ async fn update(
     tx.commit().await?;
     Ok(Json(Session {
         running: state.runs.is_running(id),
-        waiting: state.runs.is_waiting(id),
+        waiting: state.runs.is_waiting(id) || session.asking,
         ..session
     }))
 }
@@ -669,25 +696,86 @@ struct SendMessage {
     /// The ids of files in the system's file store the user attached (see `attachments.rs`).
     #[serde(default)]
     files: Vec<String>,
+    /// The user's answers to the questions the session asks them (see `ask.rs`), sent on their
+    /// own: without text or files.
+    #[serde(default)]
+    answers: Option<ask::Answers>,
     /// What to answer with, as the page shows it; stored on the session.
     #[serde(flatten)]
     model: ModelChoice,
 }
 
-/// Stores the user's message and starts the run that answers it. The response is the run's
-/// events: `message` (the stored message), the reply as it comes (`thinking`, `text`), `message`
-/// (the stored reply), `error` if it failed, then `done`. Closing it doesn't stop the run.
+/// Stores the user's message (or their answers to the session's questions) and starts the run that
+/// answers it. The response is the run's events: `message` (the stored message), the reply as it
+/// comes (`thinking`, `text`), `message` (the stored reply), `error` if it failed, then `done`.
+/// Closing it doesn't stop the run.
 async fn send(
     user: User,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(body): Json<SendMessage>,
 ) -> Result<Response, ApiError> {
-    check_message(&body.text, body.files.len())?;
+    if body.answers.is_none() {
+        check_message(&body.text, body.files.len())?;
+    } else if !body.text.trim().is_empty() || !body.files.is_empty() {
+        return Err(ApiError::BadRequest("answers go on their own, without text or files".into()));
+    }
     ensure_owned(&state.db, user, id).await?;
-    let files = attachments::resolve(state.tools.api(), &body.files).await?;
-    let events = start_turn(&state, user, id, &body.text, files, body.model, None).await?;
+    let blocks = match body.answers {
+        Some(answers) => vec![answers_block(&state.db, id, answers).await?],
+        None => attachments::resolve(state.tools.api(), &body.files).await?,
+    };
+    let events = start_turn(&state, user, id, &body.text, blocks, body.model, None).await?;
     Ok(runs::sse(events).into_response())
+}
+
+/// The text block of the user's answers to the questions the session asks them (see `ask.rs`):
+/// its text says them for the model, and its `answers` field keeps them as they were sent, for the
+/// page. 409 unless the session waits for the answers to that call.
+async fn answers_block(
+    db: &sqlx::SqlitePool,
+    id: i64,
+    answers: ask::Answers,
+) -> Result<Value, ApiError> {
+    let not_asked = || ApiError::Conflict("the session doesn't wait for answers to that call".into());
+    if !asks_user(db, id).await? {
+        return Err(not_asked());
+    }
+    // The newest message holds the results; its page goes back to the reply that asked.
+    let mut conn = db.acquire().await?;
+    let all = IdRange {
+        before: None,
+        after: None,
+    };
+    let page = load_page(&mut conn, id, all, 1).await?;
+    let input = page
+        .messages
+        .iter()
+        .filter(|message| message.role == "assistant")
+        .flat_map(|message| message.content.as_array().into_iter().flatten())
+        .find(|block| {
+            block["type"] == "tool_use"
+                && block["name"] == ask::TOOL
+                && block["id"] == answers.call.as_str()
+        })
+        .map(|block| block["input"].clone())
+        .ok_or_else(not_asked)?;
+    let text = ask::render(input, &answers).map_err(ApiError::BadRequest)?;
+    if text.len() > MAX_MESSAGE_LEN {
+        return Err(ApiError::BadRequest(format!(
+            "the answers must be at most {MAX_MESSAGE_LEN} bytes"
+        )));
+    }
+    Ok(json!({ "type": "text", "text": text, ANSWERS: answers }))
+}
+
+/// Whether the session waits for the user's answers to its questions (see [`asking!`]).
+pub async fn asks_user(db: &sqlx::SqlitePool, id: i64) -> Result<bool, ApiError> {
+    sqlx::query_scalar(concat!("SELECT ", asking!(), " FROM sessions WHERE id = ?"))
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(ApiError::NotFound)
 }
 
 /// Refuses a message without text or files, and one with too much text.
@@ -702,8 +790,9 @@ pub fn check_message(text: &str, files: usize) -> Result<(), ApiError> {
 }
 
 /// Stores a message of the user's in their session and starts the run that answers it, with the
-/// model given (which the session keeps). `files` are the blocks of the files attached to it (see
-/// `attachments::resolve`), stored after the text. The run's events, as [`send`] describes them.
+/// model given (which the session keeps). `blocks` are stored after the text: those of the files
+/// attached to it (see `attachments::resolve`), or of the user's answers to questions (see
+/// [`answers_block`]). The run's events, as [`send`] describes them.
 /// `watchdog` names the package that sends it on the user's behalf, which marks the message as
 /// its for the page.
 pub async fn start_turn(
@@ -711,11 +800,11 @@ pub async fn start_turn(
     user: User,
     id: i64,
     text: &str,
-    files: Vec<Value>,
+    blocks: Vec<Value>,
     model: ModelChoice,
     watchdog: Option<&str>,
 ) -> Result<impl futures_util::Stream<Item = runs::SseItem> + Send + use<>, ApiError> {
-    check_message(text, files.len())?;
+    check_message(text, blocks.len())?;
     let text = text.trim();
     let model = validate_model(model)?;
     let (Some(provider), Some(model_id)) = (model.provider.clone(), model.model.clone()) else {
@@ -758,7 +847,7 @@ pub async fn start_turn(
         }
         content.push(block);
     }
-    content.extend(files);
+    content.extend(blocks);
     if approvals_in_effect(&earlier) != approvals {
         content.insert(0, approvals_note(&approvals));
     }

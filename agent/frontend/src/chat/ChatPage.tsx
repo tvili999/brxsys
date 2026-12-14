@@ -5,6 +5,7 @@ import {
   api,
   ApiError,
   ConnectionLost,
+  type Answers,
   type Approvals,
   type ContentBlock,
   type FileBlock,
@@ -482,7 +483,9 @@ export function ChatPage() {
     return true
   }
 
-  const send = async (text: string, files: FileBlock[]) => {
+  /** Sends a message with its files, or the user's answers to the questions a reply asked them
+   * (on their own). */
+  const send = async (text: string, files: FileBlock[], answers?: Answers) => {
     if (!choice) return
     // While a call waits for approval, a message declines it and says what to do instead.
     const waitingCall = active === null ? null : runs[active]?.approval
@@ -509,7 +512,7 @@ export function ChatPage() {
       }
       const id = session
       const ids = files.map((file) => file.file_id)
-      await follow(id, (stream) => api.send(id, text, ids, choice, stream))
+      await follow(id, (stream) => api.send(id, text, ids, choice, stream, answers))
     } catch (err) {
       fail(err)
       setPending(null)
@@ -757,6 +760,7 @@ export function ChatPage() {
               onRemoveQueued={removeQueued}
               draft={draftStore}
               onAnswer={answer}
+              onAnswerQuestions={(answers) => void send('', [], answers)}
               reconnecting={!!activeRun?.reconnecting || unreachable}
               context={activeSession?.context ?? null}
               subagents={subagentsInfo}
