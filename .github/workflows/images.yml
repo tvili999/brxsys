@@ -1,0 +1,127 @@
+# Builds the release images and pushes them to GHCR as ghcr.io/<owner>/brxsys/<name>:
+#   :sha-<short sha>  every build
+#   :<branch>         every build of a branch (slashes become dashes)
+#   :latest           builds of main only; what system/host/brx-autoupdate.sh follows
+# For each package it also keeps a .brx (amd64) as the run's artifact, ready to install in the UI.
+#
+# Runs on every push to a branch of this repo (main: amd64 + arm64, other branches: amd64 only) and
+# by hand (Actions → Images → Run workflow), for one image or all. Images whose files didn't change
+# come from the layer cache (GitHub's cache, one scope per image) in a minute or two.
+name: Images
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+    inputs:
+      image:
+        description: The image to build (a project dir, e.g. agent), or "all".
+        default: all
+      platforms:
+        description: Platforms to build for.
+        default: linux/amd64
+        type: choice
+        options: [linux/amd64, "linux/amd64,linux/arm64"]
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  # Every project dir with a release Dockerfile, or just the one asked for by hand.
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      names: ${{ steps.list.outputs.names }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        env:
+          WANTED: ${{ inputs.image || 'all' }}
+        run: |
+          names=$(ls -d */.docker/Dockerfile | cut -d/ -f1 | jq -Rnc '[inputs]')
+          if [ "$WANTED" != all ]; then
+            names=$(jq -c --arg w "$WANTED" 'map(select(. == $w))' <<< "$names")
+            [ "$names" != "[]" ] || { echo "no $WANTED/.docker/Dockerfile" >&2; exit 1; }
+          fi
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+
+  image:
+    name: ${{ matrix.name }}
+    needs: list
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON(needs.list.outputs.names) }}
+    env:
+      NAME: ${{ matrix.name }}
+      # build-push-action's build records would add a second artifact per image.
+      DOCKER_BUILD_RECORD_UPLOAD: false
+      PLATFORMS: ${{ inputs.platforms || (github.ref == 'refs/heads/main' && 'linux/amd64,linux/arm64' || 'linux/amd64') }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name and build context
+        run: |
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          echo "REGISTRY_IMAGE=ghcr.io/$owner/brxsys" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/$owner/brxsys/$NAME" >> "$GITHUB_ENV"
+          echo "SHA_TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          # dev-client is built on its own dir; everything else on the repo root (for ui-kit/ and client/).
+          if [ "$NAME" = dev-client ]; then echo "CONTEXT=dev-client" >> "$GITHUB_ENV"; else echo "CONTEXT=." >> "$GITHUB_ENV"; fi
+
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=ref,event=branch
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      # Only the sandbox's and environment-incus's Debian stages run on the target platform; the
+      # rest cross-compile, so arm64 needs emulation only there.
+      - uses: docker/setup-qemu-action@v3
+        if: contains(env.PLATFORMS, 'arm64')
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.CONTEXT }}
+          file: ${{ matrix.name }}/.docker/Dockerfile
+          platforms: ${{ env.PLATFORMS }}
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+
+      - name: Make the .brx
+        if: hashFiles(format('{0}/manifest.json', matrix.name)) != ''
+        run: |
+          sudo apt-get install -y -qq libarchive-tools >/dev/null
+          # Pulled and saved here rather than by fetch-brx.sh: `docker save --platform` needs the
+          # containerd image store, which the runner's Docker may not use.
+          docker pull -q --platform linux/amd64 "$IMAGE:$SHA_TAG"
+          docker save -o "$RUNNER_TEMP/image.tar" "$IMAGE:$SHA_TAG"
+          IMAGE_TAR="$RUNNER_TEMP/image.tar" scripts/fetch-brx.sh "$NAME" "$SHA_TAG" linux/amd64
+
+      - uses: actions/upload-artifact@v4
+        if: hashFiles(format('{0}/manifest.json', matrix.name)) != ''
+        with:
+          name: ${{ matrix.name }}-brx
+          path: ${{ matrix.name }}/dist/*.brx
+          retention-days: 30
+          compression-level: 0
