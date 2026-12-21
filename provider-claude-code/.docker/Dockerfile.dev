@@ -13,7 +13,7 @@ ARG PNPM_VERSION=10.30.3
 RUN npm install -g pnpm@${PNPM_VERSION}
 
 # Keep in sync with the release Dockerfile.
-ARG CLAUDE_CODE_VERSION=2.1.311
+ARG CLAUDE_CODE_VERSION=2.1.354
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
 RUN rustup component add rustfmt clippy \

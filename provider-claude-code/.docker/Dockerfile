@@ -54,7 +54,7 @@ RUN --mount=type=cache,id=cargo-registry-${TARGETARCH},target=/usr/local/cargo/r
 # stream-json output, so a new version is a deliberate upgrade.
 FROM --platform=$BUILDPLATFORM node:24-alpine AS claude
 ARG TARGETARCH
-ARG CLAUDE_CODE_VERSION=2.1.311
+ARG CLAUDE_CODE_VERSION=2.1.354
 WORKDIR /tmp/claude
 RUN case "${TARGETARCH}" in \
         amd64) arch=x64 ;; \
