@@ -58,6 +58,8 @@ const RECIPES: Record<SoundKind, { notes: Note[]; partials: number[]; peak: numb
 
 /** This browser's sound settings: each on unless turned off. */
 export function soundSettings(): SoundSettings {
+  // Once storage refused a change, this page's own choice wins over what's stored.
+  if (fallbackSettings) return { ...fallbackSettings }
   try {
     const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as Partial<SoundSettings> | null
     return {
@@ -65,7 +67,7 @@ export function soundSettings(): SoundSettings {
       approval: stored?.approval !== false,
     }
   } catch {
-    return fallbackSettings ?? { ...DEFAULT_SETTINGS }
+    return { ...DEFAULT_SETTINGS }
   }
 }
 
@@ -74,6 +76,7 @@ export function setSoundSetting(kind: SoundKind, on: boolean) {
   const settings = { ...soundSettings(), [kind]: on }
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
+    fallbackSettings = null
   } catch {
     // Storage may be off (private mode, blocked): the switch then lasts until the page closes.
     fallbackSettings = settings
@@ -130,9 +133,11 @@ function audio(create: boolean): AudioContext | null {
   return context
 }
 
-/** Resumes the context if it's suspended; whether it runs. Never throws. */
+/** Resumes the context if it's suspended; whether it runs. Never throws. Without a gesture yet it
+ * doesn't try: resuming then only makes the browser warn in the console. */
 async function running(ctx: AudioContext): Promise<boolean> {
   if (ctx.state === 'running') return true
+  if (!hadGesture()) return false
   try {
     await Promise.race([ctx.resume(), new Promise((resolve) => setTimeout(resolve, RESUME_MS))])
   } catch {
@@ -146,6 +151,9 @@ async function running(ctx: AudioContext): Promise<boolean> {
 export function unlockSoundsOnGesture(): () => void {
   if (!AudioContextOf()) return () => {}
   const unlock = () => {
+    // Not every event is a gesture that lets audio start (Shift, Esc, a touch's pointerdown):
+    // creating or resuming the context on one only warns, so wait for one that is.
+    if (!isGesture()) return
     const ctx = audio(true)
     if (!ctx) return stop()
     if (ctx.state === 'running') return stop()
@@ -155,18 +163,24 @@ export function unlockSoundsOnGesture(): () => void {
     )
   }
   const stop = () => {
-    window.removeEventListener('pointerdown', unlock, true)
-    window.removeEventListener('keydown', unlock, true)
+    for (const type of GESTURE_EVENTS) window.removeEventListener(type, unlock, true)
   }
-  window.addEventListener('pointerdown', unlock, true)
-  window.addEventListener('keydown', unlock, true)
+  for (const type of GESTURE_EVENTS) window.addEventListener(type, unlock, true)
   return stop
 }
 
-/** Whether the page had a user gesture (unknown: assume so), without which creating a context
- * only warns. */
-const hadGesture = () =>
-  (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive ?? true
+/** The events that may be a user gesture: a touch's comes with `pointerup`, not `pointerdown`. */
+const GESTURE_EVENTS = ['pointerdown', 'pointerup', 'keydown'] as const
+
+type UserActivation = { hasBeenActive: boolean; isActive: boolean }
+const userActivation = () => (navigator as Navigator & { userActivation?: UserActivation }).userActivation
+
+/** Whether the page had a user gesture (unknown: assume so), without which creating or resuming a
+ * context only warns. */
+const hadGesture = () => userActivation()?.hasBeenActive ?? true
+
+/** Whether the event being handled is a user gesture (unknown: assume so). */
+const isGesture = () => userActivation()?.isActive ?? true
 
 /**
  * Plays a sound for an event of a run followed here, if it's on in this browser's settings and no
@@ -188,7 +202,10 @@ export function previewSound(kind: SoundKind) {
   const ctx = audio(true)
   if (!ctx) return
   void running(ctx).then((ok) => {
-    if (ok) schedule(ctx, kind, Math.max(0, lastStart + GAP_MS - Date.now()))
+    if (!ok) return
+    // Repeated clicks queue a few previews at most, not a long run of sounds.
+    const delay = Math.max(0, lastStart + GAP_MS - Date.now())
+    if (delay <= MAX_WAIT_MS) schedule(ctx, kind, delay)
   })
 }
 
@@ -245,20 +262,39 @@ async function claim(key: string): Promise<number | null> {
 /** This tab's claims, when localStorage can't keep them. */
 let localClaims: Claims = { keys: {}, last: 0 }
 
+/**
+ * The claims as stored, keeping only what makes sense: times that are finite numbers and not in the
+ * future beyond what a claim can set, so that a broken or tampered value can neither break the
+ * sounds nor silence them until some far-off time.
+ */
+function validClaims(raw: unknown, now: number): Claims {
+  const time = (value: unknown, max: number) =>
+    typeof value === 'number' && Number.isFinite(value) && value <= max ? value : null
+  const claims: Claims = { keys: {}, last: 0 }
+  if (!raw || typeof raw !== 'object') return claims
+  const { keys, last } = raw as { keys?: unknown; last?: unknown }
+  if (keys && typeof keys === 'object' && !Array.isArray(keys)) {
+    for (const [known, at] of Object.entries(keys)) {
+      const valid = time(at, now)
+      if (valid !== null) claims.keys[known] = valid
+    }
+  }
+  claims.last = time(last, now + MAX_WAIT_MS) ?? 0
+  return claims
+}
+
 function claimNow(key: string): number | null {
   const now = Date.now()
   let claims = localClaims
   let stored = true
   try {
-    const raw = JSON.parse(localStorage.getItem(CLAIMS_KEY) ?? 'null') as Claims | null
-    if (raw && typeof raw === 'object' && raw.keys) claims = raw
-    else claims = { keys: {}, last: 0 }
+    claims = validClaims(JSON.parse(localStorage.getItem(CLAIMS_KEY) ?? 'null'), now)
   } catch {
     stored = false
   }
   if (now - (claims.keys[key] ?? -Infinity) < CLAIM_MS) return null
   const delay = Math.max(0, Math.max(claims.last, lastStart) + GAP_MS - now)
-  if (delay > MAX_WAIT_MS) return null
+  if (!Number.isFinite(delay) || delay > MAX_WAIT_MS) return null
   const keys: Record<string, number> = {}
   for (const [known, at] of Object.entries(claims.keys)) if (now - at < CLAIM_MS) keys[known] = at
   keys[key] = now
