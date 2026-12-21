@@ -31,6 +31,21 @@
   margin-top: 0;
 }
 
+.settings-sounds {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 360px;
+  margin-top: 16px;
+}
+
+.settings-sound {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 /* Shown instead of the settings when the page is opened outside the system. */
 .page-message {
   margin: auto;

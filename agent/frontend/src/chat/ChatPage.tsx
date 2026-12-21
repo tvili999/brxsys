@@ -20,6 +20,7 @@ import { Dropdown } from './Dropdown'
 import { ModelPicker } from './ModelPicker'
 import { APPROVALS_LABELS, rememberChoice, resolveChoice, sessionChoice } from './models'
 import { SessionTree, type Item } from './SessionTree'
+import { playSound, unlockSoundsOnGesture } from './sounds'
 import { SubagentPanel } from './SubagentPanel'
 import { isOver, liveState, type SubagentsInfo } from './subagentState'
 import { formatExpiry, useNow } from './time'
@@ -245,14 +246,18 @@ export function ChatPage() {
   const refreshSessions = useCallback(() => {
     const asked = Date.now()
     return api.sessions().then(
-      (list) => {
+      (list): Session[] | null => {
         setSessions(sortSessions(list))
         setListedAt(asked)
         setUnreachable(false)
+        return list
       },
       // Only no answer, or a proxy or tunnel in between failing, says the connection is down; the
       // backend's own errors don't.
-      (err: unknown) => setUnreachable(cutOff(err)),
+      (err: unknown) => {
+        setUnreachable(cutOff(err))
+        return null
+      },
     )
   }, [])
 
@@ -317,6 +322,8 @@ export function ChatPage() {
   const notFound = missing && checked === selected
   const active = missing ? null : selected
   const activeSession = sessions?.find((session) => session.id === active)
+  /** Sessions whose run the user stopped here, until it ends: its end plays no sound. */
+  const stopping = useRef(new Set<number>())
   const {
     messages,
     error: loadMessagesError,
@@ -338,15 +345,28 @@ export function ChatPage() {
       // Shown at once; the list says the same once it's asked again.
       onUsage: (session, context) =>
         setSessions((current) => current && current.map((s) => (s.id === session ? { ...s, context } : s))),
-      onEnd: (session) => {
+      onEnd: (session, end) => {
         setPending((current) => (current?.session === session ? null : current))
+        const stoppedHere = stopping.current.delete(session)
         // Its activity time and running mark changed, and so may its subagents'.
-        void refreshSessions()
+        const listed = refreshSessions()
+        // It's the user's turn again: a chime, unless the run was stopped, only compacted, or the
+        // session goes on with its queue. The list tells whether it was stopped (here or anywhere
+        // else), and when it ended, which every page following it agrees on.
+        if (!stoppedHere && !end.next && !end.compactOnly)
+          void listed.then((list) => {
+            const ended = list?.find((s) => s.id === session)
+            if (!ended || ended.running || ended.last_end === 'stopped') return
+            void playSound('done', `${session}:${ended.last_end ?? ''}:${ended.last_end_at ?? ''}`)
+          })
         // Its end sent the next queued message on, or left the queue to the user.
         void refreshQueue(session)
       },
+      onWait: (_session, key) => void playSound('approval', key),
     },
   )
+  // Audio can play once the page had a gesture: the first click or key press unlocks it.
+  useEffect(() => unlockSoundsOnGesture(), [])
 
   // The queue of the session shown loads when it's opened, and again with each look at the
   // sessions, so what another page or device queued (or sent) shows.
@@ -509,7 +529,13 @@ export function ChatPage() {
   }
 
   const stop = () => {
-    if (active !== null) api.stop(active).catch(fail)
+    if (active === null) return
+    const id = active
+    stopping.current.add(id)
+    api.stop(id).catch((err: unknown) => {
+      stopping.current.delete(id)
+      fail(err)
+    })
   }
 
   const answer = (call: string, approve: boolean) => {
