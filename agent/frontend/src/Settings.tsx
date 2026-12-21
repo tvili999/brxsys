@@ -1,7 +1,15 @@
-import { Banner, Button, Card, CardHeader, EmptyState, Field, Input, useToast } from '@brxsys/ui-kit'
+import { Banner, Button, Card, CardHeader, EmptyState, Field, Input, Toggle, useToast } from '@brxsys/ui-kit'
 import { LockKeyhole } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { api, type Settings } from './api'
+import {
+  previewSound,
+  setSoundSetting,
+  soundSettings,
+  soundSettingsSnapshot,
+  subscribeSoundSettings,
+  type SoundKind,
+} from './chat/sounds'
 import { session } from './session'
 
 type Limit = keyof Settings
@@ -23,6 +31,14 @@ const SESSION_LIMITS: readonly Spec[] = [
 
 const DESCRIPTION =
   'How many subagents may run at once. A session that would go over a limit is told to wait until one of its subagents finishes. Leave a field empty for the default.'
+
+const SOUNDS_DESCRIPTION = "Sounds this browser plays when a session's run finishes or waits for your approval."
+
+/** The sounds' switches, in the page's order. */
+const SOUNDS: readonly { kind: SoundKind; label: string }[] = [
+  { kind: 'done', label: 'When a run finishes' },
+  { kind: 'approval', label: 'When a call needs approval' },
+]
 
 const SESSIONS_DESCRIPTION =
   'New sessions are temporary until you save them, move them into a folder or rename them. A temporary session is deleted once nothing has happened in it for this long. Leave the field empty for the default.'
@@ -54,21 +70,27 @@ function parse(draft: string, { fallback, max = Number.MAX_SAFE_INTEGER }: Spec)
   return Number.isSafeInteger(value) && value >= 1 && value <= max ? value : null
 }
 
-/** The settings page the system shows in the agent's settings (`/settings`): the subagent limits and
- * how long temporary sessions are kept. */
+/** The settings page the system shows in the agent's settings (`/settings`): the subagent limits,
+ * how long temporary sessions are kept, and this browser's sounds. */
 export function SettingsPage() {
   const state = useSyncExternalStore(session.subscribe, session.getState)
   const anonymous = state.status === 'anonymous'
 
   if (anonymous) {
+    // The sounds are this browser's, so they don't need to know who you are.
     return (
-      <main className="page-message">
-        <EmptyState
-          icon={<LockKeyhole />}
-          title="Open the settings in brxsys"
-          description="They need to know who you are, which the system tells them."
-        />
-      </main>
+      <>
+        <main className="page-message">
+          <EmptyState
+            icon={<LockKeyhole />}
+            title="Open the settings in brxsys"
+            description="They need to know who you are, which the system tells them."
+          />
+        </main>
+        <div className="settings">
+          <SoundsCard />
+        </div>
+      </>
     )
   }
   return (
@@ -81,7 +103,35 @@ export function SettingsPage() {
         <CardHeader title="Temporary sessions" description={SESSIONS_DESCRIPTION} />
         <LimitsForm fields={SESSION_LIMITS} />
       </Card>
+      <SoundsCard />
     </div>
+  )
+}
+
+/** This browser's sounds: a switch for each, and a button that plays it. Kept in localStorage, so
+ * another tab's change shows here too. */
+function SoundsCard() {
+  // The snapshot only tells when they change; the settings are read from storage.
+  useSyncExternalStore(subscribeSoundSettings, soundSettingsSnapshot)
+  const settings = soundSettings()
+  return (
+    <Card>
+      <CardHeader title="Sounds" description={SOUNDS_DESCRIPTION} />
+      <div className="settings-sounds">
+        {SOUNDS.map(({ kind, label }) => (
+          <div key={kind} className="settings-sound">
+            <Toggle
+              label={label}
+              checked={settings[kind]}
+              onChange={(event) => setSoundSetting(kind, event.target.checked)}
+            />
+            <Button size="sm" aria-label={`Play the sound ${label.toLowerCase()}`} onClick={() => previewSound(kind)}>
+              Play
+            </Button>
+          </div>
+        ))}
+      </div>
+    </Card>
   )
 }
 

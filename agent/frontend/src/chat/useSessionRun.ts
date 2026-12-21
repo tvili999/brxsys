@@ -78,6 +78,9 @@ const MAX_REFUSALS = 3
 const REFUSED_FOR_MS = 60_000
 /** Events of one return to the page within this long load the session once, in ms. */
 const RETURN_DEBOUNCE_MS = 1_000
+/** What a run that's followed again tells this soon after its stream opened is its state so far
+ * (the call that waits, its subagents'), not news, in ms. */
+const CATCH_UP_MS = 1_000
 
 /** Opens a run's stream; aborting the signal drops the stream, not the run. */
 export type StartRun = (stream: StreamOptions & { signal: AbortSignal }) => Promise<AsyncGenerator<RunEvent>>
@@ -95,6 +98,9 @@ type Link = {
   paused: boolean
   /** The stream was dropped to follow again at once: no wait. */
   hurry: boolean
+  /** Until when (`Date.now()`) the stream tells the run's state so far rather than news: a stream
+   * that follows a run that goes on starts with it. */
+  catchUpUntil: number
 }
 
 /** The messages loaded of a session: its latest page, and the older pages loaded since. */
@@ -128,6 +134,15 @@ const loadedPage = (session: number, page: MessagePage): Loaded => ({
  * so that no gap is left. */
 const CATCH_UP_PAGE = 500
 
+/** How a run followed here ended, as far as its stream tells. */
+export type RunEnd = {
+  /** The session goes on with another run at once: its next queued message's, or one attached to
+   * meanwhile. */
+  next: boolean
+  /** The run only compacted the session. */
+  compactOnly: boolean
+}
+
 /** What the page around the hook hears about the runs it follows. */
 export type RunCallbacks = {
   /** A message the user wrote is stored. */
@@ -135,7 +150,11 @@ export type RunCallbacks = {
   /** How full the session's context is now. */
   onUsage?: (session: number, context: ContextSize) => void
   /** A run followed here is over. */
-  onEnd?: (session: number) => void
+  onEnd?: (session: number, end: RunEnd) => void
+  /** A run followed here started to wait for the user: one of its calls for an approval, or one of
+   * its subagents' runs. Told once per wait (`key`, the same on every page), and only for what
+   * changed while it was followed, not for what already waited when it was followed again. */
+  onWait?: (session: number, key: string) => void
   /** The session's next queued message started a run, which is followed next. */
   onNext?: (session: number) => void
 }
@@ -178,6 +197,8 @@ export function useSessionRun(
   useEffect(() => {
     heard.current = callbacks
   })
+  /** The waits told with `onWait`, or already there when a run was followed again, by key. */
+  const waits = useRef(new Set<string>())
 
   const current = active !== null && loaded?.session === active ? loaded : null
   const messages = active === null ? [] : (current?.messages ?? null)
@@ -304,6 +325,7 @@ export function useSessionRun(
         wake: () => {},
         paused: false,
         hurry: false,
+        catchUpUntil: 0,
       }
       following.current.set(session, link)
       const shown = shownMessages.current
@@ -315,6 +337,15 @@ export function useSessionRun(
       let heardSince = 0
       /** The run's end started the session's next queued message. */
       let next = false
+      /** The run compacts the session, and hasn't gone on to answer. */
+      let compactOnly = false
+      /** Tells the page of a wait, unless it was told or seen already, or it's what a stream
+       * followed again starts with. */
+      const waited = (key: string) => {
+        const known = waits.current.has(key)
+        waits.current.add(key)
+        if (!known && Date.now() >= link.catchUpUntil) heard.current.onWait?.(session, key)
+      }
       updateRun(session, () => ({ ...IDLE, running: true }))
 
       /** The run's events, across the streams it's followed with. */
@@ -333,6 +364,7 @@ export function useSessionRun(
             const stream = await open({ signal: controller.signal, onActivity: () => (link.heard = Date.now()) })
             clearTimeout(opening)
             opened = link.heard = Date.now()
+            link.catchUpUntil = attached || reconnected ? opened + CATCH_UP_MS : 0
             refusals = 0
             // The run surely exists now: following it again is safe.
             link.resumable = true
@@ -380,8 +412,10 @@ export function useSessionRun(
       try {
         for await (const event of events()) {
           if (event.type === 'compacting') {
+            compactOnly = true
             updateRun(session, (run) => ({ ...run, compacting: true }))
           } else if (event.type === 'compacted') {
+            compactOnly = false
             updateRun(session, (run) => ({ ...run, compacting: false, compactError: event.error }))
           } else if (event.type === 'message') {
             newest = Math.max(newest, event.message.id)
@@ -397,6 +431,7 @@ export function useSessionRun(
           } else if (event.type === 'text' || event.type === 'thinking' || event.type === 'tool_use') {
             updateRun(session, (run) => ({ ...run, reply: addToReply(run.reply, event) }))
           } else if (event.type === 'approval') {
+            waited(`${session}:call:${event.id}`)
             updateRun(session, (run) => ({ ...run, approval: { id: event.id, reason: event.reason } }))
           } else if (event.type === 'tool_start') {
             updateRun(session, (run) => ({ ...run, current: event.id }))
@@ -422,6 +457,9 @@ export function useSessionRun(
               activity: event.activity ?? null,
               heard_at: Date.now(),
             }
+            // Each of its waits, told by how many calls it had made then: the same on every page.
+            if (state.status === 'waiting_for_approval')
+              waited(`${session}:subagent:${state.id}:${state.tool_calls}`)
             updateRun(session, (run) => {
               // An end heard again (e.g. after it was answered) keeps when it was first heard.
               const known = run.subagents[state.id]
@@ -464,9 +502,9 @@ export function useSessionRun(
           subagents: run.subagents,
           newest,
         }))
-        heard.current.onEnd?.(session)
         // Always asked, so a run attached to meanwhile isn't followed after a later one.
         const attachedMeanwhile = attachAfter.current.delete(session)
+        heard.current.onEnd?.(session, { next: (next || attachedMeanwhile) && !gone.current, compactOnly })
         if ((next || attachedMeanwhile) && !gone.current) {
           if (next) heard.current.onNext?.(session)
           // The queued message is stored with its run's start: it shows, and its run is followed.
