@@ -18,6 +18,7 @@ use axum::{
     http::{StatusCode, request::Parts},
     routing::{get, post},
 };
+use brxsys_provider_api::Effort;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +28,7 @@ use crate::{
     folders,
     providers::Provider,
     sessions::{self, ContextSize, ModelChoice},
-    system,
+    settings, system,
     user::User,
 };
 
@@ -135,8 +136,9 @@ async fn start(
     let user = caller.acting_as(body.user)?;
     let wanted = body.model.as_deref().map(str::trim).unwrap_or_default();
     let providers = state.providers.list().await;
+    let default = settings::load(&state.db).await?.default_model;
     let last = sessions::last_model(&state.db, user).await?;
-    let model = match choose_model(&providers, wanted, &last) {
+    let model = match choose_model(&providers, wanted, default.as_ref(), &last) {
         Ok(model) => model,
         // A note needs no model; the user chooses one when they answer.
         Err(_) if !body.reply && wanted.is_empty() => ModelChoice::default(),
@@ -196,11 +198,13 @@ async fn start(
 }
 
 /// The model to start with: the one asked for, by id or name (case aside), from whichever
-/// provider has it; else the user's last choice while its provider still has it; else the first
-/// provider's first model.
+/// provider has it; else the default model in the agent's settings while its provider still has
+/// it (with its effort if the model still takes it); else the user's last choice while its
+/// provider still has it; else the first provider's first model.
 fn choose_model(
     providers: &[Provider],
     wanted: &str,
+    default: Option<&ModelChoice>,
     last: &ModelChoice,
 ) -> Result<ModelChoice, ApiError> {
     let choice = |provider: &Provider, model: &brxsys_provider_api::Model, effort| ModelChoice {
@@ -222,18 +226,31 @@ fn choose_model(
             ApiError::Conflict(format!("no model provider has a model called “{wanted}”"))
         });
     }
-    let still_there = providers.iter().find_map(|provider| {
-        (Some(&provider.id) == last.provider.as_ref())
-            .then(|| {
-                provider
-                    .models
-                    .iter()
-                    .find(|m| Some(&m.id) == last.model.as_ref())
-            })
-            .flatten()
-            .map(|model| choice(provider, model, last.effort.clone()))
+    let still_there = |kept: &ModelChoice| {
+        providers.iter().find_map(|provider| {
+            (Some(&provider.id) == kept.provider.as_ref())
+                .then(|| {
+                    provider
+                        .models
+                        .iter()
+                        .find(|m| Some(&m.id) == kept.model.as_ref())
+                })
+                .flatten()
+                .map(|model| (provider, model))
+        })
+    };
+    let default = default.and_then(|default| {
+        let (provider, model) = still_there(default)?;
+        let effort = default.effort.clone().filter(|effort| {
+            Effort::parse(effort).is_some_and(|effort| model.efforts.contains(&effort))
+        });
+        Some(choice(provider, model, effort))
     });
-    still_there
+    default
+        .or_else(|| {
+            let (provider, model) = still_there(last)?;
+            Some(choice(provider, model, last.effort.clone()))
+        })
         .or_else(|| {
             let provider = providers.first()?;
             Some(choice(provider, provider.models.first()?, None))
@@ -1371,7 +1388,10 @@ pub(crate) mod tests {
                 .map(|m| Model {
                     id: m.to_lowercase(),
                     name: (*m).into(),
-                    efforts: vec![],
+                    efforts: match *m {
+                        "Deep" => vec![Effort::Low, Effort::High],
+                        _ => vec![],
+                    },
                     default_effort: None,
                     small: false,
                     context_window: None,
@@ -1392,19 +1412,19 @@ pub(crate) mod tests {
         let none = ModelChoice::default();
         let pair = |p: &str, m: &str| (p.to_owned(), m.to_owned());
         assert_eq!(
-            picked(choose_model(&providers, "OTHER", &none).unwrap()),
+            picked(choose_model(&providers, "OTHER", None, &none).unwrap()),
             pair("b", "other")
         );
         assert_eq!(
-            picked(choose_model(&providers, "deep", &none).unwrap()),
+            picked(choose_model(&providers, "deep", None, &none).unwrap()),
             pair("a", "deep")
         );
         assert!(matches!(
-            choose_model(&providers, "missing", &none),
+            choose_model(&providers, "missing", None, &none),
             Err(ApiError::Conflict(_))
         ));
         assert_eq!(
-            picked(choose_model(&providers, "", &none).unwrap()),
+            picked(choose_model(&providers, "", None, &none).unwrap()),
             pair("a", "fast")
         );
         let last = ModelChoice {
@@ -1412,18 +1432,163 @@ pub(crate) mod tests {
             model: Some("other".into()),
             effort: Some("high".into()),
         };
-        let chosen = choose_model(&providers, "", &last).unwrap();
+        let chosen = choose_model(&providers, "", None, &last).unwrap();
         assert_eq!(chosen.effort.as_deref(), Some("high"));
         assert_eq!(picked(chosen), pair("b", "other"));
         let gone = ModelChoice {
             provider: Some("c".into()),
-            ..last
+            ..last.clone()
         };
         assert_eq!(
-            picked(choose_model(&providers, "", &gone).unwrap()),
+            picked(choose_model(&providers, "", None, &gone).unwrap()),
             pair("a", "fast")
         );
-        assert!(choose_model(&[], "", &none).is_err());
+        assert!(choose_model(&[], "", None, &none).is_err());
+
+        // The default model comes after one asked for, and before the last one used.
+        let default = ModelChoice {
+            provider: Some("a".into()),
+            model: Some("deep".into()),
+            effort: Some("high".into()),
+        };
+        let chosen = choose_model(&providers, "", Some(&default), &last).unwrap();
+        assert_eq!(chosen.effort.as_deref(), Some("high"));
+        assert_eq!(picked(chosen), pair("a", "deep"));
+        assert_eq!(
+            picked(choose_model(&providers, "other", Some(&default), &last).unwrap()),
+            pair("b", "other")
+        );
+        // An effort the model doesn't take (any more) gives way to the model's default.
+        let max = ModelChoice {
+            effort: Some("max".into()),
+            ..default.clone()
+        };
+        let chosen = choose_model(&providers, "", Some(&max), &none).unwrap();
+        assert_eq!(chosen.effort, None);
+        assert_eq!(picked(chosen), pair("a", "deep"));
+        // A default no provider offers now is skipped.
+        let offline = ModelChoice {
+            provider: Some("c".into()),
+            ..default.clone()
+        };
+        assert_eq!(
+            picked(choose_model(&providers, "", Some(&offline), &last).unwrap()),
+            pair("b", "other")
+        );
+        assert_eq!(
+            picked(choose_model(&providers, "", Some(&offline), &none).unwrap()),
+            pair("a", "fast")
+        );
+    }
+
+    /// The default model in the settings: `PATCH /settings` takes only one a provider offers, and
+    /// a session a package starts without a model gets it, before the user's last one, while its
+    /// provider offers it.
+    #[tokio::test]
+    async fn sessions_start_with_the_default_model() {
+        let agent = Agent::new().await;
+        let started_with = |model: Option<&str>| {
+            let mut start = json!({ "user": 1, "title": "note", "text": "hi", "reply": false });
+            if let Some(model) = model {
+                start["model"] = json!(model);
+            }
+            let agent = &agent;
+            async move {
+                let (code, started) = agent
+                    .call("POST", "/automations/sessions", None, Some(start))
+                    .await;
+                assert_eq!(code, StatusCode::CREATED, "{started}");
+                started["model"].as_str().unwrap().to_owned()
+            }
+        };
+        // The user used fake-1 last.
+        agent
+            .call(
+                "POST",
+                "/sessions",
+                Some(1),
+                Some(json!({ "title": "mine", "provider": "fake", "model": "fake-1" })),
+            )
+            .await;
+        assert_eq!(started_with(None).await, "fake-1");
+
+        for bad in [
+            json!({ "default_model": { "provider": "fake", "model": "fake-9", "effort": null } }),
+            json!({ "default_model": { "provider": "gone", "model": "fake-2" } }),
+            json!({ "default_model": { "provider": "fake", "model": "fake-2", "effort": "high" } }),
+            json!({ "default_model": { "provider": "fake" } }),
+            json!({ "default_model": { "provider": "fake", "model": "fake-2", "speed": 1 } }),
+            json!({ "default_model": "fake-2" }),
+            // A bad limit along with a good default changes neither.
+            json!({ "default_model": { "provider": "fake", "model": "fake-2" }, "max_subagents": 0 }),
+        ] {
+            let (code, _) = agent
+                .call("PATCH", "/settings", Some(1), Some(bad.clone()))
+                .await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let (_, settings) = agent.call("GET", "/settings", Some(1), None).await;
+        assert_eq!(settings["default_model"], Value::Null);
+
+        let default = json!({ "provider": "fake", "model": "fake-2", "effort": null });
+        let (code, settings) = agent
+            .call(
+                "PATCH",
+                "/settings",
+                Some(1),
+                Some(json!({ "default_model": default })),
+            )
+            .await;
+        assert_eq!(code, StatusCode::OK, "{settings}");
+        assert_eq!(settings["default_model"], default);
+        assert_eq!(settings["max_subagents"], 6, "the limits stay");
+        let (_, settings) = agent.call("GET", "/settings", Some(1), None).await;
+        assert_eq!(settings["default_model"], default);
+        // Changing a limit keeps the default.
+        let (_, settings) = agent
+            .call(
+                "PATCH",
+                "/settings",
+                Some(1),
+                Some(json!({ "max_subagents": 7 })),
+            )
+            .await;
+        assert_eq!(settings["default_model"], default);
+
+        assert_eq!(started_with(None).await, "fake-2");
+        assert_eq!(
+            started_with(Some("Fake 1")).await,
+            "fake-1",
+            "asked for wins"
+        );
+
+        // A default no provider offers now is kept, and skipped.
+        sqlx::query("UPDATE settings SET default_model = 'fake-0'")
+            .execute(&agent.db)
+            .await
+            .unwrap();
+        // The newest session, which asked for fake-1, has the last model used.
+        assert_eq!(started_with(None).await, "fake-1");
+        let (_, settings) = agent.call("GET", "/settings", Some(1), None).await;
+        assert_eq!(settings["default_model"]["model"], "fake-0");
+
+        let (code, settings) = agent
+            .call(
+                "PATCH",
+                "/settings",
+                Some(1),
+                Some(json!({ "default_model": null })),
+            )
+            .await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(settings["default_model"], Value::Null);
+        let row: (Option<String>, Option<String>, Option<String>) =
+            sqlx::query_as("SELECT default_provider, default_model, default_effort FROM settings")
+                .fetch_one(&agent.db)
+                .await
+                .unwrap();
+        assert_eq!(row, (None, None, None));
+        assert_eq!(started_with(None).await, "fake-1");
     }
 
     /// The system prompt names the session and its user, by the name the proxy last gave with the
