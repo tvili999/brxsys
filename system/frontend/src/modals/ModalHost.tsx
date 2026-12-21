@@ -11,7 +11,7 @@ import {
   type ModalOpenAnswer,
   type ModalSize,
 } from '@brxsys/client'
-import { IconButton, cx } from '@brxsys/ui-kit'
+import { IconButton, afterBackEntries, cx, pushBackEntry, type BackEntry } from '@brxsys/ui-kit'
 import { X } from '@brxsys/ui-kit/icons'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ApiError } from '../api'
@@ -41,6 +41,8 @@ type OpenModal = {
   data: unknown
   title: string | null
   height: number | null
+  /** Its history entry, so Back closes it (the top one only) rather than leaving the page. */
+  entry: BackEntry
 }
 
 /** The name of a modal's iframe, which also tells its page it's in a modal (see `getModal`). */
@@ -88,12 +90,20 @@ export function ModalHost({ children }: { children: ReactNode }) {
       }
       // The lowest one closing is the one that was asked for; focus goes back to its opener.
       const lowest = stack.current.find((modal) => closing.has(modal))!
-      for (const modal of [...closing].reverse()) {
+      const answers = [...closing].reverse().map((modal) => {
+        modal.entry.remove()
         const answer: ModalOpenAnswer = { type: MODAL_CLOSED, id: modal.id }
         if (which(modal) && result !== undefined) answer.result = result
-        modal.port.postMessage(answer)
-        modal.port.close()
-      }
+        return { port: modal.port, answer }
+      })
+      // Once their history entries are gone: an opener that changes its URL on the answer (say, a
+      // confirmation that opens another page) would have that undone by their `history.back()`.
+      afterBackEntries(() => {
+        for (const { port, answer } of answers) {
+          port.postMessage(answer)
+          port.close()
+        }
+      })
       stack.current = stack.current.filter((modal) => !closing.has(modal))
       focusAfter.current = { frame: lowest.opener, element: lowest.openerFocus }
       update()
@@ -162,12 +172,15 @@ export function ModalHost({ children }: { children: ReactNode }) {
           data: message.data,
           title: null,
           height: null,
+          entry: { remove() {} },
         }
         // The opener's document going (it navigated, or the frame was reloaded) closes its modals.
         source.addEventListener('pagehide', () => closeWhere((open) => open.openerWindow === source), {
           once: true,
         })
         stack.current = [...stack.current, modal]
+        // Back closes it, like its × (only the top modal: each has an entry of its own).
+        modal.entry = pushBackEntry(() => closeWhere((open) => open.key === modal.key))
         port.postMessage({ type: MODAL_OPENED, id: modal.id } satisfies ModalOpenAnswer)
         update()
         return
