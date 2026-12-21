@@ -18,7 +18,7 @@ import { parseCommand } from './commands'
 import { Conversation, type DraftStore } from './Conversation'
 import { Dropdown } from './Dropdown'
 import { ModelPicker } from './ModelPicker'
-import { APPROVALS_LABELS, rememberChoice, resolveChoice, sessionChoice } from './models'
+import { APPROVALS_LABELS, rememberChoice, resolveChoice, sameChoice, sessionChoice } from './models'
 import { SessionTree, type Item } from './SessionTree'
 import { playSound, unlockSoundsOnGesture } from './sounds'
 import { SubagentPanel } from './SubagentPanel'
@@ -60,6 +60,8 @@ export function ChatPage() {
   const [listedAt, setListedAt] = useState<number | undefined>(undefined)
   /** The model chosen for the next new session, before it exists. */
   const [draft, setDraft] = useState<ModelChoice | null>(null)
+  /** The settings' default model, which new sessions start with unless one is chosen for them. */
+  const [defaultModel, setDefaultModel] = useState<ModelChoice | null>(null)
   /** The approvals of the next new session: every one starts at normal. */
   const [draftApprovals, setDraftApprovals] = useState<Approvals>('normal')
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -266,15 +268,25 @@ export function ChatPage() {
   useEffect(() => {
     let cancelled = false
     const refreshProviders = () =>
-      api.providers().then(
-        (list) => {
-          if (cancelled) return
-          setProviders(list)
-          setProvidersFailed(false)
-        },
-        // The list known stays: a failed request says nothing about which providers there are.
-        () => !cancelled && setProvidersFailed(true),
-      )
+      Promise.all([
+        api.providers().then(
+          (list) => {
+            if (cancelled) return
+            setProviders(list)
+            setProvidersFailed(false)
+          },
+          // The list known stays: a failed request says nothing about which providers there are.
+          () => !cancelled && setProvidersFailed(true),
+        ),
+        // The default model is asked along with them, so a changed one shows without a reload. A
+        // failed request keeps the one known.
+        api.settings().then(
+          (settings) =>
+            !cancelled &&
+            setDefaultModel((current) => (sameChoice(current, settings.default_model) ? current : settings.default_model)),
+          () => {},
+        ),
+      ])
     void refreshProviders()
     const sessionsTimer = window.setInterval(() => void refreshSessions(), SESSIONS_REFRESH_MS)
     const providersTimer = window.setInterval(() => void refreshProviders(), PROVIDERS_REFRESH_MS)
@@ -433,7 +445,10 @@ export function ChatPage() {
 
   // The session's model, or what it falls back to among the providers there are now.
   const choice =
-    providers && resolveChoice(providers, active === null ? draft : sessionChoice(activeSession))
+    providers &&
+    (active === null
+      ? resolveChoice(providers, draft, defaultModel)
+      : resolveChoice(providers, sessionChoice(activeSession)))
 
   const choose = (next: ModelChoice) => {
     rememberChoice(next)
@@ -513,6 +528,8 @@ export function ChatPage() {
         const title = titleFrom(text) || titleFrom(files[0]?.filename ?? '') || 'Attached files'
         const created = await api.createSession(title, null, choice, draftApprovals)
         setDraftApprovals('normal')
+        // A model picked for this new session was for it alone: the next starts from the default again.
+        setDraft(null)
         markLoaded(created.id, [])
         setSessions((current) => sortSessions([created, ...(current ?? [])]))
         session = created.id
