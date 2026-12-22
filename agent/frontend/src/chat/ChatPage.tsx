@@ -1,3 +1,4 @@
+import { MODAL_FRAME_NAME } from '@brxsys/client'
 import { Banner, Button, EmptyState, IconButton, Modal, cx, useToast } from '@brxsys/ui-kit'
 import { Bookmark, BookmarkCheck, ChevronDown, MessageSquareX, PanelLeft, Plug, Trash2 } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
@@ -28,6 +29,8 @@ import { NO_RESULTS, useSessionRun } from './useSessionRun'
 import './chat.css'
 
 const COLLAPSED_KEY = 'agent.collapsed-folders'
+/** The session open last on the full page in this browser, opened again when it opens without one. */
+const LAST_SESSION_KEY = 'agent.last-session'
 /** How often the providers are asked again, so one that's installed, signed in or gone shows up. */
 const PROVIDERS_REFRESH_MS = 10_000
 /** How often the sessions are asked again, so runs elsewhere and calls waiting there show up. */
@@ -44,7 +47,8 @@ export function ChatPage() {
   const [folders, setFolders] = useState<Folder[] | null>(null)
   const [sessions, setSessions] = useState<Session[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<number | null>(readSelected)
+  const [start] = useState(startSession)
+  const [selected, setSelected] = useState<number | null>(start.id)
   const [pending, setPending] = useState<{ session: number | null; text: string; files: FileBlock[] } | null>(null)
   /** What each session's queue holds, as last asked (see `queue.rs`). */
   const [queues, setQueues] = useState<Record<number, Queued[]>>({})
@@ -317,21 +321,29 @@ export function ChatPage() {
 
   // A selected session the list doesn't have may be new (a script's, opened from its notification
   // before the list was asked again): the list is asked again once. Still not there (deleted, a
-  // stale link, another user's), the page says so; meanwhile it waits.
+  // stale link, another user's), the page says so; meanwhile it waits. The one opened because it was
+  // open last time (see `startSession`) gives way to a new session instead, without saying so.
   const missing = !!sessions && selected !== null && !sessions.some((session) => session.id === selected)
   /** The missing session the list was asked again for, once it answered. */
   const [checked, setChecked] = useState<number | null>(null)
   useEffect(() => {
     if (!missing || selected === null) return
     let cancelled = false
-    void refreshSessions().finally(() => {
-      if (!cancelled) setChecked(selected)
+    void refreshSessions().then((list) => {
+      if (cancelled) return
+      if (start.remembered && selected === start.id && !list?.some((session) => session.id === selected)) select(null)
+      else setChecked(selected)
     })
     return () => {
       cancelled = true
     }
-  }, [missing, selected, refreshSessions])
+  }, [missing, selected, refreshSessions, start, select])
   const notFound = missing && checked === selected
+  // What's selected is opened again next time, a new session (null) included. Not in a modal: one
+  // shown there (e.g. a kanban step's) isn't the user's open chat. One that isn't there is forgotten.
+  useEffect(() => {
+    if (!IN_MODAL) writeLastSession(notFound ? null : selected)
+  }, [selected, notFound])
   const active = missing ? null : selected
   const activeSession = sessions?.find((session) => session.id === active)
   /** Sessions whose run the user stopped here, until it ends: its end plays no sound. */
@@ -875,8 +887,45 @@ const sortFolders = (folders: Folder[]) =>
   [...folders].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
 
 function readSelected(): number | null {
-  const id = Number(location.hash.slice(1))
-  return Number.isInteger(id) && id > 0 ? id : null
+  return parseId(location.hash.slice(1))
+}
+
+function parseId(text: string | null): number | null {
+  const id = Number(text)
+  return text && Number.isInteger(id) && id > 0 ? id : null
+}
+
+/** Whether this page is shown in a shell modal (`openModal`), e.g. a session the kanban opens,
+ * rather than as the agent's own page: only the full page remembers and reopens the last session. */
+const IN_MODAL = window.parent !== window && window.name.startsWith(MODAL_FRAME_NAME)
+
+/** The session the page opens with: the URL's (a link, a notification), else on the full page the
+ * one open last time in this browser, whose id then goes into the URL. `remembered` says it's the
+ * latter, which may be gone since. */
+function startSession(): { id: number | null; remembered: boolean } {
+  const id = readSelected()
+  if (id !== null || IN_MODAL) return { id, remembered: false }
+  const last = readLastSession()
+  if (last === null) return { id: null, remembered: false }
+  history.replaceState(null, '', `#${last}`)
+  return { id: last, remembered: true }
+}
+
+function readLastSession(): number | null {
+  try {
+    return parseId(localStorage.getItem(LAST_SESSION_KEY))
+  } catch {
+    return null
+  }
+}
+
+function writeLastSession(id: number | null) {
+  try {
+    if (id === null) localStorage.removeItem(LAST_SESSION_KEY)
+    else localStorage.setItem(LAST_SESSION_KEY, String(id))
+  } catch {
+    // Only remembered for this visit.
+  }
 }
 
 function readCollapsed(): Set<number> {
