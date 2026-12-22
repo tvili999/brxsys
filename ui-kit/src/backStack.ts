@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 /** The key in a history entry's state that marks it as a modal's entry, with the entry's id. */
 const MARK = 'bxModalEntry'
@@ -9,6 +9,9 @@ const BACK_TIMEOUT_MS = 1000
 /** How often a `history.back()` that didn't reach the entry is tried again (see `back`). */
 const BACK_RETRIES = 10
 
+/** Where `pagehide` leaves how many modal entries were on top, by the page's URL (see `leftBehind`). */
+const LEFT_KEY = `${MARK}:`
+
 /** A modal's history entry; `remove` takes it back out once the modal closes some other way than Back. */
 export type BackEntry = { remove(): void }
 
@@ -16,8 +19,12 @@ export type BackEntry = { remove(): void }
 export type BackWindow = {
   history: History
   location: { href: string }
-  addEventListener(type: 'popstate', listener: (event: Event) => void, capture: boolean): void
+  addEventListener(type: 'popstate' | 'pagehide', listener: (event: Event) => void, capture: boolean): void
+  /** Keeps the count of a frame's modal entries across a reload of the page around it. */
+  sessionStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 }
+
+type LeftBehind = { length: number; entries: number }
 
 type Entry = {
   id: string
@@ -66,6 +73,9 @@ function withoutMark(state: unknown): unknown {
  *   So `history.pushState` then takes the modal entry's place, `replaceState` is carried over to the
  *   entry under it once it goes, and both wait while a `history.back()` of ours is on its way.
  * - A reload with a modal open starts on the modal's entry with no modal: it steps back off it.
+ *   A frame loads fresh when the page around it is reloaded, without its history state (so
+ *   without the mark): `pagehide` leaves the count of entries on top in the session storage, and
+ *   the next load of the same URL with the same history length steps back that many.
  */
 export class BackStack {
   private readonly loadId = Math.random().toString(36).slice(2, 10)
@@ -78,6 +88,8 @@ export class BackStack {
   private pumpQueued = false
   /** Stepping back off the entries of modals of an earlier load; the page as it was then. */
   private cleaning: { state: unknown; url: string } | null = null
+  /** How many entries `cleaning` still steps back when they aren't marked (see `leftBehind`). */
+  private cleanSteps = 0
   /** The page's own history calls made while a `history.back()` of ours was on its way. */
   private deferred: (() => void)[] = []
   private waiting: (() => void)[] = []
@@ -93,12 +105,62 @@ export class BackStack {
     this.replace = history.replaceState.bind(history)
     // Capture, on the window: before the page's own `popstate` handlers, whenever they were added.
     win.addEventListener('popstate', this.onPopState, true)
+    win.addEventListener('pagehide', this.onPageHide, false)
     history.pushState = (state, unused, url) => this.onPush(state, unused, url)
     history.replaceState = (state, unused, url) => this.onReplace(state, unused, url)
 
+    const left = this.leftBehind()
     if (markOf(history.state) !== undefined) {
       this.cleaning = { state: withoutMark(history.state), url: win.location.href }
       this.back()
+    } else if (left) {
+      this.cleaning = { state: history.state, url: win.location.href }
+      this.cleanSteps = left
+      this.back()
+    }
+  }
+
+  private storage() {
+    try {
+      return this.win.sessionStorage ?? null
+    } catch {
+      // A sandboxed frame, or storage turned off.
+      return null
+    }
+  }
+
+  /**
+   * How many entries of modals the last load of this URL left on top when it went, if we're still
+   * on them: a frame (a package's page in the shell) loads fresh when the page around it is
+   * reloaded, and its history state doesn't come back, so the marks can't tell. The same history
+   * length tells it's still the same place in it. Read once: a later load doesn't step back again.
+   */
+  private leftBehind(): number {
+    const storage = this.storage()
+    if (!storage) return 0
+    const key = LEFT_KEY + this.win.location.href
+    try {
+      const saved = storage.getItem(key)
+      if (saved === null) return 0
+      storage.removeItem(key)
+      const left = JSON.parse(saved) as Partial<LeftBehind>
+      if (left.length !== this.win.history.length || typeof left.entries !== 'number') return 0
+      return Math.max(0, Math.min(left.entries, BACK_RETRIES))
+    } catch {
+      return 0
+    }
+  }
+
+  private readonly onPageHide = () => {
+    const mark = markOf(this.win.history.state)
+    const placed = this.entries.filter((entry) => !entry.pending)
+    const at = placed.findIndex((entry) => entry.id === mark)
+    if (at < 0) return
+    const left: LeftBehind = { length: this.win.history.length, entries: at + 1 }
+    try {
+      this.storage()?.setItem(LEFT_KEY + this.win.location.href, JSON.stringify(left))
+    } catch {
+      // Full or turned off: Back then does nothing once after a reload, as without this.
     }
   }
 
@@ -172,9 +234,22 @@ export class BackStack {
         this.back()
         return
       }
-      // It never came (the browser dropped it): don't wait for it any longer.
+      // A frame stepping back off the entries of its earlier load hears no `popstate` (in Chrome):
+      // they were another document's. Go on counting.
+      if (this.cleaning && this.cleanSteps > 1) {
+        this.cleanSteps -= 1
+        this.back()
+        return
+      }
+      // It never came (the browser dropped it, or see above): don't wait for it any longer.
       this.retries = 0
+      if (this.cleaning) {
+        // Makes the entry this document's: an entry the page pushes on top of one of an earlier
+        // document's gets no `popstate` on Back (Chrome), so Back would do nothing once.
+        this.replace(this.cleaning.state, '', this.cleaning.url)
+      }
       this.cleaning = null
+      this.cleanSteps = 0
       this.entries = this.entries.filter((entry) => !entry.removed)
       this.runDeferred()
       this.pump()
@@ -225,7 +300,8 @@ export class BackStack {
 
     if (this.cleaning) {
       event.stopImmediatePropagation()
-      if (mark !== undefined && !this.entries.some((entry) => entry.id === mark)) {
+      if (this.cleanSteps > 0) this.cleanSteps -= 1
+      if (this.cleanSteps > 0 || (mark !== undefined && !this.entries.some((entry) => entry.id === mark))) {
         this.arrived()
         this.back()
         return
@@ -325,12 +401,20 @@ export function afterBackEntries(then: () => void) {
 /** While `open`, Back calls `onClose` instead of leaving the page (see `BackStack`). */
 export function useBackToClose(open: boolean, onClose: () => void) {
   const latest = useRef(onClose)
+  // Counts the Backs, so a modal that stays open after one gets a new entry.
+  const [backs, setBacks] = useState(0)
   useEffect(() => {
     latest.current = onClose
   })
   useEffect(() => {
     if (!open) return
-    const entry = pushBackEntry(() => latest.current())
+    const entry = pushBackEntry(() => {
+      latest.current()
+      // The parent may keep it open (say, while it's saving): Back has used up its entry, so it gets
+      // a new one once rendered, else the next Back would leave the page under it. When it does
+      // close, `open` turns false in the same render and nothing is pushed.
+      setBacks((count) => count + 1)
+    })
     return () => entry.remove()
-  }, [open])
+  }, [open, backs])
 }

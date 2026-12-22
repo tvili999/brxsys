@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BackStack, type BackWindow } from './backStack'
 
-type Listener = { fn: (event: Event) => void; capture: boolean }
+type Listener = { type: string; fn: (event: Event) => void; capture: boolean }
 
 /** A window's session history as browsers keep it: `back()` arrives later, as a `popstate`. */
 class FakeWindow {
@@ -11,6 +11,9 @@ class FakeWindow {
   private traversals: number[] = []
   /** What the page's own `popstate` handler heard (a router, a drawer). */
   heard: string[] = []
+
+  /** The tab's session storage, shared by the windows of one test when given. */
+  sessionStorage?: Map<string, string> & Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
   constructor(urls: string[], states: unknown[] = []) {
     this.entries = urls.map((url, i) => ({ state: states[i] ?? null, url }))
@@ -46,16 +49,23 @@ class FakeWindow {
     back: () => {
       this.traversals.push(-1)
     },
+    length: 0,
   }
 
   /** Brings `history.state` and `location` up to the current entry. */
   sync() {
     this.history.state = this.entries[this.index].state
+    this.history.length = this.entries.length
     this.location.href = `https://brx.test${this.url}`
   }
 
-  addEventListener(_type: 'popstate', fn: (event: Event) => void, capture: boolean) {
-    this.listeners.push({ fn, capture })
+  addEventListener(type: string, fn: (event: Event) => void, capture: boolean) {
+    this.listeners.push({ type, fn, capture })
+  }
+
+  /** The document going (a reload, or its frame removed). */
+  pageHide() {
+    for (const listener of this.listeners.filter((l) => l.type === 'pagehide')) listener.fn({} as Event)
   }
 
   /** The user pressing Back. */
@@ -70,7 +80,8 @@ class FakeWindow {
     this.sync()
     let stopped = false
     const event = { stopImmediatePropagation: () => (stopped = true) } as unknown as Event
-    const ordered = [...this.listeners.filter((l) => l.capture), ...this.listeners.filter((l) => !l.capture)]
+    const popstate = this.listeners.filter((l) => l.type === 'popstate')
+    const ordered = [...popstate.filter((l) => l.capture), ...popstate.filter((l) => !l.capture)]
     for (const listener of ordered) {
       if (stopped) break
       listener.fn(event)
@@ -89,6 +100,15 @@ class FakeWindow {
   urls() {
     return this.entries.map((entry) => entry.url)
   }
+}
+
+function fakeStorage() {
+  const map = new Map<string, string>()
+  return Object.assign(map, {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => void map.set(key, value),
+    removeItem: (key: string) => void map.delete(key),
+  })
 }
 
 function setup(urls = ['/start', '/a'], states?: unknown[]) {
@@ -303,5 +323,88 @@ describe('BackStack', () => {
     await win.settle()
     expect(win.url).toBe('/a#x')
     expect(then).toHaveBeenCalled()
+  })
+
+  describe('in a frame whose page around it is reloaded', () => {
+    /** A frame's page with a modal open, then the page around it reloaded: the frame loads fresh
+     * on the modal's entry, without its history state. */
+    function reloadWithModal(modals = 1) {
+      const storage = fakeStorage()
+      const before = new FakeWindow(['/start', '/a'])
+      before.sessionStorage = storage
+      const stack = new BackStack(before as unknown as BackWindow)
+      for (let i = 0; i < modals; i++) stack.pushEntry(() => {})
+      before.pageHide()
+      const after = new FakeWindow(before.urls())
+      after.sessionStorage = storage
+      return { storage, after }
+    }
+
+    it('steps back off the entries its earlier load left', async () => {
+      const { after, storage } = reloadWithModal()
+      new BackStack(after as unknown as BackWindow)
+      await after.settle()
+      expect(after.index).toBe(1)
+      expect(after.url).toBe('/a')
+      expect(after.heard).toEqual([])
+      expect(storage.size).toBe(0)
+    })
+
+    it('counts the steps without a popstate, and makes the entry its own', async () => {
+      vi.useFakeTimers()
+      try {
+        const { after } = reloadWithModal(2)
+        // Chrome: going back onto an entry of the earlier document fires no `popstate` here.
+        after.history.back = () => {
+          after.index -= 1
+          after.sync()
+        }
+        const replace = vi.spyOn(after.history, 'replaceState')
+        const stack = new BackStack(after as unknown as BackWindow)
+        expect(after.index).toBe(2)
+        vi.advanceTimersByTime(1000)
+        expect(after.index).toBe(1)
+        expect(replace).not.toHaveBeenCalled()
+        vi.advanceTimersByTime(1000)
+        expect(after.index).toBe(1)
+        expect(replace).toHaveBeenCalledWith(null, '', 'https://brx.test/a')
+        const then = vi.fn()
+        stack.afterEntries(then)
+        expect(then).toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('doesn’t step back when the history moved on meanwhile, or a second time', async () => {
+      const { after, storage } = reloadWithModal()
+      // Another entry since: it's not the same place in the history any more.
+      after.history.pushState(null, '', '/b')
+      after.history.pushState(null, '', '/a')
+      new BackStack(after as unknown as BackWindow)
+      await after.settle()
+      expect(after.index).toBe(4)
+      expect(storage.size).toBe(0)
+
+      const again = reloadWithModal()
+      new BackStack(again.after as unknown as BackWindow)
+      await again.after.settle()
+      const third = new FakeWindow(again.after.urls().slice(0, 3))
+      third.sessionStorage = again.storage
+      new BackStack(third as unknown as BackWindow)
+      await third.settle()
+      expect(third.index).toBe(2)
+    })
+
+    it('leaves nothing behind when no modal is open as it goes', async () => {
+      const storage = fakeStorage()
+      const win = new FakeWindow(['/start', '/a'])
+      win.sessionStorage = storage
+      const stack = new BackStack(win as unknown as BackWindow)
+      stack.pushEntry(() => {}).remove()
+      await win.settle()
+      win.pageHide()
+      expect(storage.size).toBe(0)
+    })
   })
 })
