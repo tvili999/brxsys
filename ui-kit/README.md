@@ -31,6 +31,7 @@ For Docker builds the project needs the repo root as its context. See `system/.d
   - layout: `Container`, `PageHeader`, `Card`, `Stat`, `Meter`;
   - lists: `List`, `DescriptionList`, `Table`, `Steps`;
   - feedback: `Modal`, `Banner`, `EmptyState`, `CodeBlock`, toasts via `ToastProvider` / `useToast`;
+  - Back closes an open `Modal` instead of leaving the page: it has a history entry of its own while open (`backStack.ts`). Other overlays get the same with `useBackToClose(open, onClose)`, or `pushBackEntry` / `afterBackEntries` outside React (the shell's modals);
   - Markdown: `MermaidBlock` draws a ```` ```mermaid ```` block (with `mermaidSource` / `fenceClosed` to find one in react-markdown's `pre`), `Lightbox` shows content full size. Mermaid is loaded with `import()` on the first diagram, so it stays out of an app's main chunk.
 
 ## Phones and touch screens
