@@ -200,21 +200,7 @@ export function VmPage({ name, tab }: { name: string; tab: VmTab }) {
             <Terminal name={name} />
           </Live>
         )}
-        {vm && tab === 'screen' && vm.desktop && (
-          <Live vm={vm} what="screen" icon={<Monitor />}>
-            <Screen
-              name={name}
-              // A container's proxy is up even when its desktop isn't, which then ends at once.
-              unreachable={
-                container
-                  ? "Its desktop isn't running. It starts again by itself: reconnect in a moment."
-                  : "Couldn't reach the screen."
-              }
-              // QEMU's VNC has no clipboard without something running in the guest.
-              clipboard={container}
-            />
-          </Live>
-        )}
+        {vm && tab === 'screen' && vm.desktop && <VmScreen vm={vm} />}
         {vm && tab === 'screen' && !vm.desktop && (
           <EmptyState
             icon={<MonitorOff />}
@@ -284,6 +270,27 @@ function Overview({ vm }: { vm: Vm }) {
         ]}
       />
     </Card>
+  )
+}
+
+/** A VM's or desktop container's screen once it runs, else why not: the Screen tab's content, and
+ * all of the page with only the screen (`ScreenOnlyPage`). */
+export function VmScreen({ vm }: { vm: Vm }) {
+  const container = vm.type === 'container'
+  return (
+    <Live vm={vm} what="screen" icon={<Monitor />}>
+      <Screen
+        name={vm.name}
+        // A container's proxy is up even when its desktop isn't, which then ends at once.
+        unreachable={
+          container
+            ? "Its desktop isn't running. It starts again by itself: reconnect in a moment."
+            : "Couldn't reach the screen."
+        }
+        // QEMU's VNC has no clipboard without something running in the guest.
+        clipboard={container}
+      />
+    </Live>
   )
 }
 

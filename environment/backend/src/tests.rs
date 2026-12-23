@@ -523,6 +523,15 @@ async fn routes_names_to_their_provider_and_shows_whats_unavailable() {
             .contains("A (a) has an environment called shared")
     );
     assert_eq!(snapshot["providers"][0]["create_url"], "/create");
+    assert!(snapshot["environments"][0].get("screen_url").is_none());
+
+    // An environment with a screen: its screen page is passed on, for other packages to embed.
+    c.set_desktop("gamma", true);
+    registry.refresh().await;
+    let (_, snapshot) = request(&app, "GET", "/api/environments", &user, None).await;
+    let gamma = &snapshot["environments"][2];
+    assert_eq!(gamma["capabilities"]["desktop"], true);
+    assert_eq!(gamma["screen_url"], "/environments/gamma/screen-only");
     let for_user = [("x-brxsys-user", "1"), ("x-brxsys-for-user", "1")];
     let (status, _) = request(&app, "GET", "/api/environments", &for_user, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);

@@ -10,9 +10,9 @@
 //!
 //! Version 1:
 //! - `GET` [`ENVIRONMENTS_PATH`] returns an [`EnvironmentList`]: the provider's name, its create
-//!   iframe, and its environments with their status, capabilities and detail iframe. The core asks
-//!   every few seconds, and on every page load of its list, so it should answer quickly (within
-//!   [`LIST_TIMEOUT_SECS`]) from what the provider knows.
+//!   iframe, and its environments with their status, capabilities, detail iframe and (with a
+//!   desktop) screen page. The core asks every few seconds, and on every page load of its list, so
+//!   it should answer quickly (within [`LIST_TIMEOUT_SECS`]) from what the provider knows.
 //! - Shells, `POST` with JSON: [`SHELL_RUN_PATH`] ([`ShellRun`]), [`SHELL_WAIT_PATH`]
 //!   ([`ShellWait`]), [`SHELL_SEND_PATH`] ([`ShellSend`]) and [`SHELL_CLOSE_PATH`]
 //!   ([`ShellClose`]) answer a [`ShellReport`]; [`SHELL_LIST_PATH`] ([`ShellList`]) answers a list
@@ -136,6 +136,11 @@ pub struct Environment {
     /// The detail iframe's path in the provider's package, e.g. `/environments/dev`: the whole
     /// content of the core's page for this environment.
     pub detail_url: String,
+    /// A page in the provider's package with only the environment's screen (and its toolbar),
+    /// filling its frame, e.g. `/environments/dev/screen-only`: for other packages' pages to embed.
+    /// Only with [`Capabilities::desktop`]; see [`valid_ui_path`]. The core passes it on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -380,6 +385,9 @@ mod tests {
         assert!(env.capabilities.terminal && !env.capabilities.desktop);
         assert!(!env.ready);
         assert_eq!(list.create_url, None);
+        assert_eq!(env.screen_url, None);
+        let wire = serde_json::to_value(env).unwrap();
+        assert!(wire.get("screen_url").is_none(), "{wire}");
 
         let run = ShellRun {
             target: ShellTarget {

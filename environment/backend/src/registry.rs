@@ -269,7 +269,7 @@ fn merge(
                 } else {
                     list.name.trim().to_owned()
                 };
-                for environment in list.environments {
+                for mut environment in list.environments {
                     if !valid_name(&environment.name) || !valid_ui_path(&environment.detail_url) {
                         tracing::warn!(
                             provider = package,
@@ -277,6 +277,12 @@ fn merge(
                             "ignoring an environment with an invalid name or detail URL"
                         );
                         continue;
+                    }
+                    // A screen page is for an environment with a screen, and in the provider.
+                    if !environment.capabilities.desktop
+                        || !environment.screen_url.as_deref().is_some_and(valid_ui_path)
+                    {
+                        environment.screen_url = None;
                     }
                     if environments.iter().any(|view| {
                         view.provider == package && view.environment.name == environment.name
@@ -427,6 +433,7 @@ mod tests {
             details: vec![],
             capabilities: Capabilities::default(),
             detail_url: format!("/environments/{name}"),
+            screen_url: None,
         }
     }
 
@@ -484,6 +491,47 @@ mod tests {
         );
         assert!(second.owned("db").is_none());
         assert_eq!(second.owned("new").unwrap().provider, "a");
+    }
+
+    #[test]
+    fn passes_on_screen_urls_only_for_desktops_in_the_provider() {
+        let screen = |name: &str, desktop: bool, url: &str| Environment {
+            capabilities: Capabilities {
+                desktop,
+                ..Capabilities::default()
+            },
+            screen_url: Some(url.into()),
+            ..env(name)
+        };
+        let snapshot = merge(
+            &Snapshot::default(),
+            vec![(
+                "a".into(),
+                Ok(EnvironmentList {
+                    name: "A".into(),
+                    create_url: None,
+                    environments: vec![
+                        screen("desk", true, "/environments/desk/screen-only"),
+                        screen("plain", false, "/environments/plain/screen-only"),
+                        screen("away", true, "//evil.example/screen"),
+                        env("none"),
+                    ],
+                }),
+            )],
+            None,
+        );
+        let url = |name: &str| snapshot.owned(name).unwrap().environment.screen_url.clone();
+        assert_eq!(url("desk").as_deref(), Some("/environments/desk/screen-only"));
+        // Left out, but the environment stays.
+        assert_eq!(url("plain"), None);
+        assert_eq!(url("away"), None);
+        assert_eq!(url("none"), None);
+        let wire = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(
+            wire["environments"][1]["screen_url"],
+            "/environments/desk/screen-only"
+        );
+        assert!(wire["environments"][2].get("screen_url").is_none());
     }
 
     #[test]
