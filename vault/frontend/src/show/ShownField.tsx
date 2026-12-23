@@ -8,16 +8,20 @@ import { useField } from './useField'
 export function ShownField({
   path,
   field,
+  of,
   display,
   onGone,
 }: {
   path: string
   field: Field
+  /** What its entry is called, for the buttons' names where nothing around them says it. */
+  of?: string
   display: UiDisplay
   onGone: () => void
 }) {
   const { shown, busy, copied, error, toggle, copy, download } = useField(path, field, onGone)
   const inline = display === 'inline'
+  const name = of ? `${field.name} of ${of}` : field.name
   const button = { size: 'sm', variant: 'ghost', 'aria-disabled': busy } as const
 
   return (
@@ -46,17 +50,17 @@ export function ShownField({
         {field.kind === 'secret' && (
           <IconButton
             {...button}
-            label={`${shown === null ? 'Reveal' : 'Hide'} ${field.name}`}
+            label={`${shown === null ? 'Reveal' : 'Hide'} ${name}`}
             icon={shown === null ? <Eye /> : <EyeOff />}
             onClick={toggle}
           />
         )}
         {field.kind === 'file' ? (
-          <IconButton {...button} label={`Download ${field.name}`} icon={<Download />} onClick={download} />
+          <IconButton {...button} label={`Download ${name}`} icon={<Download />} onClick={download} />
         ) : (
           <IconButton
             {...button}
-            label={`Copy ${field.name}`}
+            label={`Copy ${name}`}
             icon={copied ? <Check /> : <Copy />}
             onClick={copy}
           />

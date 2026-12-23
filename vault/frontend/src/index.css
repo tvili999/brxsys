@@ -402,6 +402,11 @@
   text-overflow: ellipsis;
 }
 
+/* Dots cut off say as much as all of them. */
+.show-field--inline > .show-value--hidden {
+  text-overflow: clip;
+}
+
 .show-field--inline .bx-icon-button {
   width: 24px;
   height: 24px;

@@ -20,7 +20,7 @@ use serde_json::json;
 
 use crate::{
     AppState,
-    entries::{FieldView, bad, field_views, store},
+    entries::{FieldView, MAX_NAME, bad, field_views, store},
     error::ApiError,
     user::{Caller, User},
     v1::{Found, find},
@@ -60,13 +60,13 @@ async fn list() -> Json<Vec<UiDefinition>> {
                 "entry": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64,
+                    "maxLength": MAX_NAME,
                     "description": "The entry's name, of an ordinary or a temporary one.",
                 },
                 "field": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64,
+                    "maxLength": MAX_NAME,
                     "description": "The one field to show. Give it for the middle of a \
                                     sentence; a block without it shows all fields.",
                 },
@@ -82,8 +82,8 @@ async fn list() -> Json<Vec<UiDefinition>> {
 }
 
 /// Refuses an entry or a field the user can't see. The agent names the user the conversation is
-/// with, whose personal entries count. That only tells whether a name is there: values are only
-/// for the user's own calls.
+/// with, whose personal entries count. Another package's word isn't taken for it: the answer tells
+/// whether the user has an entry of that name.
 async fn check(
     State(state): State<AppState>,
     caller: Caller,
@@ -92,7 +92,8 @@ async fn check(
     let Json(input) = input?;
     let params: Params = serde_json::from_value(input.params)
         .map_err(|_| bad("the parameters are entry, a name, and maybe field, another"))?;
-    let user = caller.user().or(input.user.map(User));
+    let named = input.user.filter(|_| caller.is_agent()).map(User);
+    let user = caller.user().or(named);
     match resolve(&state, user, &params).await {
         Ok(_) => Ok(StatusCode::NO_CONTENT),
         // A 404 would mean there's no check.
@@ -103,6 +104,15 @@ async fn check(
 
 /// The entry, with only the field asked for if one was.
 async fn resolve(state: &AppState, user: Option<User>, params: &Params) -> Result<Found, ApiError> {
+    // As the schema says, which only the agent checks. The errors below repeat the names.
+    for name in [Some(&params.entry), params.field.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        if name.is_empty() || name.chars().count() > MAX_NAME {
+            return Err(bad(format!("a name is 1 to {MAX_NAME} characters long")));
+        }
+    }
     let mut entry = find(store(state)?, user, &params.entry).await?;
     if let Some(wanted) = &params.field {
         let names: Vec<&str> = entry.body.fields.iter().map(|f| f.name.as_str()).collect();
@@ -321,6 +331,37 @@ mod tests {
         api.store.temporary.expire(&id).await;
         refused(Some(1), json!({ "entry": temporary }), none).await;
 
+        // Only the agent's word is taken for who the user is, and not in a call its model made.
+        let body = json!({ "params": { "entry": "mine" }, "session": "1", "user": 1 });
+        let for_user: Headers = &[
+            ("x-brxsys-user", "2"),
+            ("x-brxsys-source-pkg", "agent"),
+            ("x-brxsys-for-user", "1"),
+        ];
+        for caller in [
+            &[("x-brxsys-source-pkg", "sandbox")],
+            FOR_USER,
+            for_user,
+            OTHER,
+        ] {
+            let path = "/ai/v1/ui/show/check";
+            let (status, said) = api.call(caller, "POST", path, body.clone()).await;
+            assert_eq!(status, 400, "{caller:?}");
+            assert!(said.contains(none), "{said}");
+        }
+
+        // Names out of bounds aren't repeated.
+        let long = "a".repeat(MAX_NAME + 1);
+        for params in [
+            json!({ "entry": "" }),
+            json!({ "entry": long }),
+            json!({ "entry": "github", "field": "" }),
+            json!({ "entry": "github", "field": long }),
+        ] {
+            assert_eq!(api.show(USER, params.clone()).await.0, 400);
+            refused(Some(1), params, "a name is 1 to 64 characters long").await;
+        }
+
         // Nobody without a key.
         let body = json!({ "params": { "entry": "github" }, "session": "1" });
         let (status, _) = api.call(&[], "POST", "/ai/v1/ui/show/check", body).await;
@@ -367,6 +408,21 @@ mod tests {
             assert!(matches!(status, 401 | 403), "{status}");
         }
         assert_eq!(api.show(USER, json!({})).await.0, 422);
+    }
+
+    #[tokio::test]
+    async fn answers_with_values_are_not_cached() {
+        let api = Api::new().await;
+        api.save("github", true).await;
+        let entry = api.store.find(Some(User(1)), "github").await.unwrap();
+        for field in &entry.body.fields {
+            let path = format!("/api/entries/{}/fields/{}", entry.id, field.id);
+            let request = Request::get(path).header("x-brxsys-user", "1");
+            let request = request.body(Body::empty()).unwrap();
+            let response = api.app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.headers()["cache-control"], "no-store");
+        }
     }
 
     #[tokio::test]

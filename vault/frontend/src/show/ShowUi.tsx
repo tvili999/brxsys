@@ -72,11 +72,11 @@ export function ShowUi() {
   }, [expiring, load])
 
   const failed = error ?? (state.status === 'failed' ? state.error : null)
-  const content = useUiSize<HTMLDivElement>(ui, failed !== null || state.status !== 'loading')
+  const display = context?.display ?? 'inline'
+  const content = useUiSize<HTMLDivElement>(ui, failed !== null || state.status !== 'loading', display)
   const onGone = useCallback(() => setState({ status: 'gone' }), [])
 
   if (!ui) return <p>The agent shows this page in its chat.</p>
-  const display = context?.display ?? 'inline'
   const temporary = name?.startsWith('tmp-') ?? false
 
   const body = () => {
@@ -134,7 +134,16 @@ export function ShowUi() {
     const [only] = entry.fields
     // Which one the sentence means can't be told.
     if (entry.fields.length !== 1) return <Note>{entry.fields.map(({ name }) => name).join(', ')}</Note>
-    return <ShownField key={path} path={path} field={only} display="inline" onGone={onGone} />
+    return (
+      <ShownField
+        key={path}
+        path={path}
+        field={only}
+        of={entry.name ?? entry.description}
+        display="inline"
+        onGone={onGone}
+      />
+    )
   }
 
   return (
