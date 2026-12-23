@@ -13,14 +13,9 @@ import {
 import { Eye, EyeOff, Paperclip, Plus, X } from '@brxsys/ui-kit/icons'
 import { useRef, useState, type FocusEvent, type FormEvent } from 'react'
 import { api, errorMessage, readBase64, type Entry, type EntryInput, type FieldInput, type Kind } from './api'
+import { IGNORED, LITERAL } from './inputs'
 
 const MAX_FILE = 1024 * 1024
-
-/** Tells password managers to leave a control alone: these aren't the user's logins. */
-const IGNORED = { 'data-bwignore': 'true', 'data-1p-ignore': 'true', 'data-lpignore': 'true' }
-
-/** Keeps phone keyboards from capitalizing or "correcting" names and secrets as they're typed. */
-const LITERAL = { autoCapitalize: 'off', autoCorrect: 'off', spellCheck: false } as const
 
 type Row = {
   key: number

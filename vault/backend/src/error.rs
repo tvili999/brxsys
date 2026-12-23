@@ -1,5 +1,6 @@
 use axum::{
     Json,
+    extract::rejection::{BytesRejection, JsonRejection, QueryRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -21,6 +22,8 @@ pub enum ApiError {
     Missing(String),
     BadRequest(String),
     Conflict(String),
+    /// axum couldn't read the request's body or query.
+    Rejected(StatusCode, String),
     /// The store couldn't be opened, e.g. its key is missing.
     Unavailable(String),
     Internal(String),
@@ -37,6 +40,20 @@ impl From<sqlx::Error> for ApiError {
         Self::internal(err)
     }
 }
+
+/// For handlers that take an extractor as a `Result`, so what it refuses is an error like the
+/// others rather than axum's plain text.
+macro_rules! from_rejection {
+    ($($rejection:ty),*) => {
+        $(impl From<$rejection> for ApiError {
+            fn from(rejection: $rejection) -> Self {
+                Self::Rejected(rejection.status(), rejection.body_text())
+            }
+        })*
+    };
+}
+
+from_rejection!(BytesRejection, JsonRejection, QueryRejection);
 
 #[derive(Serialize)]
 struct ErrorBody {
@@ -62,6 +79,7 @@ impl IntoResponse for ApiError {
             Self::Missing(message) => (StatusCode::NOT_FOUND, message),
             Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
             Self::Conflict(message) => (StatusCode::CONFLICT, message),
+            Self::Rejected(status, message) => (status, message),
             Self::Unavailable(message) => (StatusCode::SERVICE_UNAVAILABLE, message),
             Self::Internal(err) => {
                 tracing::error!(%err, "internal error");

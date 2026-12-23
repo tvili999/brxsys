@@ -5,15 +5,20 @@ mod skills;
 mod spa;
 mod store;
 mod system;
+mod temporary;
+mod temporary_api;
 mod user;
 mod v1;
 
-use std::{env, net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{env, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{Json, Router, routing::get};
 use serde::Serialize;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
+
+/// How often expired temporary entries are deleted. They can't be read in the meantime.
+const CLEAN_UP_EVERY: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone)]
 pub struct AppState {
@@ -38,6 +43,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
         .merge(entries::router())
+        .merge(temporary_api::router())
         .merge(v1::router());
     // The app's own API under /api; the skills API (for the agent) at its own paths.
     let router = Router::new()
@@ -52,6 +58,14 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
     };
 
     router.layer(TraceLayer::new_for_http())
+}
+
+/// Opening the store cleaned up already, so the first is after a while.
+async fn clean_up(store: Arc<store::Store>) {
+    loop {
+        tokio::time::sleep(CLEAN_UP_EVERY).await;
+        store.temporary.clean_up().await;
+    }
 }
 
 async fn shutdown_signal() {
@@ -81,8 +95,11 @@ async fn main() {
     let data_dir = PathBuf::from(env::var_os("DATA_DIR").unwrap_or_else(|| "/data".into()));
     // The app runs without it, so the page can say what's wrong.
     let store = store::Store::open(&data_dir).await.map(Arc::new);
-    if let Err(err) = &store {
-        tracing::error!(%err, "the vault isn't available");
+    match &store {
+        Ok(store) => {
+            tokio::spawn(clean_up(store.clone()));
+        }
+        Err(err) => tracing::error!(%err, "the vault isn't available"),
     }
 
     let listener = tokio::net::TcpListener::bind(addr)
