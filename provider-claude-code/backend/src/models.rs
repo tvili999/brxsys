@@ -8,16 +8,24 @@ use brxsys_provider_api::{Effort, MODELS_PATH, Model, ModelList};
 use crate::AppState;
 
 /// Every current model takes all five levels; the defaults are the models' own. The context
-/// windows are in tokens: all four have a native 1M window in the pinned CLI, used with the plain
+/// windows are in tokens: all five have a native 1M window in the pinned CLI, used with the plain
 /// model id (no `[1m]` suffix or beta flag). The hints tell a model choosing between models (e.g.
 /// for a subagent) what each is good for.
-const MODELS: [(&str, &str, Effort, u64, &str); 4] = [
+const MODELS: [(&str, &str, Effort, u64, &str); 5] = [
+    (
+        "claude-opus-5-6",
+        "Claude Opus 5.6",
+        Effort::Medium,
+        1_000_000,
+        "Strongest; slowest and costliest. For hard reasoning, design and tricky bugs.",
+    ),
+    // Kept so that sessions and pipeline steps set to it go on working.
     (
         "claude-opus-5-5",
         "Claude Opus 5.5",
         Effort::Medium,
         1_000_000,
-        "Strongest; slowest and costliest. For hard reasoning, design and tricky bugs.",
+        "Previous Opus. Use Claude Opus 5.6 instead unless you need to match older runs.",
     ),
     (
         "claude-sonnet-5-5",
@@ -108,5 +116,40 @@ mod tests {
             "{written}"
         );
         assert!(model_list(false).models.is_empty());
+    }
+
+    #[test]
+    fn lists_the_newest_opus_first_and_keeps_the_previous_one() {
+        let list = model_list(true);
+        assert_eq!(list.models[0].id, "claude-opus-5-6");
+        assert_eq!(list.models[0].name, "Claude Opus 5.6");
+        assert_eq!(list.models[0].efforts, Effort::ALL.to_vec());
+        assert_eq!(list.models[0].default_effort, Some(Effort::Medium));
+        let previous = list
+            .models
+            .iter()
+            .find(|model| model.id == "claude-opus-5-5")
+            .expect("claude-opus-5-5 is still listed");
+        assert!(
+            previous
+                .hint
+                .as_deref()
+                .unwrap_or_default()
+                .contains("Use Claude Opus 5.6 instead"),
+            "{:?}",
+            previous.hint
+        );
+        // Both stay usable for sessions that pick them by id.
+        assert_eq!(
+            find("claude-opus-5-6").map(|(name, _)| name),
+            Some("Claude Opus 5.6")
+        );
+        assert_eq!(
+            find("claude-opus-5-5").map(|(name, _)| name),
+            Some("Claude Opus 5.5")
+        );
+        let small: Vec<_> = list.models.iter().filter(|model| model.small).collect();
+        assert_eq!(small.len(), 1);
+        assert_eq!(small[0].id, "claude-haiku-5-5");
     }
 }

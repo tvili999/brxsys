@@ -1,23 +1,27 @@
-//! The agent's own settings, the same for every user: the subagent limits (see `agents.rs`) and
-//! how long temporary sessions are kept (see `sessions::remove_expired`). Any signed-in user may
-//! read and change them, as the system tells packages who the user is but not whether they're an
-//! admin.
+//! The agent's own settings, the same for every user: the subagent limits (see `agents.rs`), how
+//! long temporary sessions are kept (see `sessions::remove_expired`) and the model new sessions
+//! start with (see `automations::choose_model` and the chat page). Any signed-in user may read and
+//! change them, as the system tells packages who the user is but not whether they're an admin.
 
 use axum::{Json, Router, extract::State, routing::get};
-use serde::Serialize;
+use brxsys_provider_api::Effort;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, SqlitePool};
 
-use crate::{AppState, error::ApiError, user::User};
+use crate::{AppState, error::ApiError, providers::Provider, sessions::ModelChoice, user::User};
 
-/// The settings' names, as the API takes them, with the least and the most each may be.
+/// The limits' names, as the API takes them, with the least and the most each may be.
 const FIELDS: [(&str, i64, i64); 3] = [
     ("max_subagents_per_session", 1, i64::MAX),
     ("max_subagents", 1, i64::MAX),
     ("temporary_session_days", 1, 90),
 ];
 
-#[derive(Serialize, FromRow, Clone, Copy, Debug, PartialEq, Eq)]
+/// The setting that isn't a limit: the default model, an object or null.
+const DEFAULT_MODEL: &str = "default_model";
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Settings {
     /// How many subagents one session may have running at once.
     pub max_subagents_per_session: i64,
@@ -25,6 +29,30 @@ pub struct Settings {
     pub max_subagents: i64,
     /// How many days a session that isn't saved is kept without activity.
     pub temporary_session_days: i64,
+    /// The model new sessions start with, for everyone, unless one is asked for; null for none, when
+    /// they start with the model their user used last. Kept while its provider doesn't offer it,
+    /// and skipped meanwhile. Its effort is null for the model's default.
+    pub default_model: Option<ModelChoice>,
+}
+
+#[derive(FromRow)]
+struct Row {
+    max_subagents_per_session: i64,
+    max_subagents: i64,
+    temporary_session_days: i64,
+    default_provider: Option<String>,
+    default_model: Option<String>,
+    default_effort: Option<String>,
+}
+
+/// A default model as `PATCH /settings` takes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefaultModel {
+    provider: String,
+    model: String,
+    #[serde(default)]
+    effort: Option<String>,
 }
 
 pub fn router() -> Router<AppState> {
@@ -33,14 +61,27 @@ pub fn router() -> Router<AppState> {
 
 /// The settings as they are now.
 pub async fn load(db: &SqlitePool) -> Result<Settings, ApiError> {
-    Ok(
-        sqlx::query_as(
-            "SELECT max_subagents_per_session, max_subagents, temporary_session_days
-             FROM settings WHERE id = 1",
-        )
-        .fetch_one(db)
-        .await?,
+    let row: Row = sqlx::query_as(
+        "SELECT max_subagents_per_session, max_subagents, temporary_session_days,
+                default_provider, default_model, default_effort
+         FROM settings WHERE id = 1",
     )
+    .fetch_one(db)
+    .await?;
+    let default_model = match (row.default_provider, row.default_model) {
+        (Some(provider), Some(model)) => Some(ModelChoice {
+            provider: Some(provider),
+            model: Some(model),
+            effort: row.default_effort,
+        }),
+        _ => None,
+    };
+    Ok(Settings {
+        max_subagents_per_session: row.max_subagents_per_session,
+        max_subagents: row.max_subagents,
+        temporary_session_days: row.temporary_session_days,
+        default_model,
+    })
 }
 
 async fn show(_user: User, State(state): State<AppState>) -> Result<Json<Settings>, ApiError> {
@@ -48,7 +89,8 @@ async fn show(_user: User, State(state): State<AppState>) -> Result<Json<Setting
 }
 
 /// Changes the settings given; the others stay. Each limit is a whole number of at least 1, the
-/// days from 1 to 90; a bad value or an unknown field is a 400.
+/// days from 1 to 90; the default model one a provider offers now (with an effort the model takes,
+/// or none), or null for none. A bad value or an unknown field is a 400, and changes nothing.
 async fn update(
     _user: User,
     State(state): State<AppState>,
@@ -61,7 +103,7 @@ async fn update(
     };
     if let Some(unknown) = fields
         .keys()
-        .find(|key| !FIELDS.iter().any(|(name, ..)| name == key))
+        .find(|key| *key != DEFAULT_MODEL && !FIELDS.iter().any(|(name, ..)| name == key))
     {
         return Err(ApiError::BadRequest(format!(
             "there's no setting called {unknown}"
@@ -85,6 +127,32 @@ async fn update(
     let per_session = value("max_subagents_per_session")?;
     let total = value("max_subagents")?;
     let days = value("temporary_session_days")?;
+    let default_model = match fields.get(DEFAULT_MODEL) {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(value) => {
+            let wanted = DefaultModel::deserialize(value).map_err(|_| {
+                ApiError::BadRequest(format!(
+                    "{DEFAULT_MODEL} must be null or an object of provider, model and effort"
+                ))
+            })?;
+            let providers = state.providers.list().await;
+            Some(Some(offered(&providers, &wanted)?))
+        }
+    };
+    let mut tx = state.db.begin().await?;
+    if let Some(choice) = default_model {
+        let choice = choice.unwrap_or_default();
+        sqlx::query(
+            "UPDATE settings SET default_provider = ?, default_model = ?, default_effort = ?
+             WHERE id = 1",
+        )
+        .bind(choice.provider)
+        .bind(choice.model)
+        .bind(choice.effort)
+        .execute(&mut *tx)
+        .await?;
+    }
     sqlx::query(
         "UPDATE settings SET
              max_subagents_per_session = COALESCE(?, max_subagents_per_session),
@@ -95,9 +163,55 @@ async fn update(
     .bind(per_session)
     .bind(total)
     .bind(days)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Json(load(&state.db).await?))
+}
+
+/// The default model wanted, if a provider offers it now: the provider has the model, and the
+/// model takes the effort (none, or empty, for the model's default).
+fn offered(providers: &[Provider], wanted: &DefaultModel) -> Result<ModelChoice, ApiError> {
+    let DefaultModel {
+        provider,
+        model,
+        effort,
+    } = wanted;
+    let Some(found) = providers.iter().find(|p| p.id == *provider) else {
+        return Err(ApiError::BadRequest(format!(
+            "there's no model provider {provider} now"
+        )));
+    };
+    let Some(found_model) = found.models.iter().find(|m| m.id == *model) else {
+        let ids: Vec<&str> = found.models.iter().map(|m| &*m.id).collect();
+        return Err(ApiError::BadRequest(format!(
+            "{} has no model {model}; its models are: {}",
+            found.name,
+            ids.join(", ")
+        )));
+    };
+    let effort = match effort.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+        None => None,
+        Some(effort) => {
+            let efforts: Vec<&str> = found_model.efforts.iter().map(|e| e.as_str()).collect();
+            if !Effort::parse(effort).is_some_and(|e| found_model.efforts.contains(&e)) {
+                return Err(ApiError::BadRequest(match efforts.is_empty() {
+                    true => format!("{} takes no effort", found_model.name),
+                    false => format!(
+                        "{} has no effort {effort}; its efforts are: {}",
+                        found_model.name,
+                        efforts.join(", ")
+                    ),
+                }));
+            }
+            Some(effort.to_owned())
+        }
+    };
+    Ok(ModelChoice {
+        provider: Some(found.id.clone()),
+        model: Some(found_model.id.clone()),
+        effort,
+    })
 }
 
 #[cfg(test)]
@@ -118,11 +232,12 @@ mod tests {
                 max_subagents_per_session: 3,
                 max_subagents: 6,
                 temporary_session_days: 3,
+                default_model: None,
             }
         );
         sqlx::query(
             "UPDATE settings SET max_subagents_per_session = 1, max_subagents = 9, \
-             temporary_session_days = 30",
+             temporary_session_days = 30, default_provider = 'p', default_model = 'm'",
         )
         .execute(&pool)
         .await
@@ -136,8 +251,83 @@ mod tests {
                 max_subagents_per_session: 1,
                 max_subagents: 9,
                 temporary_session_days: 30,
+                default_model: Some(ModelChoice {
+                    provider: Some("p".into()),
+                    model: Some("m".into()),
+                    effort: None,
+                }),
             }
         );
         pool.close().await;
+    }
+
+    /// A default model is taken only as a provider offers it, with an effort its model takes.
+    #[test]
+    fn takes_only_offered_defaults() {
+        let model = |id: &str, efforts: Vec<Effort>| brxsys_provider_api::Model {
+            id: id.into(),
+            name: id.to_uppercase(),
+            efforts,
+            default_effort: None,
+            small: false,
+            context_window: None,
+            hint: None,
+            vision: false,
+        };
+        let providers = [Provider {
+            id: "p".into(),
+            name: "P".into(),
+            dev: false,
+            models: vec![
+                model("deep", vec![Effort::Low, Effort::High]),
+                model("plain", vec![]),
+            ],
+        }];
+        let wanted = |provider: &str, model: &str, effort: Option<&str>| DefaultModel {
+            provider: provider.into(),
+            model: model.into(),
+            effort: effort.map(Into::into),
+        };
+        let chosen = |provider: &str, model: &str, effort: Option<&str>| ModelChoice {
+            provider: Some(provider.into()),
+            model: Some(model.into()),
+            effort: effort.map(Into::into),
+        };
+        assert_eq!(
+            offered(&providers, &wanted("p", "deep", Some("high"))).unwrap(),
+            chosen("p", "deep", Some("high"))
+        );
+        assert_eq!(
+            offered(&providers, &wanted("p", "deep", None)).unwrap(),
+            chosen("p", "deep", None)
+        );
+        assert_eq!(
+            offered(&providers, &wanted("p", "plain", Some(" "))).unwrap(),
+            chosen("p", "plain", None)
+        );
+        let refused = |wanted: DefaultModel| match offered(&providers, &wanted) {
+            Err(ApiError::BadRequest(message)) => message,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            refused(wanted("q", "deep", None)),
+            "there's no model provider q now"
+        );
+        assert_eq!(
+            refused(wanted("p", "gone", None)),
+            "P has no model gone; its models are: deep, plain"
+        );
+        assert_eq!(
+            refused(wanted("p", "deep", Some("max"))),
+            "DEEP has no effort max; its efforts are: low, high"
+        );
+        assert_eq!(
+            refused(wanted("p", "deep", Some("unknown"))),
+            "DEEP has no effort unknown; its efforts are: low, high"
+        );
+        assert_eq!(
+            refused(wanted("p", "plain", Some("low"))),
+            "PLAIN takes no effort"
+        );
     }
 }

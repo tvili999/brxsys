@@ -86,6 +86,7 @@ name = "brxsys-environment"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "brxsys-environment-provider-api",
  "brxsys-tool-api",
  "futures-util",

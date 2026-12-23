@@ -10,6 +10,7 @@
   },
   "sideEffects": [
     "**/*.css",
+    "./src/backStack.ts",
     "./src/index.ts",
     "./src/theme.ts"
   ],

@@ -1,9 +1,10 @@
-import RFB from '@novnc/novnc'
+import RFB, { type ClipboardDetail } from '@novnc/novnc'
 import { Button, IconButton } from '@brxsys/ui-kit'
-import { Keyboard, ZoomIn, ZoomOut } from '@brxsys/ui-kit/icons'
+import { Clipboard, Keyboard, Maximize, Minimize, ZoomIn, ZoomOut } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { errorMessage, socketUrl } from '../api'
 import { TOUCH_MEDIA, useMedia } from '../media'
+import { ClipboardPanel } from './ClipboardPanel'
 import { ExtraKeys } from './ExtraKeys'
 import { useHiddenBottom } from './keyboard'
 import { BACKSPACE, CONTROL, charKeysym, screenKey, type ExtraKey, type KeySym } from './keys'
@@ -12,6 +13,10 @@ type State = { state: 'connecting' } | { state: 'connected' } | { state: 'ended'
 
 const MAX_ZOOM = 5
 const ZOOM_STEP = 1.5
+/** How often, and how far apart, it reconnects by itself after a connection ended: a restart, of
+ * the VM or of a container's desktop, takes a few seconds. */
+const RETRIES = 10
+const RETRY_MS = 2000
 
 /** The two-finger gestures noVNC recognizes, which the page takes for zooming and panning. */
 type Gesture = {
@@ -42,12 +47,26 @@ const NAMED_KEYS: Record<string, KeySym> = {
   ArrowDown: screenKey('ArrowDown'),
 }
 
-/** The VM's screen: QEMU's display as VNC, which the backend relays on a websocket to noVNC. It's
- * scaled to fit, and takes the keyboard and mouse when clicked.
+/** The VM's screen: QEMU's display (or a desktop container's desktop) as VNC, which the backend
+ * relays on a websocket to noVNC. It's scaled to fit, and takes the keyboard and mouse when clicked.
+ * When the connection ends (e.g. a restart), it reconnects by itself for a while before it says so.
  *
  * On phones and touch screens it zooms (pinch, or the buttons) and pans (two fingers) inside its
- * box, and a Keyboard button opens the on-screen keyboard, whose typing goes to the VM. */
-export function Screen({ name }: { name: string }) {
+ * box, and a Keyboard button opens the on-screen keyboard, whose typing goes to the VM.
+ *
+ * Where the browser has element full screen (not iPhones), a button shows it, toolbar and all, in
+ * full screen, scaled to fit: the remote screen keeps its resolution. With `clipboard` (desktop
+ * containers: QEMU's VNC has no clipboard without help from the guest) a Clipboard panel trades
+ * text with the desktop's clipboard. */
+export function Screen({
+  name,
+  unreachable,
+  clipboard = false,
+}: {
+  name: string
+  unreachable: string
+  clipboard?: boolean
+}) {
   const box = useRef<HTMLDivElement>(null)
   const view = useRef<HTMLDivElement>(null)
   const target = useRef<HTMLDivElement>(null)
@@ -55,6 +74,8 @@ export function Screen({ name }: { name: string }) {
   const rfb = useRef<RFB | null>(null)
   const [state, setState] = useState<State>({ state: 'connecting' })
   const [attempt, setAttempt] = useState(0)
+  // How many more times it reconnects by itself: all of them again once it's connected.
+  const retries = useRef(RETRIES)
   const touch = useMedia(TOUCH_MEDIA)
   const zoomRef = useRef(1)
   const [zoom, setZoom] = useState(1)
@@ -64,9 +85,15 @@ export function Screen({ name }: { name: string }) {
   const ctrlHeld = useRef(false)
   const [ctrl, setCtrl] = useState(false)
   const hidden = useHiddenBottom(box, touch)
+  const [fullscreen, setFullscreen] = useState(false)
+  const [clipOpen, setClipOpen] = useState(false)
+  // The clipboard panel's text: what was typed there, or what the desktop copied last.
+  const [clipText, setClipText] = useState('')
 
   useEffect(() => {
     let closed = false
+    let connected = false
+    let retry: number | undefined
     socketUrl(`vms/${name}/screen`).then(
       (url) => {
         if (closed) return
@@ -75,13 +102,30 @@ export function Screen({ name }: { name: string }) {
         client.background = 'transparent'
         // On touch screens a tap on the screen keeps the keyboard field focused, so typing goes on.
         client.focusOnClick = !window.matchMedia(TOUCH_MEDIA).matches
-        client.addEventListener('connect', () => setState({ state: 'connected' }))
+        client.addEventListener('connect', () => {
+          connected = true
+          retries.current = RETRIES
+          setState({ state: 'connected' })
+        })
+        if (clipboard) {
+          client.addEventListener('clipboard', (event) =>
+            setClipText((event as CustomEvent<ClipboardDetail>).detail.text),
+          )
+        }
         client.addEventListener('disconnect', (event) => {
           if (closed) return
+          // It's done with: disconnecting it again (when this effect ends) only complains.
+          if (rfb.current === client) rfb.current = null
+          if (retries.current > 0) {
+            retries.current -= 1
+            setState({ state: 'connecting' })
+            retry = window.setTimeout(() => setAttempt((count) => count + 1), RETRY_MS)
+            return
+          }
           const { clean } = (event as CustomEvent<{ clean: boolean }>).detail
           setState({
             state: 'ended',
-            reason: clean ? 'Disconnected.' : "Couldn't reach the screen.",
+            reason: !connected ? unreachable : clean ? 'Disconnected.' : "Couldn't reach the screen.",
           })
         })
         rfb.current = client
@@ -90,10 +134,29 @@ export function Screen({ name }: { name: string }) {
     )
     return () => {
       closed = true
+      window.clearTimeout(retry)
       rfb.current?.disconnect()
       rfb.current = null
     }
-  }, [name, attempt])
+  }, [name, attempt, unreachable, clipboard])
+
+  // Follows full screen, also when the browser leaves it (Esc), and leaves it when the screen goes.
+  useEffect(() => {
+    const element = box.current
+    const changed = () => setFullscreen(element !== null && document.fullscreenElement === element)
+    document.addEventListener('fullscreenchange', changed)
+    return () => {
+      document.removeEventListener('fullscreenchange', changed)
+      if (element && document.fullscreenElement === element) document.exitFullscreen().catch(() => {})
+    }
+  }, [])
+
+  const toggleFullscreen = () => {
+    const element = box.current
+    if (!element) return
+    if (document.fullscreenElement === element) document.exitFullscreen().catch(() => {})
+    else element.requestFullscreen().catch(() => {})
+  }
 
   /** Sizes the stage noVNC scales the screen into: the view at 1×, and zoom times the fitted
    * screen beyond that (never smaller than the view, so it stays centred while it fits). */
@@ -326,6 +389,47 @@ export function Screen({ name }: { name: string }) {
         >
           Ctrl+Alt+Del
         </Button>
+        {clipboard &&
+          (touch ? (
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label="Clipboard"
+              icon={<Clipboard />}
+              aria-expanded={clipOpen}
+              onClick={() => setClipOpen((open) => !open)}
+            />
+          ) : (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Clipboard />}
+              aria-expanded={clipOpen}
+              onClick={() => setClipOpen((open) => !open)}
+            >
+              Clipboard
+            </Button>
+          ))}
+        {/* Not where the browser has no element full screen (iPhones). */}
+        {document.fullscreenEnabled && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label={fullscreen ? 'Leave full screen' : 'Full screen'}
+            icon={fullscreen ? <Minimize /> : <Maximize />}
+            onClick={toggleFullscreen}
+          />
+        )}
+        {clipboard && clipOpen && (
+          <ClipboardPanel
+            text={clipText}
+            onText={setClipText}
+            onSend={(text) => rfb.current?.clipboardPasteFrom(text)}
+            canSend={connected}
+            autoFocus={!touch}
+            onClose={() => setClipOpen(false)}
+          />
+        )}
       </div>
       <div className="screen-view" ref={view}>
         {/* noVNC's alone: it puts its canvas in it. */}
@@ -364,6 +468,7 @@ export function Screen({ name }: { name: string }) {
           <Button
             size="sm"
             onClick={() => {
+              retries.current = RETRIES
               setState({ state: 'connecting' })
               setAttempt((count) => count + 1)
               // A new connection starts at the fitted size.

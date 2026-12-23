@@ -52,8 +52,9 @@ All under `/env/v1/`, JSON in and out.
     "status": "running",
     "ready": true,
     "details": ["debian/13", "2 CPUs", "10.0.0.5"],
-    "capabilities": { "terminal": true, "create_delete": true, "start_stop": true },
-    "detail_url": "/environments/dev"
+    "capabilities": { "terminal": true, "desktop": true, "create_delete": true, "start_stop": true },
+    "detail_url": "/environments/dev",
+    "screen_url": "/environments/dev/screen-only"
   }]
 }
 ```
@@ -66,6 +67,9 @@ All under `/env/v1/`, JSON in and out.
   `start_stop`, `snapshots`, `resources`); missing ones are false.
 - `create_url` and `detail_url` are paths in the provider's package (`/…`, not `//…`, no scheme):
   the iframes, below. Without `create_url` the provider can't make environments.
+- `screen_url` (optional) is a path like those, to a page with only the environment's screen, for
+  other packages to embed (below). Give it only with `capabilities.desktop`: the core drops it
+  otherwise, and when it isn't a valid path (`valid_ui_path`), keeping the environment.
 
 ### Names
 
@@ -133,6 +137,20 @@ The core's pages show the provider's own pages in iframes, at `/pkg/<provider><p
   actions, terminal, screen…), under the core's breadcrumbs.
 
 Both are on the system's origin, like the core's page.
+
+### The screen page
+
+`screen_url`, for environments with a desktop, is a page with only the screen and its toolbar
+(no tabs, status or actions), filling its frame, for other packages' pages (e.g. one that shows an
+agent's desktop next to its chat) to show in an iframe. The core's environments API
+(`GET /pkg/<core>/api/environments`) passes it on next to `detail_url`, with the provider, so they
+needn't know the provider's paths: embed `/pkg/<provider><screen_url>`.
+
+- It gets its token with the handshake below, from whichever page embeds it: that page's frame
+  host must answer for the provider's package.
+- An environment that's stopped, still being made, missing or without a screen says so in the
+  page, and the screen connects by itself once it runs: the embedding page needn't watch.
+- It posts no messages to the parent.
 
 ### Calling the provider's own API: the token handshake
 

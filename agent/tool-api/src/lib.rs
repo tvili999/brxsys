@@ -8,6 +8,14 @@
 //! - `POST` [`TOOLS_PATH`]`/<name>` runs one: a [`ToolCall`] in, a [`ToolOutput`] out. A call that
 //!   fails answers an HTTP error with `{ "error": "..." }` instead, which the model gets as the
 //!   tool's error.
+//! - `POST` [`TOOLS_PATH`]`/<name>/`[`CANCEL`], optional: the agent gave up a call of the tool
+//!   because the user (or a package) stopped the run that was waiting for it. The body is the
+//!   [`ToolCall`] it gave up, with its session and input. A tool that started something that goes
+//!   on without the call (a command in a shell) may end it here, for that session only, and
+//!   answers 2xx. The run is over by then: nothing waits for the answer, and the agent only logs
+//!   what goes wrong. A package without it answers 404, and is left alone. A call cut off any other way (the
+//!   agent restarting, the connection breaking) isn't cancelled, so this is the only sign of a
+//!   real stop.
 //!
 //! The model sees a package's tools as `<package>_<name>`, so names are short and plain:
 //! lowercase letters, digits and `_`.
@@ -35,6 +43,8 @@ use serde_json::Value;
 pub const LABEL: &str = "brxsys.ai-tools";
 pub const VERSION: &str = "1";
 pub const TOOLS_PATH: &str = "/ai/v1/tools";
+/// The last segment of a tool's cancel path: `TOOLS_PATH/<name>/cancel`.
+pub const CANCEL: &str = "cancel";
 pub const SKILLS_LABEL: &str = "brxsys.ai-skills";
 pub const SKILLS_PATH: &str = "/ai/v1/skills";
 pub const SKILL_FILE: &str = "SKILL.md";

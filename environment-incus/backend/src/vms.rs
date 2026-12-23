@@ -1,8 +1,10 @@
 //! The environments: Incus VMs and (LXC) containers from a short list of images, both called VMs
 //! here where it makes no difference. A terminal is a shell that Incus runs in it (through its
 //! agent inside a VM), so it needs no SSH or network path. A VM's screen is QEMU's display, served
-//! as VNC on a unix socket of its own (set up when the VM is made, see `create`); containers have
-//! none. Containers are made so that Docker runs in them (see `CONTAINER_CONFIG`).
+//! as VNC on a unix socket of its own (set up when the VM is made, see `create`). Containers are
+//! made so that Docker runs in them (see `CONTAINER_CONFIG`); those of a desktop image have a screen
+//! too, at the same place: a desktop set up in them after their first start (see `set_up_desktop`),
+//! served as VNC on a unix socket in the container, which a proxy device brings out.
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex, time::Duration};
 
@@ -31,7 +33,7 @@ pub use brxsys_environment_provider_api::valid_name;
 use crate::{
     AppState,
     error::ApiError,
-    incus::{Answer, Incus},
+    incus::{self, Answer, Incus},
     user::User,
 };
 
@@ -86,8 +88,14 @@ struct Image {
     name: &'static str,
     /// What it can be made into: the image server has a VM and a container build of most.
     types: &'static [InstanceType],
+    /// What the create form says about it.
+    note: Option<&'static str>,
     #[serde(skip)]
     alias: &'static str,
+    /// Whether a desktop is set up in it after its first start (a container's; a VM's desktop
+    /// image comes with one).
+    #[serde(skip)]
+    desktop: bool,
 }
 
 const BOTH: &[InstanceType] = &[InstanceType::VirtualMachine, InstanceType::Container];
@@ -98,25 +106,61 @@ const IMAGES: &[Image] = &[
         id: "debian-13",
         name: "Debian 13",
         types: BOTH,
+        note: None,
         alias: "debian/13",
+        desktop: false,
     },
     Image {
         id: "ubuntu-26.04",
         name: "Ubuntu 26.04 LTS",
         types: BOTH,
+        note: None,
         alias: "ubuntu/26.04",
+        desktop: false,
     },
-    // A desktop is only for VMs (containers have no screen); the server has no container build.
+    // The server has no container build of it.
     Image {
         id: "ubuntu-26.04-desktop",
         name: "Ubuntu 26.04 LTS desktop",
         types: &[InstanceType::VirtualMachine],
+        note: None,
         alias: "ubuntu/26.04/desktop",
+        desktop: false,
+    },
+    // Nor of a Debian desktop: the plain image, with a desktop set up in it (`set_up_desktop`).
+    Image {
+        id: "debian-13-desktop",
+        name: "Debian 13 desktop",
+        types: &[InstanceType::Container],
+        note: Some(
+            "XFCE and Chromium, on its Screen tab. They're installed after it starts, which takes \
+             a minute or so; 4 GB of memory is enough for a few tabs.",
+        ),
+        alias: "debian/13",
+        desktop: true,
     },
 ];
 
 /// Which image a VM was made from, by id: kept in its config, for showing it.
 const IMAGE_KEY: &str = "user.environment.image";
+
+/// Where a desktop container's desktop is, in its config: `setup` until it's set up (also when that
+/// failed, or the package restarted meanwhile: it's set up again when the package starts), then
+/// `ready`. Kept in Incus, as what's being made is only known here until the package restarts.
+const DESKTOP_KEY: &str = "user.environment.desktop";
+const DESKTOP_SETUP: &str = "setup";
+const DESKTOP_READY: &str = "ready";
+/// The proxy device that brings a desktop container's VNC out to `Vms::vnc_socket`, where a VM's
+/// screen is too.
+const DESKTOP_DEVICE: &str = "desktop-vnc";
+/// Where the desktop's VNC server listens in the container (see the setup script).
+const DESKTOP_VNC: &str = "/run/desktop/vnc.sock";
+/// What sets the desktop up in the container, and where it's put and logs to.
+const DESKTOP_SCRIPT: &str = include_str!("desktop-setup.sh");
+const DESKTOP_SCRIPT_PATH: &str = "/usr/local/sbin/brx-desktop-setup";
+const DESKTOP_LOG: &str = "/var/log/brx-desktop-setup.log";
+/// The progress shown while it's set up.
+const INSTALLING_DESKTOP: &str = "Installing the desktop…";
 
 const CPUS: (u32, u32) = (1, 64);
 const MEMORY_GIB: (u32, u32) = (1, 256);
@@ -127,7 +171,8 @@ const GIB: u64 = 1 << 30;
 pub struct Vms {
     /// VMs being made, or that failed to be: Incus has them only partly, or not at all yet.
     creating: Mutex<BTreeMap<String, Creation>>,
-    /// Where QEMU serves the VMs' screens, as `<name>.sock`.
+    /// Where QEMU serves the VMs' screens, and desktop containers' proxy devices theirs, as
+    /// `<name>.sock`.
     vnc_dir: PathBuf,
 }
 
@@ -148,6 +193,8 @@ impl Vms {
 struct Creation {
     kind: InstanceType,
     image: &'static str,
+    /// Whether it has a screen once it's made.
+    desktop: bool,
     cpus: u32,
     memory_gib: u32,
     /// None for a container whose disk isn't limited.
@@ -180,6 +227,8 @@ pub struct VmView {
     pub progress: Option<String>,
     /// Why it couldn't be made.
     pub error: Option<String>,
+    /// Whether it has a screen: every VM, and the containers of a desktop image.
+    pub desktop: bool,
     created_at: Option<String>,
 }
 
@@ -202,6 +251,7 @@ impl VmView {
             agent: false,
             progress: creation.progress.clone(),
             error: creation.error.clone(),
+            desktop: creation.desktop,
             created_at: None,
         }
     }
@@ -225,6 +275,13 @@ impl VmView {
             .filter(|address| address["family"] == "inet" && address["scope"] == "global")
             .filter_map(|address| text(&address["address"]))
             .collect();
+        let desktop = config[DESKTOP_KEY].as_str();
+        // A desktop container whose desktop isn't set up is still being made, even when this
+        // package doesn't know it (yet), e.g. right after it restarted.
+        let (status, progress) = match desktop {
+            Some(DESKTOP_SETUP) => ("creating".to_owned(), Some(INSTALLING_DESKTOP.to_owned())),
+            _ => (status, None),
+        };
         Self {
             name: text(&instance["name"]).unwrap_or_default(),
             kind,
@@ -242,8 +299,9 @@ impl VmView {
                 .as_str()
                 .and_then(parse_size),
             addresses,
-            progress: None,
+            progress,
             error: None,
+            desktop: kind == InstanceType::VirtualMachine || desktop.is_some(),
             created_at: text(&instance["created_at"]),
         }
     }
@@ -327,7 +385,8 @@ async fn types(
         TypeView {
             id: InstanceType::Container,
             name: InstanceType::Container.label(),
-            desktop: false,
+            // With a desktop image.
+            desktop: true,
             disk_size: container_disk,
         },
     ]))
@@ -419,8 +478,12 @@ async fn create(
         .find(|image| image.id == req.image)
         .ok_or_else(|| ApiError::BadRequest(format!("unknown image {:?}", req.image)))?;
     if !image.types.contains(&req.kind) {
+        let only = match req.kind {
+            InstanceType::VirtualMachine => "containers",
+            InstanceType::Container => "virtual machines",
+        };
         return Err(ApiError::BadRequest(format!(
-            "{} is only for virtual machines",
+            "{} is only for {only}",
             image.name
         )));
     }
@@ -482,6 +545,7 @@ async fn create(
             Creation {
                 kind: req.kind,
                 image: image.id,
+                desktop: req.kind == InstanceType::VirtualMachine || image.desktop,
                 cpus: req.cpus,
                 memory_gib: req.memory_gib,
                 disk_gib: req.disk_gib,
@@ -505,8 +569,12 @@ async fn create(
             for (key, value) in CONTAINER_CONFIG {
                 config[key] = json!(value);
             }
+            if image.desktop {
+                config[DESKTOP_KEY] = json!(DESKTOP_SETUP);
+            }
         }
     }
+    let mut devices = serde_json::Map::new();
     let mut body = json!({
         "name": req.name,
         "type": req.kind.as_str(),
@@ -521,14 +589,34 @@ async fn create(
         "config": config,
     });
     if let Some(disk_gib) = req.disk_gib {
-        body["devices"] = json!({
-            "root": {
+        devices.insert(
+            "root".into(),
+            json!({
                 "type": "disk",
                 "path": "/",
                 "pool": "default",
                 "size": format!("{disk_gib}GiB"),
-            },
-        });
+            }),
+        );
+    }
+    if req.kind == InstanceType::Container && image.desktop {
+        // The desktop's VNC, where a VM's screen is: the screen's websocket is the same for both.
+        // It's there from the start (and after every start) and connects to the container's
+        // socket per connection, so it's fine that the desktop comes later.
+        let vnc = state.vms.vnc_socket(&req.name);
+        devices.insert(
+            DESKTOP_DEVICE.into(),
+            json!({
+                "type": "proxy",
+                "listen": format!("unix:{}", vnc.display()),
+                "connect": format!("unix:{DESKTOP_VNC}"),
+                "bind": "host",
+                "mode": "0660",
+            }),
+        );
+    }
+    if !devices.is_empty() {
+        body["devices"] = Value::Object(devices);
     }
     match state
         .incus
@@ -542,7 +630,12 @@ async fn create(
                 image = image.id,
                 "creating"
             );
-            tokio::spawn(follow_creation(state.clone(), req.name, operation));
+            tokio::spawn(follow_creation(
+                state.clone(),
+                req.name,
+                operation,
+                image.desktop,
+            ));
         }
         Ok(Answer::Sync(_)) => {
             state.vms.creating.lock().unwrap().remove(&req.name);
@@ -555,9 +648,10 @@ async fn create(
     Ok(StatusCode::ACCEPTED)
 }
 
-/// Keeps the VM's progress up to date until it's made; then it's Incus' alone. If it failed, the
-/// error stays until the VM is deleted.
-async fn follow_creation(state: AppState, name: String, operation: String) {
+/// Keeps the VM's progress up to date until it's made, and sets up its desktop if it gets one (see
+/// `set_up_desktop`); then it's Incus' alone. If it failed, the error stays until the VM is
+/// deleted.
+async fn follow_creation(state: AppState, name: String, operation: String, desktop: bool) {
     let set = |update: &dyn Fn(&mut Creation)| {
         if let Some(creation) = state.vms.creating.lock().unwrap().get_mut(&name) {
             update(creation);
@@ -569,7 +663,11 @@ async fn follow_creation(state: AppState, name: String, operation: String) {
             Ok(operation) => match operation["status"].as_str() {
                 Some("Success") => {
                     tracing::info!(name, "created VM");
-                    state.vms.creating.lock().unwrap().remove(&name);
+                    if desktop {
+                        finish_desktop(&state, &name).await;
+                    } else {
+                        state.vms.creating.lock().unwrap().remove(&name);
+                    }
                     return;
                 }
                 Some("Running" | "Pending") => {
@@ -593,8 +691,186 @@ async fn follow_creation(state: AppState, name: String, operation: String) {
             Err(err) => err.message,
         };
         tracing::warn!(name, error, "couldn't create VM");
-        set(&|creation| creation.error = Some(error.clone()));
+        set(&|creation| {
+            creation.progress = None;
+            creation.error = Some(error.clone());
+        });
         return;
+    }
+}
+
+/// Sets up the desktop of a desktop container that's made, showing it as creating meanwhile; it's
+/// then made, or failed with why.
+async fn finish_desktop(state: &AppState, name: &str) {
+    let set = |update: &dyn Fn(&mut Creation)| {
+        if let Some(creation) = state.vms.creating.lock().unwrap().get_mut(name) {
+            update(creation);
+        }
+    };
+    set(&|creation| {
+        creation.progress = Some(INSTALLING_DESKTOP.into());
+        creation.error = None;
+    });
+    match set_up_desktop(state, name).await {
+        Ok(()) => {
+            tracing::info!(name, "set up the desktop");
+            state.vms.creating.lock().unwrap().remove(name);
+        }
+        Err(error) => {
+            tracing::warn!(name, error, "couldn't set up the desktop");
+            set(&|creation| {
+                creation.progress = None;
+                creation.error = Some(error.clone());
+            });
+        }
+    }
+}
+
+/// Sets the desktop up in the container: starts it if it's off, runs the setup script in it, and
+/// marks it as set up in its config. The script can run again, so this is also how an unfinished
+/// setup is finished (`resume_desktops`).
+async fn set_up_desktop(state: &AppState, name: &str) -> Result<(), String> {
+    let incus = &state.incus;
+    let path = format!("/1.0/instances/{name}");
+    let instance = incus.get(&path).await.map_err(|err| err.message)?;
+    if instance["status"] != "Running" {
+        let start = json!({ "action": "start" });
+        incus
+            .run(Method::PUT, &format!("{path}/state"), Some(&start))
+            .await
+            .map_err(|err| format!("it didn't start: {err}"))?;
+    }
+    // Its init has to be up for the script to run; a container's is at once.
+    for _ in 0..30 {
+        let running = incus
+            .get(&format!("{path}/state"))
+            .await
+            .map_err(|err| err.message)?;
+        if running["processes"].as_i64().is_some_and(|n| n > 0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let root = incus::Owner {
+        uid: 0,
+        gid: 0,
+        mode: 0o755,
+    };
+    incus
+        .write_file(name, DESKTOP_SCRIPT_PATH, DESKTOP_SCRIPT.into(), root)
+        .await
+        .map_err(|err| format!("couldn't put the setup script in it: {err}"))?;
+    let exec = json!({
+        "command": ["/bin/bash", DESKTOP_SCRIPT_PATH],
+        "interactive": false,
+        "wait-for-websocket": false,
+        "record-output": false,
+    });
+    let done = incus
+        .run(Method::POST, &format!("{path}/exec"), Some(&exec))
+        .await
+        .map_err(|err| format!("the setup didn't run: {err}"))?;
+    let code = done["return"].as_i64().unwrap_or(-1);
+    if code != 0 {
+        // The end of its log says why.
+        let log = match incus.read_file(name, DESKTOP_LOG).await {
+            Ok(incus::Entry::File { contents, .. }) => {
+                String::from_utf8_lossy(&contents).into_owned()
+            }
+            _ => String::new(),
+        };
+        let tail = last_chars(&last_lines(&log, 3), 400);
+        return Err(if tail.is_empty() {
+            format!("the desktop couldn't be set up (exit code {code})")
+        } else {
+            format!("the desktop couldn't be set up (exit code {code}): {tail}")
+        });
+    }
+    let ready = json!({ "config": { DESKTOP_KEY: DESKTOP_READY } });
+    incus
+        .run(Method::PATCH, &path, Some(&ready))
+        .await
+        .map_err(|err| err.message)?;
+    Ok(())
+}
+
+/// The last `n` lines of `text` that say something, joined by spaces.
+fn last_lines(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(n)..].join(" ")
+}
+
+/// At most the last `n` characters of `text`, with an ellipsis before them if it was longer (a log
+/// line can be long).
+fn last_chars(text: &str, n: usize) -> String {
+    let count = text.chars().count();
+    if count <= n {
+        return text.to_owned();
+    }
+    let start = text.char_indices().nth(count - n).map_or(0, |(at, _)| at);
+    format!("…{}", &text[start..])
+}
+
+/// Finishes the setup of the desktop containers that aren't set up, e.g. because the package
+/// restarted in the middle of it (a deploy does that): what was being made was only known here.
+/// Waits for Incus to answer first, as it starts next to the app.
+pub async fn resume_desktops(state: AppState) {
+    let mut instances = None;
+    for _ in 0..60 {
+        match state.incus.get("/1.0/instances?recursion=1").await {
+            Ok(list) => {
+                instances = Some(list);
+                break;
+            }
+            Err(_) => tokio::time::sleep(Duration::from_secs(5)).await,
+        }
+    }
+    let Some(instances) = instances else {
+        tracing::warn!("Incus didn't answer; unfinished desktops aren't set up");
+        return;
+    };
+    for instance in instances.as_array().into_iter().flatten() {
+        let config = &instance["config"];
+        if InstanceType::of(instance) != Some(InstanceType::Container)
+            || config[DESKTOP_KEY] != DESKTOP_SETUP
+        {
+            continue;
+        }
+        let Some(name) = instance["name"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        let size = |value: &Value| value.as_str().and_then(parse_size);
+        let creation = Creation {
+            kind: InstanceType::Container,
+            image: config[IMAGE_KEY]
+                .as_str()
+                .and_then(|id| IMAGES.iter().find(|image| image.id == id))
+                .map_or("debian-13-desktop", |image| image.id),
+            desktop: true,
+            cpus: config["limits.cpu"]
+                .as_str()
+                .and_then(|cpus| cpus.parse().ok())
+                .unwrap_or(1),
+            memory_gib: size(&config["limits.memory"]).map_or(0, |bytes| (bytes / GIB) as u32),
+            disk_gib: size(&instance["expanded_devices"]["root"]["size"])
+                .map(|bytes| (bytes / GIB) as u32),
+            progress: Some(INSTALLING_DESKTOP.into()),
+            error: None,
+        };
+        {
+            let mut creating = state.vms.creating.lock().unwrap();
+            if creating.contains_key(&name) {
+                continue;
+            }
+            creating.insert(name.clone(), creation);
+        }
+        tracing::info!(name, "finishing the desktop's setup");
+        let state = state.clone();
+        tokio::spawn(async move { finish_desktop(&state, &name).await });
     }
 }
 
@@ -789,7 +1065,7 @@ async fn remove(
         .incus
         .run(Method::DELETE, &format!("/1.0/instances/{name}"), None)
         .await?;
-    // QEMU leaves its screen's socket behind.
+    // QEMU, and a desktop container's proxy device, leave the screen's socket behind.
     let _ = tokio::fs::remove_file(state.vms.vnc_socket(&name)).await;
     tracing::info!(name, "deleted");
     Ok(StatusCode::NO_CONTENT)
@@ -918,7 +1194,9 @@ async fn run_shell(
 }
 
 /// The VM's screen as VNC, over a websocket of binary messages (for noVNC). Refused while QEMU
-/// doesn't serve it, i.e. while the VM isn't running.
+/// doesn't serve it, i.e. while the VM isn't running; the same for a desktop container's proxy
+/// device, which is up while the container runs, also when its desktop isn't (the connection then
+/// ends at once).
 async fn screen(
     _user: User,
     State(state): State<AppState>,
@@ -926,6 +1204,11 @@ async fn screen(
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     let name = checked(name)?;
+    // A desktop container's proxy device is up while its desktop is set up, but there's no screen
+    // yet (and none of a VM or container that couldn't be made).
+    if state.vms.creating.lock().unwrap().contains_key(&name) {
+        return Err(ApiError::Conflict("it isn't made yet".into()));
+    }
     let vnc = UnixStream::connect(state.vms.vnc_socket(&name))
         .await
         .map_err(|_| ApiError::Conflict("the screen isn't available".into()))?;
@@ -966,6 +1249,20 @@ async fn relay_vnc(socket: WebSocket, vnc: UnixStream) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_lines_skip_blank_ones() {
+        assert_eq!(last_lines("a\n\nb\n  c  \n\n", 2), "b c");
+        assert_eq!(last_lines("a", 3), "a");
+        assert_eq!(last_lines("", 3), "");
+    }
+
+    #[test]
+    fn last_chars_keep_the_end() {
+        assert_eq!(last_chars("abc", 3), "abc");
+        assert_eq!(last_chars("abcdef", 3), "…def");
+        assert_eq!(last_chars("árvíztűrő", 4), "…tűrő");
+    }
 
     #[test]
     fn sizes() {

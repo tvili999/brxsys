@@ -49,7 +49,8 @@ const VM_CAPABILITIES: Capabilities = Capabilities {
     resources: true,
 };
 
-/// What every container can do here: all a VM can but show a desktop.
+/// What a container without a desktop can do here: all a VM can but show a screen. Those of a
+/// desktop image have one too (`VmView::desktop`).
 const CONTAINER_CAPABILITIES: Capabilities = Capabilities {
     desktop: false,
     ..VM_CAPABILITIES
@@ -71,6 +72,11 @@ pub fn router() -> Router<AppState> {
 /// The detail iframe of an environment: the app's page for it.
 pub fn detail_url(name: &str) -> String {
     format!("/environments/{name}")
+}
+
+/// The page with only an environment's screen, for other packages to embed.
+pub fn screen_url(name: &str) -> String {
+    format!("/environments/{name}/screen-only")
 }
 
 async fn list(
@@ -124,17 +130,22 @@ pub fn environment(vm: &VmView) -> Environment {
     details.extend(vm.memory.map(|memory| format!("{} memory", gib(memory))));
     details.extend(vm.disk.map(|disk| format!("{} disk", gib(disk))));
     details.extend(vm.addresses.iter().cloned());
+    let capabilities = match vm.kind {
+        InstanceType::VirtualMachine => VM_CAPABILITIES,
+        InstanceType::Container => Capabilities {
+            desktop: vm.desktop,
+            ..CONTAINER_CAPABILITIES
+        },
+    };
     Environment {
         name: vm.name.clone(),
         status,
         reason,
         ready: vm.agent,
         details,
-        capabilities: match vm.kind {
-            InstanceType::VirtualMachine => VM_CAPABILITIES,
-            InstanceType::Container => CONTAINER_CAPABILITIES,
-        },
+        capabilities,
         detail_url: detail_url(&vm.name),
+        screen_url: capabilities.desktop.then(|| screen_url(&vm.name)),
     }
 }
 

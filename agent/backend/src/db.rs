@@ -68,4 +68,42 @@ mod tests {
         assert!(new_session().await > first);
         pool.close().await;
     }
+
+    /// A db from before the default model keeps its settings when upgraded, with no default.
+    #[tokio::test]
+    async fn the_default_model_comes_in_as_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let options = SqliteConnectOptions::from_str("sqlite://")
+            .unwrap()
+            .filename(&path)
+            .create_if_missing(true);
+        let pool = SqlitePool::connect_with(options).await.unwrap();
+        let before = Migrator {
+            migrations: MIGRATOR
+                .migrations
+                .iter()
+                .filter(|m| m.version < 20261221000000)
+                .cloned()
+                .collect(),
+            ..Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+        sqlx::query("UPDATE settings SET max_subagents = 9, temporary_session_days = 30")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let pool = open(&path).await.unwrap();
+        let row: (i64, i64, Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT max_subagents, temporary_session_days, default_provider, default_model, \
+             default_effort FROM settings",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(row, (9, 30, None, None, None));
+        pool.close().await;
+    }
 }

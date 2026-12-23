@@ -111,6 +111,7 @@ pub fn environment(machine: &Machine) -> Environment {
         details,
         capabilities: CAPABILITIES,
         detail_url: detail_url(&record.name),
+        screen_url: None,
     }
 }
 

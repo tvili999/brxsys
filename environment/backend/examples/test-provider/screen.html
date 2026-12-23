@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Test screen</title>
+    <style>
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: grid;
+        place-items: center;
+        background: #14141b;
+        color: #e6e6ef;
+        font: 14px system-ui, sans-serif;
+      }
+    </style>
+  </head>
+  <body>
+    <p id="screen"></p>
+    <script>
+      // The screen page (`screen_url`): a pretend screen that fills its frame, for other packages'
+      // pages to embed.
+      const name = decodeURIComponent(location.pathname.split('/').at(-2))
+      document.getElementById('screen').textContent = `The pretend screen of ${name}`
+    </script>
+  </body>
+</html>

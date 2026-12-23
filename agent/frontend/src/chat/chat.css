@@ -2264,6 +2264,52 @@ body,
   }
 }
 
+/*
+ * The embedded page of one session (`/embed#<id>`): the card is the whole frame, without the margin
+ * for the sessions tree, edges or a drawer. Its header always has the session's title, and the link to
+ * the agent's full page.
+ */
+.chat-page--embed {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+}
+
+.chat-page--embed .chat-card {
+  grid-column: 1;
+  padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* The title takes the room the buttons leave it on their line, rather than a line of its own. */
+.chat-header--embed .chat-header-name {
+  display: block;
+  flex: 1 1 0;
+}
+
+.chat-header--embed .chat-header-spacer {
+  display: none;
+}
+
+.chat-header--embed .chat-header-expiry {
+  padding-left: 0;
+}
+
+.chat-header-open {
+  flex: none;
+  padding: 0 10px;
+  text-decoration: none;
+}
+
+@media (width < 640px) {
+  .chat-page--embed .chat-card {
+    padding: 8px max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
+      max(8px, env(safe-area-inset-left));
+  }
+}
+
 /* Phones: no margins, no card edges; messages use most of the width. */
 @media (width < 640px) {
   .chat-page {

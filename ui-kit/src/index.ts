@@ -1,3 +1,4 @@
+export { afterBackEntries, pushBackEntry, useBackToClose, type BackEntry } from './backStack'
 export { cx } from './cx'
 export { copyText } from './clipboard'
 export { formatBytes, formatTimeAgo } from './format'
