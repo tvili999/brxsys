@@ -210,6 +210,8 @@ export function VmPage({ name, tab }: { name: string; tab: VmTab }) {
                   ? "Its desktop isn't running. It starts again by itself: reconnect in a moment."
                   : "Couldn't reach the screen."
               }
+              // QEMU's VNC has no clipboard without something running in the guest.
+              clipboard={container}
             />
           </Live>
         )}
