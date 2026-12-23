@@ -21,6 +21,9 @@
 //! A subagent's run (a session with a parent, see `agents.rs`) tells its parent's run how it goes,
 //! as `subagent` events for the parent's page. Stopping a run stops its subagents' runs, and so
 //! does its end.
+//!
+//! A stopped run gives up the tool call it was waiting for, and tells the call's package that it's
+//! cancelled (see `Tools::give_up`), so that e.g. a command in a shell ends too.
 
 mod compact;
 
@@ -525,7 +528,7 @@ impl Runs {
     }
 
     /// Stops the session's run, if it has one, and those of its subagents; what they said so far
-    /// is kept, and tool calls they were waiting for are given up.
+    /// is kept, and tool calls they were waiting for are given up and cancelled.
     pub fn stop(&self, session: i64) {
         if let Some(run) = self.active.lock().unwrap().get(&session) {
             run.stopped.send_replace(true);
@@ -1031,8 +1034,12 @@ impl Run {
             };
             let result = tokio::select! {
                 result = result => result,
-                // Dropping the call closes its connection.
-                () = self.stopped() => break,
+                // Dropping the call closes its connection, which isn't enough for its package to
+                // tell a stop from a restart: it's told.
+                () = self.stopped() => {
+                    context.tools.give_up(toolset, name, input, &caller);
+                    break;
+                }
             };
             self.finish(&mut results, id, result);
         }

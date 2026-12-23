@@ -439,7 +439,9 @@ pub(crate) mod tests {
     /// user's last line, so the conversation goes on with it; for `count, no summary` it fails.
     /// For subagents: `sleep <ms>` answers `slept` after that long, `list tools` names the tools
     /// it has, `approve` calls a tool that asks for approval, then says `approved`, and `long
-    /// report` writes 30000 characters. A line `describe` answers with what the last user message's
+    /// report` writes 30000 characters. `slow tool` and `stuck tool` call the package `tooly`'s
+    /// tools of those names, which never answer (see [`TOOL_CALLS`]); only `slow` takes a cancel
+    /// (see [`CANCELLED`]). A line `describe` answers with what the last user message's
     /// blocks are. Its file store has two files, [`DOCX`] and [`PNG`].
     pub(crate) async fn fake_system() -> String {
         let fake = Router::new()
@@ -469,12 +471,38 @@ pub(crate) mod tests {
             .route(
                 "/api/packages",
                 get(|Query(query): Query<HashMap<String, String>>| async move {
-                    let providers = query["label"].starts_with("brxsys.ai-provider=");
-                    Json(if providers {
+                    let label = &query["label"];
+                    Json(if label.starts_with("brxsys.ai-provider=") {
                         json!([{ "name": "fake", "kind": "package" }])
+                    } else if label.starts_with("brxsys.ai-tools=") {
+                        json!([{ "name": "tooly", "kind": "package" }])
                     } else {
                         json!([])
                     })
+                }),
+            )
+            .route(
+                "/pkg/tooly/ai/v1/tools",
+                get(|| async {
+                    let tool = |name: &str| {
+                        json!({ "name": name, "description": "never ends", "input_schema": {"type": "object"} })
+                    };
+                    Json(json!([tool("slow"), tool("stuck")]))
+                }),
+            )
+            .route(
+                "/pkg/tooly/ai/v1/tools/{name}",
+                post(|Path(name): Path<String>, Json(call): Json<Value>| async move {
+                    TOOL_CALLS.lock().unwrap().push((name, call));
+                    std::future::pending::<()>().await;
+                }),
+            )
+            // Only `slow` can be cancelled: `stuck` answers 404.
+            .route(
+                "/pkg/tooly/ai/v1/tools/slow/cancel",
+                post(|Json(call): Json<Value>| async move {
+                    CANCELLED.lock().unwrap().push(("slow".into(), call));
+                    StatusCode::NO_CONTENT
                 }),
             )
             .route(
@@ -609,6 +637,16 @@ pub(crate) mod tests {
                             },
                         ],
                         "approve" if !summarizing => end("approved".into()),
+                        "slow tool" | "stuck tool" if !summarizing && !answered_tools => vec![
+                            Event::ToolUse {
+                                id: format!("call-{}", request.messages.len()),
+                                name: format!("tooly_{}", last.trim_end_matches(" tool")),
+                                input: json!({ "n": 1, "approval": "" }),
+                            },
+                            Event::Stop {
+                                reason: StopReason::ToolUse,
+                            },
+                        ],
                         _ if summarizing => match user.unwrap_or_default() {
                             "count, no summary" | "dig, no summary" => {
                                 if user == Some("dig, no summary") {
@@ -704,6 +742,13 @@ pub(crate) mod tests {
         tokio::spawn(async move { axum::serve(listener, fake).await });
         url
     }
+
+    /// The calls of the fake package `tooly`'s tools, as (tool, the `ToolCall`), and the cancels it
+    /// took: of all tests, so find a session's by its id.
+    pub(crate) static TOOL_CALLS: std::sync::Mutex<Vec<(String, Value)>> =
+        std::sync::Mutex::new(Vec::new());
+    pub(crate) static CANCELLED: std::sync::Mutex<Vec<(String, Value)>> =
+        std::sync::Mutex::new(Vec::new());
 
     /// Files the fake system's file store has: a document and a PNG.
     pub(crate) const DOCX: &str = "d0c0d0c0d0c0d0c0d0c0d0c0d0c0d0c0";

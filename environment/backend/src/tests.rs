@@ -5,6 +5,7 @@
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use axum::{
@@ -86,6 +87,7 @@ async fn setup(providers: &[(&str, &TestProvider)]) -> (Router, Arc<Registry>, P
     let registry = Arc::new(Registry::new(SystemApi::at(&url, "token")));
     let state = AppState {
         registry: Arc::clone(&registry),
+        shell_calls: Arc::default(),
     };
     (app(state, None), registry, packages)
 }
@@ -120,9 +122,14 @@ async fn request(
 
 /// Calls a tool as the agent, in session `s1`; its whole output.
 async fn output(app: &Router, name: &str, input: Value) -> ToolOutput {
+    output_in(app, "s1", name, input).await
+}
+
+/// Calls a tool as the agent, in the session; its whole output.
+async fn output_in(app: &Router, session: &str, name: &str, input: Value) -> ToolOutput {
     let call = ToolCall {
         input,
-        session: "s1".into(),
+        session: session.into(),
         user: Some(1),
     };
     let (status, body) = request(
@@ -135,6 +142,25 @@ async fn output(app: &Router, name: &str, input: Value) -> ToolOutput {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     serde_json::from_value(body).unwrap()
+}
+
+/// Cancels a call as the agent does when it stops the run that waited for it, in the session.
+async fn cancel(app: &Router, session: &str, name: &str, input: Value) -> StatusCode {
+    let call = ToolCall {
+        input,
+        session: session.into(),
+        user: Some(1),
+    };
+    let (status, body) = request(
+        app,
+        "POST",
+        &format!("/ai/v1/tools/{name}/cancel"),
+        &[("x-brxsys-source-pkg", "agent")],
+        Some(serde_json::to_value(call).unwrap()),
+    )
+    .await;
+    assert!(status != StatusCode::NO_CONTENT || body.is_null(), "{body}");
+    status
 }
 
 /// Calls a tool as the agent, in session `s1`; the text, and whether it's an error.
@@ -320,6 +346,195 @@ async fn runs_shells_in_the_providers_environments() {
     incus.set_running("dev", false);
     let stopped = fails(&app, "shell", run("echo hi")).await;
     assert_eq!(stopped, "dev isn't running (stopped)");
+}
+
+#[tokio::test]
+async fn a_cancelled_call_interrupts_its_command() {
+    let incus = TestProvider::new("Incus", &["dev"]);
+    let (app, _, _) = setup(&[("environment-incus", &incus)]).await;
+    // Commands run and are waited for as in a real shell.
+    incus.set_slow(Some(Duration::ZERO));
+    let run = |command: &str, shell: &str, timeout: u64| json!({ "environment": "dev", "command": command, "shell": shell, "timeout": timeout });
+    let text_in = |session: &'static str, name: &'static str, input: Value| {
+        let app = app.clone();
+        async move {
+            let output = output_in(&app, session, name, input).await;
+            let Content::Text { text } = &output.content[0] else {
+                panic!("not text");
+            };
+            text.clone()
+        }
+    };
+    // A call in session s1 that the test stops while it waits: its text, and whether it failed.
+    let waiting = |name: &'static str, input: Value| {
+        let app = app.clone();
+        tokio::spawn(async move { tool(&app, name, input).await })
+    };
+    let started = |session: &'static str, shell: &'static str| async move {
+        for _ in 0..300 {
+            let list = text_in(session, "list", json!({})).await;
+            if list.contains(&format!("{shell} (running)")) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{shell} in {session} didn't start");
+    };
+    let stopped = (
+        "the run was stopped before this call finished".to_owned(),
+        true,
+    );
+    let header = "[the last run was stopped while it waited for this shell; what the shell had \
+                  for it:]\n";
+    let idle = "[nothing is running in this shell]";
+    let wait = json!({ "environment": "dev", "timeout": 1 });
+
+    // A command of several lines: the rest doesn't run. A command in another shell, and one in
+    // another session's shell of the same name, go on.
+    ok(&app, "shell", run("sleep 100", "server", 1)).await;
+    text_in("s2", "shell", run("sleep 100", "main", 1)).await;
+    let long = run("echo started\nsleep 100\necho rest", "main", 60);
+    let call = waiting("shell", long.clone());
+    started("s1", "main").await;
+    assert_eq!(
+        cancel(&app, "s1", "shell", long).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(call.await.unwrap(), stopped);
+    let list = ok(&app, "list", json!({})).await;
+    assert!(
+        list.contains("shells: main (idle), server (running)"),
+        "{list}"
+    );
+    let list = text_in("s2", "list", json!({})).await;
+    assert!(list.contains("shells: main (running)"), "{list}");
+
+    // What it wrote until then comes with the session's next call of the shell, once.
+    assert_eq!(
+        ok(&app, "shell_wait", wait.clone()).await,
+        format!("{header}started\n^C\n[exit code 130]\n\n{idle}")
+    );
+    assert_eq!(ok(&app, "shell_wait", wait.clone()).await, idle);
+
+    // The same for waits and sends, and with a new command next.
+    ok(&app, "shell", run("sleep 100", "main", 1)).await;
+    let long_wait = json!({ "environment": "dev", "timeout": 60 });
+    let call = waiting("shell_wait", long_wait.clone());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        cancel(&app, "s1", "shell_wait", long_wait).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(call.await.unwrap(), stopped);
+    assert_eq!(
+        ok(&app, "shell", run("echo next", "main", 1)).await,
+        format!("{header}^C\n[exit code 130]\n\nnext\n[exit code 0]")
+    );
+    ok(&app, "shell", run("read", "main", 1)).await;
+    let send = json!({ "environment": "dev", "text": "y", "timeout": 60 });
+    let call = waiting("shell_send", send.clone());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        cancel(&app, "s1", "shell_send", send).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(call.await.unwrap(), stopped);
+    assert_eq!(
+        ok(&app, "shell_wait", wait.clone()).await,
+        format!("{header}^C\n[exit code 130]\n\n{idle}")
+    );
+
+    // A cancel that comes before the provider started the command: it's interrupted once it has.
+    incus.set_slow(Some(Duration::from_millis(300)));
+    let slow = run("echo slow\nsleep 100\necho rest", "main", 60);
+    let call = waiting("shell", slow.clone());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        cancel(&app, "s1", "shell", slow).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(call.await.unwrap(), stopped);
+    assert_eq!(
+        ok(&app, "shell_wait", wait.clone()).await,
+        format!("{header}slow\n^C\n[exit code 130]\n\n{idle}")
+    );
+    incus.set_slow(Some(Duration::ZERO));
+
+    // One that comes before its call: the call doesn't run, a later one does.
+    let early = run("echo early", "main", 60);
+    assert_eq!(
+        cancel(&app, "s1", "shell", early.clone()).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(tool(&app, "shell", early.clone()).await, stopped);
+    assert_eq!(ok(&app, "shell_wait", wait.clone()).await, idle);
+    assert_eq!(ok(&app, "shell", early).await, "early\n[exit code 0]");
+
+    // A command that ended already is left alone (no Ctrl-C, no report); so is a closed shell.
+    let done = run("echo done", "main", 1);
+    ok(&app, "shell", done.clone()).await;
+    assert_eq!(
+        cancel(&app, "s1", "shell", done).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(ok(&app, "shell_wait", wait.clone()).await, idle);
+    assert_eq!(
+        ok(&app, "shell", run("echo new", "main", 1)).await,
+        "new\n[exit code 0]"
+    );
+    let gone = json!({ "environment": "dev", "shell": "gone" });
+    assert_eq!(
+        cancel(&app, "s1", "shell_wait", gone).await,
+        StatusCode::NO_CONTENT
+    );
+
+    // A call cut off without a cancel (the agent restarting): the command goes on, and what the
+    // call would have got comes with the next one.
+    let cut = run("echo before\nsleep 100", "main", 1);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), tool(&app, "shell", cut))
+            .await
+            .is_err()
+    );
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(
+        ok(&app, "shell_wait", wait.clone()).await,
+        "[the last call of this shell was cut off before it answered; what the shell had for \
+         it:]\nbefore\n[still running after 1 s: environment_shell_wait waits for more, \
+         environment_shell_send gives it input or interrupts it]\n\n[still running after 1 s: \
+         environment_shell_wait waits for more, environment_shell_send gives it input or \
+         interrupts it]"
+    );
+    ok(&app, "shell_close", json!({ "environment": "dev" })).await;
+
+    // Other tools have nothing to cancel, bad input is only logged, unknown tools are 404s.
+    assert_eq!(
+        cancel(&app, "s1", "list", json!({})).await,
+        StatusCode::NO_CONTENT
+    );
+    let bad = json!({ "vm": "dev", "command": "ls" });
+    assert_eq!(
+        cancel(&app, "s1", "shell", bad).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        cancel(&app, "s1", "nope", json!({})).await,
+        StatusCode::NOT_FOUND
+    );
+    let (status, _) = request(
+        &app,
+        "POST",
+        "/ai/v1/tools/shell/cancel",
+        &[],
+        Some(json!({ "input": {}, "session": "s1" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // The background command and the other session's are still running.
+    let list = ok(&app, "list", json!({})).await;
+    assert!(list.contains("server (running)"), "{list}");
+    let list = text_in("s2", "list", json!({})).await;
+    assert!(list.contains("shells: main (running)"), "{list}");
 }
 
 #[tokio::test]
