@@ -17,7 +17,7 @@ import {
 } from './files'
 import { PackageUiFrame } from './PackageUiFrame'
 import { useFileMeta, useOpenFiles } from './preview'
-import { UisContext, markAloneUis, uiId, withoutHalfLink } from './uis'
+import { UisContext, isUiLink, markAloneUis, uiId, withoutHalfReference } from './uis'
 
 /**
  * An image from the system's file store, fetched with the user's token and shown from a blob URL.
@@ -193,7 +193,7 @@ type LinkProps = ComponentProps<'a'> & {
 /** A link: one to a package's UI shows it, others go where they say. */
 function Link({ 'data-alone': alone, node, ...props }: LinkProps) {
   const ui = uiId(props.href)
-  if (ui === null) return <PlainLink {...props} />
+  if (ui === null) return isUiLink(props.href) ? <>{props.children}</> : <PlainLink {...props} />
   return (
     <UiLink id={ui} alone={alone !== undefined} end={node?.position?.end.offset ?? 0}>
       {props.children}
@@ -217,10 +217,14 @@ function UiLink({ id, alone, end, children }: { id: number; alone: boolean; end:
   // At the end of a reply that's still coming, a link alone so far may be the start of a sentence:
   // its page would have to load again.
   const undecided = writing && alone && end >= text.trimEnd().length
-  if (!ui || undecided) return <>{children}</>
+  // An autolink (`<brx-ui:1>`) has only the reference for a text: the UI's name says more.
+  const bare = plainText(children) === `brx-ui:${id}`
+  if (!ui) return bare && writing && uis ? null : <>{children}</>
+  const label = bare ? ui.name : children
+  if (undecided) return <>{label}</>
   const way = alone ? 'block' : 'inline'
   const display = ui.display.includes(way) ? way : ui.display[0]
-  return <PackageUiFrame key={`${id}:${display}`} ui={ui} display={display} label={children} />
+  return <PackageUiFrame key={`${id}:${display}`} ui={ui} display={display} label={label} />
 }
 
 /** File store links open in the file viewer (the bare URL would be refused without the token);
@@ -268,9 +272,10 @@ function Pre({ node, ...props }: ComponentProps<'pre'> & { node?: unknown }) {
   return <pre {...props} className="bx-code-block" />
 }
 
-/** Links to UIs, besides what react-markdown lets through (it drops schemes it doesn't know). */
+/** Links to UIs, besides what react-markdown lets through (it drops schemes it doesn't know). Wrong
+ * ones too: `Link` shows their text, rather than a link to nowhere. */
 const urlTransform: UrlTransform = (url, key) =>
-  key === 'href' && uiId(url) !== null ? url : defaultUrlTransform(url)
+  key === 'href' && isUiLink(url) ? url : defaultUrlTransform(url)
 
 /** Raw HTML in the text isn't rendered (react-markdown's default), so a reply can't inject markup.
  * react-markdown's default `urlTransform` keeps `/api/files/<id>` and same-origin URLs as they are. */
@@ -286,7 +291,7 @@ type MarkdownProps = { text: string; writing?: boolean; uis?: boolean }
  * `writing`: the reply is still coming, so its last code block may be unfinished. `uis`: links to
  * packages' UIs show them; it's a reply of the agent's. */
 export function Markdown({ text: source, writing = false, uis = false }: MarkdownProps) {
-  const text = writing && uis ? withoutHalfLink(source) : source
+  const text = writing && uis ? withoutHalfReference(source) : source
   const linked = useMemo<Linked>(() => ({ ids: [] }), [])
   const remarkPlugins = useMemo<Options['remarkPlugins']>(() => [remarkGfm, [collectLinkedFiles, linked], markAloneUis], [linked])
   const context = useMemo(() => ({ text, writing, uis }), [text, writing, uis])

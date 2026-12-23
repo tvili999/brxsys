@@ -47,12 +47,50 @@ export function markAloneUis() {
   return visit
 }
 
-/** The end of a text that breaks off in a link's reference to a UI: `[text](brx-u`. */
-const HALF_LINK = /\[([^[\]\n]*)\]\((?:b|br|brx|brx-|brx-u|brx-ui|brx-ui:\d*)$/
+/** Whether a link goes to a UI, or means to: `brx-ui:x` is no UI, and nothing else either. */
+export const isUiLink = (url: string | undefined | null) => /^brx-ui:/i.test(url ?? '')
 
-/** A reply still being written, without the start of a reference at its end: just the link's text, so
- * that the reference doesn't flash by. */
-export const withoutHalfLink = (markdown: string) => markdown.replace(HALF_LINK, '$1')
+/** The end of a text that breaks off in a reference to a UI. What it points at may not be there yet,
+ * so it can still turn out to be another link, or no link at all. */
+const HALF_REFERENCE = (() => {
+  const label = String.raw`\[((?:\\.|[^[\]\\\n])*)\]`
+  // As much of `brx-ui:12` as there is, or all of it with as much of a title as there is.
+  const start = String.raw`(?:b|br|brx|brx-|brx-u|brx-ui|brx-ui:\d*)?`
+  const title = String.raw`(?:"(?:\\.|[^"\\\n])*(?:\\|"[ \t]*)?|'(?:\\.|[^'\\\n])*(?:\\|'[ \t]*)?|\((?:\\.|[^()\\\n])*(?:\\|\)[ \t]*)?)`
+  const target = String.raw`[ \t]*<?(?:${start}|brx-ui:\d+>?(?:[ \t]+${title}?)?)`
+  return {
+    /** `[label]: brx-u`, a line of its own. */
+    definition: new RegExp(String.raw`(^|\n) {0,3}${label}:${target}$`),
+    /** `[text](brx-u`; not an image, nor an escaped bracket. */
+    link: new RegExp(String.raw`(^|[^!\\])${label}\(${target}$`),
+    /** `<brx-u`. */
+    autolink: new RegExp(String.raw`(^|[^\\])<${start}$`),
+  }
+})()
+
+/** Whether the end of a Markdown text is in code: a fence or a code span that's still open. */
+function endsInCode(markdown: string): boolean {
+  let fence: string | null = null
+  const lines = markdown.split('\n')
+  for (const line of lines) {
+    const mark = /^\s*(```|~~~)/.exec(line)?.[1] ?? null
+    if (fence === null) fence = mark
+    else if (mark === fence) fence = null
+  }
+  return fence !== null || (lines[lines.length - 1].match(/`/g)?.length ?? 0) % 2 === 1
+}
+
+/** A reply still being written, without a reference that breaks off at its end, so that it doesn't
+ * flash by: a link leaves its text, the others nothing. */
+export function withoutHalfReference(markdown: string): string {
+  const { definition, link, autolink } = HALF_REFERENCE
+  const without = definition.test(markdown)
+    ? markdown.replace(definition, '$1')
+    : link.test(markdown)
+      ? markdown.replace(link, '$1$2')
+      : markdown.replace(autolink, '$1')
+  return without === markdown || endsInCode(markdown) ? markdown : without
+}
 
 /** `[text](brx-ui:1)`, maybe with a title; `[label]: brx-ui:1`; `<brx-ui:1>`. */
 const LINK = /\]\(\s*<?brx-ui:(\d+)>?(?:\s[^)\n]*)?\)|\]:\s*<?brx-ui:(\d+)\b|<brx-ui:(\d+)>/g
