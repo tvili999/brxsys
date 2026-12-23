@@ -13,3 +13,4 @@ packages:
   - environment/frontend
   - environment-incus/frontend
   - environment-remote/frontend
+  - computer-use/frontend

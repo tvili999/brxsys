@@ -1,0 +1,260 @@
+/* App-specific layout. Tokens, base styles and components come from @brxsys/ui-kit. */
+
+.page {
+  padding: 24px 2px 16px;
+}
+
+.loading {
+  display: grid;
+  place-items: center;
+  padding: 32px;
+}
+
+.not-found {
+  padding-top: 80px;
+  overflow-wrap: anywhere;
+}
+
+/* The list: one card per environment with a desktop. */
+.desktops {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.desktop-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--bx-line);
+  border-radius: var(--bx-radius-card);
+  background: var(--bx-surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.desktop-card:hover {
+  background: var(--bx-surface-2);
+}
+
+.desktop-card-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--bx-ink-muted);
+}
+
+.desktop-card-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.desktop-card-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.desktop-card-about {
+  color: var(--bx-ink-muted);
+  font-size: var(--bx-text-small);
+  overflow-wrap: anywhere;
+}
+
+/* The watch page fills the system's frame: the bar on top, the desktop and the chat below it. */
+.watch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100vh;
+  height: 100dvh;
+  padding: 12px 2px;
+}
+
+.watch-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.watch-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--bx-text-h3);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  font-size: var(--bx-text-small);
+  white-space: nowrap;
+}
+
+.watch-link svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Desktop and chat side by side; the columns come from the divider's place. */
+.split {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+}
+
+.split-pane {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.split-divider {
+  position: relative;
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.split-divider::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 40px;
+  border-radius: 2px;
+  background: var(--bx-line);
+  content: '';
+  transform: translate(-50%, -50%);
+}
+
+.split-divider:hover::after,
+.split-divider:focus-visible::after,
+.split--dragging .split-divider::after {
+  background: var(--bx-accent);
+}
+
+.split-divider:focus-visible {
+  outline: none;
+}
+
+/* An iframe under the pointer would take the drag's moves. */
+.split--dragging {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.split--dragging iframe {
+  pointer-events: none;
+}
+
+/* On a phone: tabs, with both panes laid out on top of each other, the one not shown hidden but
+   still there, so its page keeps its size and its connection. */
+.watch-tabs {
+  flex: none;
+}
+
+.watch-stack {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.watch-stack > .pane {
+  position: absolute;
+  inset: 0;
+}
+
+.watch-stack > .pane[data-away] {
+  visibility: hidden;
+}
+
+.pane {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--bx-line);
+  border-radius: var(--bx-radius-card);
+  background: var(--bx-surface);
+}
+
+.frame {
+  display: block;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+}
+
+/* Why a pane shows nothing (yet), in its middle. */
+.pane-state {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-width: 0;
+  padding: 16px;
+  overflow: auto;
+}
+
+.pane-state .bx-empty-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.desktop {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.pane-cover {
+  position: absolute;
+  inset: 0;
+  background: var(--bx-surface);
+}
+
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chat-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-bottom: 1px solid var(--bx-line);
+}
+
+.chat-sessions {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-banner {
+  margin: 8px;
+}
+
+.chat-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
