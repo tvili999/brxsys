@@ -59,7 +59,8 @@ pub fn definition() -> UiDefinition {
         name: "request".into(),
         description: "Asks the user for credentials with a form, as a block. What they enter goes \
                       straight to the vault, not to you: the answer says whether they saved or \
-                      declined, and the name of the entry to read it from."
+                      declined, and the name of the entry to read it from. It's kept for 24 \
+                      hours, unless they save it permanently under a name."
             .into(),
         params: json!({
             "type": "object",
@@ -104,11 +105,12 @@ pub fn definition() -> UiDefinition {
                         "additionalProperties": false,
                     },
                 },
-                "name": name("A name to suggest for a permanent entry, e.g. `gitlab-bot`."),
+                "name": name("A name to suggest for when they save it permanently, e.g. `gitlab-bot`."),
                 "keep": {
                     "enum": ["temporary", "permanent"],
-                    "description": "What's selected at first, temporary by default: an entry that \
-                        deletes itself, or one that stays. The user decides.",
+                    "description": "What to suggest, temporary by default: an entry that deletes \
+                        itself after 24 hours, or one that stays, under a name. It only says \
+                        which button stands out; the user can take the other.",
                 },
             },
             "required": ["title", "fields"],

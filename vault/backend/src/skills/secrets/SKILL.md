@@ -83,8 +83,9 @@ and never through you.
    - A field's `type` is `text` (not hidden, e.g. a user name), `secret`, `long_text` (a secret of
      several lines, e.g. an SSH key), `file` (at most 1 MB) or `choice` (with `options`). `label`,
      `help`, `"required": false` and, for text and choice, `default` are optional.
-   - The user decides how long it's kept: for a while (the default) or permanently. For something
-     needed again and again, suggest it with `"keep": "permanent"` and a `name`, e.g. `gitlab-bot`.
+   - What they submit is kept for 24 hours, unless they save it permanently, under a name they
+     choose. For something needed again and again, suggest that with `"keep": "permanent"` and a
+     `name`, e.g. `gitlab-bot`.
    - The parameters are in the conversation: never put a secret in them.
 2. Link the reference in your reply, alone on its line: `[Login for staging](brx-ui:255)`. End your
    turn there: the answer is the user's next message.

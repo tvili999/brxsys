@@ -479,11 +479,6 @@
   gap: 8px;
 }
 
-.show-ask {
-  display: grid;
-  gap: 12px;
-}
-
 /* The UI `request` (`/request`): the form is a box like an entry's block, what's left of it a line. */
 .request-form {
   display: grid;
@@ -518,43 +513,56 @@
   border-color: var(--bx-rose);
 }
 
-.request-keep {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.request-keep > legend {
-  margin-bottom: 8px;
-  padding: 0;
-}
-
-.request-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-
-.request-option > input {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--bx-accent);
-}
-
-/* What belongs to the option chosen, under its text. */
-.request-chosen {
-  display: grid;
-  gap: 6px;
-  padding-left: 24px;
+/* The permanent choice is apart from the others, at the other end. */
+.request-save {
+  margin-left: auto;
 }
 
 .request-line {
   overflow-wrap: anywhere;
+}
+
+/* The pages those open in a system modal (`/name`, `/keep`, `/delete`). */
+.modal-page,
+.modal-page body {
+  background: var(--bx-surface);
+}
+
+.modal-content,
+.modal-form {
+  display: grid;
+  gap: 20px;
+}
+
+.modal-content {
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+
+.modal-content > *,
+.modal-form > * {
+  min-width: 0;
+}
+
+/* The top right corner is the shell's, for its × button. */
+.modal-title {
+  margin: 0;
+  padding-right: 40px;
+  font-size: var(--bx-text-h2);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.modal-text {
+  display: grid;
+  gap: 4px;
+}
+
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* Fingers: bigger buttons, as far as a line of text has room. */
@@ -584,6 +592,7 @@
   }
 
   .show-actions .bx-button,
+  .modal-actions .bx-button,
   .request-field .bx-button {
     height: 40px;
   }
@@ -591,9 +600,5 @@
   .request-field .bx-icon-button {
     width: 40px;
     height: 40px;
-  }
-
-  .request-option {
-    min-height: 40px;
   }
 }

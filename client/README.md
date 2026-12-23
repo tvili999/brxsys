@@ -78,6 +78,7 @@ import { getModal } from '@brxsys/client'
 const modal = getModal() // null when the page isn't shown in a modal
 if (modal) {
   const { opener, data } = await modal.context() // opener: the opening page's package, per the shell
+  // (the agent for a UI in its chat)
   modal.setTitle('Photo.jpg') // the dialog's accessible name
   modal.resize(content.offsetHeight) // small and medium modals grow to the content, up to the viewport
   modal.close({ chosen: 'a' }) // or close() without a result
@@ -102,8 +103,9 @@ The protocol, in `src/protocol.ts`: messages on the system's origin, posted to `
 | `brxsys:modal-title` `{ title }` | modal page → shell | none |
 
 The shell answers only frames it shows itself (the package page, and modals), while they show
-their package, and takes the opener's package from the frame, never from the message. A modal's
-frame is named `brxsys-modal-<n>`, which is how `getModal()` knows it's in one.
+their package, and takes the opener's package from the frame, never from the message. For the UIs in
+its chat, the agent's page passes `brxsys:modal-open` on, and only that. A modal's frame is named
+`brxsys-modal-<n>`, which is how `getModal()` knows it's in one.
 
 ## UIs in the agent's chat
 
@@ -147,7 +149,11 @@ if (ui) {
   which the frame cuts off.
 - Pages load when they come near the view, and may be loaded again, so keep nothing in them that
   the user would miss.
-- `openModal` doesn't work in one: the shell answers only the frames it shows itself.
+- `openModal` works in one, for what the frame is too small for, like a dialog: the agent's page
+  passes the request on to the shell, and the answers come straight back. The modal's page gets the
+  agent as its `opener`, not the UI's package, so **don't take the opener for who's asking**: any
+  package can open the page with any data. The modal stays open when the UI's frame goes, so have its
+  page do what mustn't get lost.
 
 The protocol, in `src/protocol.ts`: messages on the system's origin, posted to `window.parent`,
 which is the agent's page. It answers only the frames it shows, while they show their package. A
@@ -158,6 +164,7 @@ UI's frame is named `brxsys-ui-<n>`, which is how `getUi()` knows it's in one.
 | `brxsys:ui-context` `{ id }`, with a `MessagePort` | UI page → chat | on the port: `brxsys:ui-context` `{ id, context }`, later `brxsys:ui-answered` `{ answer }` |
 | `brxsys:ui-resize` `{ width?, height }` | UI page → chat | none |
 | `brxsys:ui-answer` `{ id, result }`, with a `MessagePort` | UI page → chat | on the port: `brxsys:ui-answer` `{ id, error? }` |
+| `brxsys:modal-open`, with a `MessagePort` | UI page → chat → shell | as for any page (see Modals) |
 
 ## Previewing files
 
