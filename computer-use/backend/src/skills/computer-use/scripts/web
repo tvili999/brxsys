@@ -1,0 +1,204 @@
+#!/opt/computer-use/venv/bin/python
+"""The desktop's visible Chromium, over CDP. `web help` lists the commands."""
+import json, os, shlex, subprocess, sys, time, urllib.request
+
+HELP = """web open URL          go to URL in the active tab (starts Chromium if needed)
+web new [URL]         a new tab
+web tabs              the tabs; * is the active one
+web tab N             switch to tab N
+web close [N]         close a tab
+web snap              title, URL, text and elements with refs (e1, e2, ...)
+web text              the page's whole text
+web click REF         click an element
+web fill REF TEXT     replace a field's content
+web select REF TEXT   choose an option by its label
+web press KEY [REF]   e.g. Enter, Tab, Control+a
+web js CODE           evaluate JavaScript, prints the result as JSON
+web shot [FILE]       screenshot of the page (default /tmp/page.png)
+web back              go back
+Several at once:      web do 'fill e1 "some text"' 'press Enter' snap"""
+CDP = "http://127.0.0.1:9222"
+DOWNLOADS = "/home/desktop/Downloads"
+
+SNAP = r"""(prefix) => {
+  const out = []; let n = 0
+  const sel = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],[role=combobox],[role=textbox],[contenteditable=""],[contenteditable=true],[onclick]'
+  const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 100)
+  const visit = root => {
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) visit(el.shadowRoot)
+      el.removeAttribute('data-cu-ref')
+      if (!el.matches(sel) || !el.checkVisibility({visibilityProperty: true})) continue
+      const r = el.getBoundingClientRect(); if (!r.width || !r.height) continue
+      const ref = prefix + 'e' + (++n); el.setAttribute('data-cu-ref', ref)
+      const tag = el.tagName.toLowerCase(), type = el.getAttribute('type')
+      const role = el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? (type || 'text') : tag)
+      const by = (el.getAttribute('aria-labelledby') || '').split(' ').map(i => i && document.getElementById(i)?.innerText).join(' ')
+      const name = clean(el.getAttribute('aria-label')) || clean(by) || clean(el.labels?.[0]?.innerText) || clean(el.placeholder) || clean(tag === 'select' ? el.name : el.innerText) || clean(el.title) || clean(el.alt) || clean(el.name) || clean(el.querySelector('img')?.alt)
+      let s = `${ref} ${role} "${name}"`
+      if (type === 'password') s += el.value ? ' (filled)' : ''
+      else if (type === 'checkbox' || type === 'radio') s += el.checked ? ' (checked)' : ''
+      else if (tag === 'select') s += ` = "${clean(el.selectedOptions[0]?.label)}"`
+      else if (tag !== 'button' && typeof el.value === 'string' && el.value) s += ` = "${clean(el.value)}"`
+      if (el.disabled) s += ' (disabled)'
+      if (r.bottom < 0 || r.top > innerHeight) s += ' (off screen)'
+      out.push(s)
+    }
+  }
+  visit(document); return out }"""
+
+
+def up():
+    try:
+        urllib.request.urlopen(CDP + "/json/version", timeout=2).read()
+        return True
+    except OSError:
+        return False
+
+
+def start():
+    if up():
+        return
+    subprocess.run(["/usr/local/bin/desk", "open", "chromium"], check=True)
+    for _ in range(60):
+        time.sleep(0.5)
+        if up():
+            return
+    sys.exit("Chromium didn't answer on port 9222. One opened before the setup has no port: close it and try again.")
+
+
+def active(ctx):
+    for page in reversed(ctx.pages):
+        try:
+            if page.evaluate("document.visibilityState") == "visible":
+                return page
+        except Exception:
+            pass
+    return ctx.pages[-1] if ctx.pages else ctx.new_page()
+
+
+def cut(text, limit=12000):
+    return text if len(text) <= limit else text[:limit] + f"\n[... {len(text) - limit} characters left out]"
+
+
+def find(page, ref):
+    for frame in page.frames:
+        loc = frame.locator(f'[data-cu-ref="{ref}"]')
+        if loc.count():
+            return loc.first
+    sys.exit(f"no element {ref}: the page changed, take a new snap")
+
+
+def settle(page):
+    try:
+        page.wait_for_load_state("domcontentloaded", timeout=10000)
+        page.wait_for_load_state("networkidle", timeout=1500)
+    except Exception:
+        pass
+
+
+def snap(page):
+    print(f"# {page.title()}\n{page.url}")
+    lines, texts = [], []
+    for i, frame in enumerate(page.frames):
+        try:
+            lines += frame.evaluate(SNAP, f"f{i}" if i else "")
+            texts.append(frame.evaluate("document.body ? document.body.innerText : ''"))
+        except Exception:
+            pass
+    print("\n## Text\n" + cut("\n".join(t.strip() for t in texts if t.strip()), 5000))
+    print("\n## Elements\n" + cut("\n".join(lines), 7000))
+
+
+def run(ctx, page, args):
+    cmd, rest = args[0], args[1:]
+    if cmd == "open":
+        url = rest[0] if "://" in rest[0] or rest[0].startswith(("about:", "data:")) else "https://" + rest[0]
+        page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        settle(page); print(page.title(), page.url)
+    elif cmd == "new":
+        page = ctx.new_page(); page.bring_to_front()
+        if rest:
+            return run(ctx, page, ["open", rest[0]])
+    elif cmd == "tabs":
+        for i, p in enumerate(ctx.pages, 1):
+            print("*" if p == page else " ", i, p.title(), p.url)
+    elif cmd == "tab":
+        page = ctx.pages[int(rest[0]) - 1]; page.bring_to_front(); print(page.title(), page.url)
+    elif cmd == "close":
+        (ctx.pages[int(rest[0]) - 1] if rest else page).close(); page = active(ctx)
+    elif cmd == "snap":
+        snap(page)
+    elif cmd == "text":
+        print(cut(page.evaluate("document.body.innerText"), 30000))
+    elif cmd == "click":
+        before = len(ctx.pages)
+        find(page, rest[0]).click(timeout=8000)
+        page.wait_for_timeout(300)
+        if len(ctx.pages) > before:
+            page = ctx.pages[-1]; print("opened a new tab:")
+        settle(page); print(page.title(), page.url)
+    elif cmd == "fill":
+        find(page, rest[0]).fill(rest[1], timeout=8000)
+    elif cmd == "select":
+        find(page, rest[0]).select_option(label=rest[1], timeout=8000)
+    elif cmd == "press":
+        find(page, rest[1]).press(rest[0]) if len(rest) > 1 else page.keyboard.press(rest[0])
+        page.wait_for_timeout(300); settle(page); print(page.title(), page.url)
+    elif cmd == "js":
+        print(cut(json.dumps(page.evaluate(rest[0]), ensure_ascii=False, indent=1, default=str)))
+    elif cmd == "shot":
+        file = rest[0] if rest else "/tmp/page.png"
+        page.screenshot(path=file); print(file)
+    elif cmd == "back":
+        page.go_back(wait_until="domcontentloaded"); print(page.title(), page.url)
+    else:
+        sys.exit(f"unknown command: {cmd}\n{HELP}")
+    return page
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("help", "-h", "--help"):
+        print(HELP)
+        return
+    steps = [shlex.split(s) for s in args[1:]] if args[0] == "do" else [args]
+    from playwright.sync_api import Error, sync_playwright
+    start()
+    # As the desktop's user from here: Chromium writes downloads into a directory this makes.
+    os.chdir("/")
+    if os.getuid() == 0:
+        os.initgroups("desktop", 1000); os.setgid(1000); os.setuid(1000)
+        os.environ["HOME"] = "/home/desktop"
+    with sync_playwright() as p:
+        ctx = p.chromium.connect_over_cdp(CDP).contexts[0]
+        downloads = []
+
+        def dialog(d):
+            print(f"[the page showed a {d.type}: {d.message!r}; dismissed]")
+            d.dismiss()
+
+        def watch(pg):
+            pg.on("dialog", dialog)
+            pg.on("download", downloads.append)
+        for pg in ctx.pages:
+            watch(pg)
+        ctx.on("page", watch)
+        page = active(ctx)
+        try:
+            for step in steps:
+                page = run(ctx, page, step)
+        except (Error, IndexError, ValueError) as err:
+            sys.exit(f"{type(err).__name__}: {str(err)[:800]}")
+        finally:
+            for d in downloads:
+                os.makedirs(DOWNLOADS, exist_ok=True)
+                path = os.path.join(DOWNLOADS, os.path.basename(d.suggested_filename))
+                try:
+                    d.save_as(path)
+                    print(f"downloaded {path}")
+                except Error as err:
+                    print(f"the download of {d.suggested_filename} failed: {err}")
+
+
+main()

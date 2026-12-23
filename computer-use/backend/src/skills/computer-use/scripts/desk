@@ -1,0 +1,53 @@
+#!/bin/bash
+# The desktop's screen, mouse, keyboard and apps, from a root shell. `desk help` lists the commands.
+set -euo pipefail
+as() { runuser -u desktop -- env HOME=/home/desktop DISPLAY=:1 XDG_RUNTIME_DIR=/run/user/1000 \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus LANG=C.UTF-8 "$@"; }
+# Waits up to 3 s for a window to have the keyboard (one that just opened may not yet).
+focused() {
+  for _ in $(seq 15); do
+    class=$(as xdotool getactivewindow 2>/dev/null) && class=$(as xprop -id "$class" WM_CLASS 2>/dev/null) && return
+    sleep 0.2
+  done
+  class=""; echo "no window has the keyboard: click one, or desk focus TITLE" >&2; exit 1
+}
+paste() {
+  printf %s "$1" | as xclip -selection clipboard >/dev/null 2>&1
+  local keys=ctrl+v
+  [[ $class == *[Tt]erm* ]] && keys=ctrl+shift+v
+  as xdotool key --clearmodifiers "$keys"; sleep 0.2
+}
+usage() { cat <<'E'
+desk shot [FILE]            screenshot (default /tmp/shot.png); environment_read_file shows it
+desk click X Y [1|2|3]      click (1 left, 2 middle, 3 right)
+desk double X Y             double click
+desk move X Y               move the mouse
+desk drag X1 Y1 X2 Y2       press at the first point, release at the second
+desk scroll X Y up|down [N] scroll N notches (default 5)
+desk type TEXT              type into the focused window (pastes text that isn't plain ASCII)
+desk paste TEXT             put TEXT on the clipboard and press ctrl+v (long text)
+desk key KEY...             e.g. Return, ctrl+s, alt+F4
+desk open CMD [ARG...]      start an app on the desktop
+desk windows                open windows: id, desktop, x, y, width, height, title
+desk focus TITLE            bring the window whose title contains TITLE to the front
+E
+}
+cmd=${1:-help}; shift || true
+cd /
+case "$cmd" in
+  shot) sleep 0.4; f=${1:-/tmp/shot.png}; d=$(as mktemp -d); as scrot -p "$d/s.png"; mv -f "$d/s.png" "$f"; rmdir "$d"; echo "$f" ;;
+  click) as xdotool mousemove "$1" "$2" sleep 0.05 click "${3:-1}" ;;
+  double) as xdotool mousemove "$1" "$2" sleep 0.05 click --repeat 2 --delay 80 1 ;;
+  move) as xdotool mousemove "$1" "$2" ;;
+  drag) as xdotool mousemove "$1" "$2" mousedown 1 sleep 0.1 mousemove $((($1+$3)/2)) $((($2+$4)/2)) sleep 0.1 mousemove "$3" "$4" sleep 0.1 mouseup 1 ;;
+  scroll) b=5; [ "$3" = up ] && b=4; as xdotool mousemove "$1" "$2" click --repeat "${4:-5}" --delay 40 "$b" ;;
+  # xdotool types a capital that isn't on the keyboard layout (Á) as a small letter: those are pasted.
+  type) focused; if LC_ALL=C grep -q '[^ -~]' <<<"$1"; then paste "$1"; else as xdotool type --clearmodifiers --delay 25 -- "$1"; fi ;;
+  paste) focused; paste "$1" ;;
+  key) focused; as xdotool key --clearmodifiers --delay 60 "$@" ;;
+  open) as setsid -f "$@" >/dev/null 2>&1 </dev/null ;;
+  windows) as wmctrl -lG | tr -s ' ' ;;
+  focus) as wmctrl -a "$1" ;;
+  help|-h|--help) usage ;;
+  *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;
+esac
