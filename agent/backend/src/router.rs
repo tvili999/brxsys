@@ -652,7 +652,7 @@ mod tests {
         let sent = "edit".to_owned();
         // Not following its events doesn't stop the run.
         let _ =
-            crate::sessions::start_turn(&agent.state, user, subagent, &sent, vec![], model, None)
+            crate::sessions::start_turn(&agent.state, user, subagent, &sent, vec![], model, crate::sessions::Sender::User)
                 .await
                 .unwrap();
         agent.ended(subagent).await;

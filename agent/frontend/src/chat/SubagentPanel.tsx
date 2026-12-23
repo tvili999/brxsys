@@ -95,6 +95,7 @@ export function SubagentPanel({
         onLoadOlder={loadOlder}
         pending={null}
         reply={following ? (run?.reply ?? null) : null}
+        replyKey={run?.replyKey}
         runError={outdated ? null : (run?.error ?? null)}
         running={following}
         compacting={!outdated && (run?.compacting ?? false)}

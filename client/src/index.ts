@@ -16,6 +16,12 @@ export {
   MODAL_TITLE,
   TOKEN_REQUEST,
   TOKEN_RESPONSE,
+  UI_ANSWER,
+  UI_ANSWERED,
+  UI_ANSWER_MAX_BYTES,
+  UI_CONTEXT,
+  UI_FRAME_NAME,
+  UI_RESIZE,
   isModalMessage,
   packageUrl,
   type Grant,
@@ -29,5 +35,14 @@ export {
   type ModalTitleMessage,
   type TokenRequest,
   type TokenResponse,
+  type UiAnswerAnswer,
+  type UiAnswerRequest,
+  type UiAnsweredMessage,
+  type UiContext,
+  type UiContextAnswer,
+  type UiContextRequest,
+  type UiDisplay,
+  type UiResizeMessage,
 } from './protocol'
 export { createSession, type Session, type SessionOptions, type SessionState } from './session'
+export { getUi, type Ui } from './ui'

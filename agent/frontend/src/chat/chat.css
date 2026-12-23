@@ -1324,6 +1324,68 @@ body,
   }
 }
 
+/* A package's UI in a reply: its page in an iframe, which says how big it is. Until it's there, the
+   link's text shows in its place, and the page is laid out unseen, so it can measure itself. */
+.chat-ui {
+  position: relative;
+  max-width: 100%;
+}
+
+.chat-ui--inline {
+  display: inline-block;
+  vertical-align: middle;
+  /* "middle" is that of the small letters: the page's text would sit lower than the line's. */
+  top: -0.1em;
+}
+
+/* As wide as the bubble may get, up to a form's width. A span, as it's in a paragraph. */
+.chat-ui--block {
+  display: block;
+  width: 560px;
+}
+
+.chat-ui--inline.chat-ui--loading {
+  display: inline;
+}
+
+.chat-ui-page {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  /* Pages are transparent when they want to be: the bubble shows through. */
+  background: transparent;
+}
+
+.chat-ui--loading .chat-ui-page {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.chat-ui--inline.chat-ui--loading .chat-ui-page {
+  width: 240px;
+  height: 24px;
+  max-width: 100%;
+}
+
+.chat-ui-label {
+  color: var(--bx-text-2);
+}
+
+.chat-ui-reason {
+  color: var(--bx-text-3);
+}
+
+.chat-unlinked-uis {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  white-space: normal;
+}
+
 /* A tool call of a reply: one line, opened for its input and output. */
 .chat-tool {
   align-self: flex-start;
@@ -2336,6 +2398,11 @@ body,
   .chat-approval,
   .chat-compaction-summary {
     max-width: 90%;
+  }
+
+  /* A form needs the room. */
+  .chat-bubble:has(.chat-ui--block) {
+    max-width: 100%;
   }
 
   /* The settings' dropdowns open across the whole settings bar rather than from their button,

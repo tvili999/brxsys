@@ -58,8 +58,9 @@ brxsys agent, an assistant that works on the user's self-hosted system with tool
 on from your summary alone: the conversation is gone from its view. Write what it needs to go on \
 as if nothing was lost: what the user wants and asked for, in their words where it matters; what \
 was done and found, with the exact names, paths, commands, URLs, ids and versions; the files the \
-user attached, each with its file id, as in its `[Attached file: ...]` line; decisions and \
-why; the user's preferences and corrections; what's in progress, what's left, and open questions. \
+user attached, each with its file id, as in its `[Attached file: ...]` line; the package UIs shown \
+to the user, each with its `brx-ui:<id>`, what it asked and what they answered, or that it isn't \
+answered yet; decisions and why; the user's preferences and corrections; what's in progress, what's left, and open questions. \
 Leave out what no longer matters, such as dead ends that taught nothing. Never write out secrets \
 such as passwords, tokens or keys. Answer with only the summary, in Markdown.";
 

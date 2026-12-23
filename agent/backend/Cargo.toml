@@ -10,6 +10,7 @@ brxsys-provider-api = { path = "../provider-api" }
 brxsys-tool-api = { path = "../tool-api" }
 futures-util = "0.3.34"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+jsonschema = { version = "0.61", default-features = false }
 regex = "1.13.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream"] }
 serde = { version = "1.0.229", features = ["derive"] }

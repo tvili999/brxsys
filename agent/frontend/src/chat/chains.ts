@@ -1,4 +1,4 @@
-import type { ContentBlock, FileBlock, Message, ServedBy, ThinkingBlock, ToolUseBlock } from '../api'
+import type { ContentBlock, FileBlock, Message, PackageUi, ServedBy, ThinkingBlock, ToolUseBlock } from '../api'
 
 /** Blocks said in one place: a stored message, or the reply as it comes. */
 export type Source = {
@@ -12,6 +12,8 @@ export type Source = {
   writing?: boolean
   /** What answered a stored reply. */
   servedBy?: ServedBy
+  /** UIs made in its turn that no reply links: they show after it. */
+  uis?: PackageUi[]
 }
 
 /** A block of a chain: one of its calls, or reasoning between them. */
@@ -43,6 +45,8 @@ export type Piece = (
   | { kind: 'writing'; role: Message['role'] }
   /** The files attached to a message, in a row: those of one message together. */
   | { kind: 'files'; role: Message['role']; files: FileBlock[]; source: string }
+  /** UIs a turn made and never linked, below its last reply. */
+  | { kind: 'uis'; uis: PackageUi[] }
   /** Two or more calls in a row, with no visible text between them. */
   | {
       kind: 'chain'
@@ -159,6 +163,10 @@ export function buildPieces(
         servedBy: index === lastText ? source.servedBy : undefined,
       })
     })
+    if (source.uis?.length) {
+      flush(false)
+      pieces.push({ kind: 'uis', key: `${source.key}:uis`, reply, uis: source.uis })
+    }
   }
   flush(!closed)
   // Between the calls of a chain that goes on, the reply has said nothing yet: the chain shows

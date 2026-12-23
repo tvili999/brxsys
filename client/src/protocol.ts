@@ -97,6 +97,52 @@ export const MODAL_FRAME_NAME = 'brxsys-modal'
  */
 export const MODAL_ESCAPE_HANDLED = '__brxsysModalEscape'
 
+// UIs in the agent's chat: a package's page shown in a reply (see the tool API's UIs). Same style as
+// modals; the embedding frame is the agent's page.
+
+/** The `name` of a UI's iframe starts with this: how a page knows it's shown as one. */
+export const UI_FRAME_NAME = 'brxsys-ui'
+/**
+ * UI page → chat, with a `MessagePort`: asks what it's shown with. Answered on the port with the same
+ * type and `context`. The port stays open, for `UI_ANSWERED`.
+ */
+export const UI_CONTEXT = 'brxsys:ui-context'
+/** UI page → chat: the page's content is this big, in px. */
+export const UI_RESIZE = 'brxsys:ui-resize'
+/**
+ * UI page → chat, with a `MessagePort`: the user's answer, small JSON. Answered on the port with the
+ * same type once it's taken, with `error` when it's refused.
+ */
+export const UI_ANSWER = 'brxsys:ui-answer'
+/** Chat → UI page, on the context request's port: it was answered, here or on another page. */
+export const UI_ANSWERED = 'brxsys:ui-answered'
+
+/** The most a UI's answer may be, serialized as JSON, in bytes. */
+export const UI_ANSWER_MAX_BYTES = 10_000
+
+/** `inline` is in the middle of a sentence, `block` on its own. */
+export type UiDisplay = 'inline' | 'block'
+
+export type UiContext = {
+  /** The UI's id in the chat: the one of its reference, `brx-ui:<id>`. */
+  id: number
+  /** Its name, as the package lists it. */
+  name: string
+  display: UiDisplay
+  /** As its `params` schema describes them. */
+  params: unknown
+  /** Whether the user answered it already, e.g. before a reload, and with what. */
+  answered: boolean
+  answer?: unknown
+}
+
+export type UiContextRequest = { type: typeof UI_CONTEXT; id: string }
+export type UiContextAnswer = { type: typeof UI_CONTEXT; id: string; context: UiContext }
+export type UiAnsweredMessage = { type: typeof UI_ANSWERED; answer: unknown }
+export type UiResizeMessage = { type: typeof UI_RESIZE; width?: number; height: number }
+export type UiAnswerRequest = { type: typeof UI_ANSWER; id: string; result: unknown }
+export type UiAnswerAnswer = { type: typeof UI_ANSWER; id: string; error?: string }
+
 export type ModalOpenRequest = {
   type: typeof MODAL_OPEN
   id: string
