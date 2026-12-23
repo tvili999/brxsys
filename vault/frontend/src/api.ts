@@ -23,6 +23,15 @@ export type Entry = {
   updated_at: string
 }
 
+/** An entry that deletes itself. */
+export type TemporaryEntry = {
+  id: string
+  description: string
+  fields: Field[]
+  created_at: string
+  expires_at: string
+}
+
 /** A field as it's saved: without a value or file, an existing field (`id`) keeps its own. */
 export type FieldInput = {
   id?: string
@@ -77,15 +86,15 @@ export async function api<T = void>(
   return (await response.json()) as T
 }
 
-/** A text or secret field's value. */
-export async function fieldValue(entry: Entry, field: Field): Promise<string> {
-  const { value } = await api<{ value: string }>(`entries/${entry.id}/fields/${field.id}`)
+/** A text or secret field's value; `path` is its entry's, e.g. `entries/<id>`. */
+export async function fieldValue(path: string, field: Field): Promise<string> {
+  const { value } = await api<{ value: string }>(`${path}/fields/${field.id}`)
   return value
 }
 
 /** Saves a file field's file through the browser. */
-export async function downloadFile(entry: Entry, field: Field) {
-  const response = await call(`entries/${entry.id}/fields/${field.id}`)
+export async function downloadFile(path: string, field: Field) {
+  const response = await call(`${path}/fields/${field.id}`)
   const url = URL.createObjectURL(await response.blob())
   const link = document.createElement('a')
   link.href = url

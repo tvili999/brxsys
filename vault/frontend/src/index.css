@@ -114,6 +114,54 @@
   gap: 8px;
 }
 
+/* The entries that delete themselves, under the others. */
+.temporary {
+  margin-top: 16px;
+}
+
+.temporary-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.temporary-item + .temporary-item {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--bx-line);
+}
+
+.temporary-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.temporary-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.temporary-title {
+  font-weight: 600;
+}
+
+.temporary-expiry {
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.temporary-header > .entry-actions {
+  flex-shrink: 0;
+}
+
+.temporary-item > .entry-field-list {
+  margin-top: 8px;
+}
+
 /* Phones: the ui-kit's phone breakpoint. Wider screens keep the layout above. */
 @media (width < 640px) {
   /* The list: each entry is its name and scope, with its description and fields under them,
@@ -162,6 +210,11 @@
 
   /* An entry: the actions go under its title, and long names wrap. */
   .entry-details .bx-card-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .temporary-header {
     flex-direction: column;
     align-items: stretch;
   }

@@ -1,0 +1,168 @@
+import { Banner, Button, Card, CardHeader, DescriptionList, Field, Input, Modal } from '@brxsys/ui-kit'
+import { Save, Trash2 } from '@brxsys/ui-kit/icons'
+import { useState, type FormEvent } from 'react'
+import { api, errorMessage, type Entry, type TemporaryEntry } from './api'
+import { FieldValue } from './EntryDetails'
+import { IGNORED, LITERAL } from './inputs'
+import { formatExpiresIn } from './time'
+
+/** The entries that delete themselves, each with its values, to keep or to delete now. */
+export function Temporary({
+  entries,
+  now,
+  onKept,
+  onDeleted,
+}: {
+  entries: TemporaryEntry[]
+  now: number
+  onKept: (entry: Entry) => void
+  onDeleted: () => void
+}) {
+  return (
+    <Card className="temporary">
+      <CardHeader title="Temporary" description="These delete themselves when they expire." />
+      <ul className="temporary-list">
+        {entries.map((entry) => (
+          <TemporaryItem key={entry.id} entry={entry} now={now} onKept={onKept} onDeleted={onDeleted} />
+        ))}
+      </ul>
+    </Card>
+  )
+}
+
+function TemporaryItem({
+  entry,
+  now,
+  onKept,
+  onDeleted,
+}: {
+  entry: TemporaryEntry
+  now: number
+  onKept: (entry: Entry) => void
+  onDeleted: () => void
+}) {
+  const [error, setError] = useState<string | null>(null)
+  const [dialog, setDialog] = useState<'keep' | 'delete' | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [name, setName] = useState('')
+  const [keepError, setKeepError] = useState<string | null>(null)
+  const title = entry.description || 'No description'
+  const formId = `keep-${entry.id}`
+
+  const close = () => {
+    if (!busy) setDialog(null)
+  }
+
+  const remove = async () => {
+    setBusy(true)
+    try {
+      await api(`temporary/${entry.id}`, { method: 'DELETE' })
+      onDeleted()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+      setDialog(null)
+    }
+  }
+
+  const keep = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setKeepError(null)
+    try {
+      onKept(await api<Entry>(`temporary/${entry.id}/keep`, { method: 'POST', body: { name: name.trim() } }))
+    } catch (err) {
+      setKeepError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <li className="temporary-item">
+      <div className="temporary-header">
+        <div className="temporary-text">
+          <span className="temporary-title">{title}</span>
+          <span className="temporary-expiry" title={new Date(entry.expires_at).toLocaleString()}>
+            Expires {formatExpiresIn(entry.expires_at, now)}
+          </span>
+        </div>
+        <div className="entry-actions">
+          <Button size="sm" variant="soft-danger" icon={<Trash2 />} onClick={() => setDialog('delete')}>
+            Delete now
+          </Button>
+          <Button
+            size="sm"
+            icon={<Save />}
+            onClick={() => {
+              setKeepError(null)
+              setDialog('keep')
+            }}
+          >
+            Keep
+          </Button>
+        </div>
+      </div>
+      {error && <Banner title="Something went wrong">{error}</Banner>}
+      <DescriptionList
+        className="entry-field-list"
+        items={entry.fields.map((field) => ({
+          label: field.name,
+          value: <FieldValue path={`temporary/${entry.id}`} field={field} onError={setError} />,
+        }))}
+      />
+      <Modal
+        open={dialog === 'delete'}
+        onClose={close}
+        icon={<Trash2 />}
+        tone="rose"
+        title="Delete it now?"
+        description={`${title}: its values are gone for good.`}
+        actions={
+          <>
+            <Button variant="ghost" disabled={busy} onClick={close}>
+              Cancel
+            </Button>
+            <Button variant="danger" loading={busy} onClick={() => void remove()}>
+              Delete now
+            </Button>
+          </>
+        }
+      />
+      <Modal
+        open={dialog === 'keep'}
+        onClose={close}
+        icon={<Save />}
+        title="Keep this secret?"
+        description="It becomes an ordinary secret everyone sees, and no longer expires."
+        actions={
+          <>
+            <Button variant="ghost" disabled={busy} onClick={close}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" form={formId} loading={busy}>
+              Keep
+            </Button>
+          </>
+        }
+      >
+        <form id={formId} autoComplete="off" {...IGNORED} onSubmit={(event) => void keep(event)}>
+          <Field label="Name" hint="Lowercase letters, digits and dashes." error={keepError ?? undefined}>
+            <Input
+              mono
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="gitlab-login"
+              required
+              autoComplete="off"
+              {...LITERAL}
+              {...IGNORED}
+            />
+          </Field>
+        </form>
+      </Modal>
+    </li>
+  )
+}

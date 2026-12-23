@@ -73,7 +73,7 @@ export function EntryDetails({
         className="entry-field-list"
         items={entry.fields.map((field) => ({
           label: field.name,
-          value: <FieldValue entry={entry} field={field} onError={setError} />,
+          value: <FieldValue path={`entries/${entry.id}`} field={field} onError={setError} />,
         }))}
       />
       <Modal
@@ -98,7 +98,16 @@ export function EntryDetails({
   )
 }
 
-function FieldValue({ entry, field, onError }: { entry: Entry; field: Field; onError: (error: string) => void }) {
+/** A field's value with its buttons; `path` is its entry's in the API, e.g. `entries/<id>`. */
+export function FieldValue({
+  path,
+  field,
+  onError,
+}: {
+  path: string
+  field: Field
+  onError: (error: string) => void
+}) {
   const [revealed, setRevealed] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
@@ -109,7 +118,7 @@ function FieldValue({ entry, field, onError }: { entry: Entry; field: Field; onE
   }, [copied])
 
   const run = (action: () => Promise<void>) => () => void action().catch((err: unknown) => onError(errorMessage(err)))
-  const value = async () => field.value ?? revealed ?? (await fieldValue(entry, field))
+  const value = async () => field.value ?? revealed ?? (await fieldValue(path, field))
 
   if (field.kind === 'file') {
     return (
@@ -122,7 +131,7 @@ function FieldValue({ entry, field, onError }: { entry: Entry; field: Field; onE
           variant="ghost"
           label="Download"
           icon={<Download />}
-          onClick={run(() => downloadFile(entry, field))}
+          onClick={run(() => downloadFile(path, field))}
         />
       </span>
     )
@@ -150,7 +159,7 @@ function FieldValue({ entry, field, onError }: { entry: Entry; field: Field; onE
         icon={copied ? <Check /> : <Copy />}
         // copyValue starts the copy before anything is awaited, for iOS (see clipboard.ts).
         onClick={run(async () => {
-          if (await copyValue(field.value ?? revealed ?? fieldValue(entry, field))) setCopied(true)
+          if (await copyValue(field.value ?? revealed ?? fieldValue(path, field))) setCopied(true)
           else onError("Couldn't copy it: the browser didn't allow it")
         })}
       />
