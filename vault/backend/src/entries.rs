@@ -25,7 +25,7 @@ use crate::{
     user::User,
 };
 
-const MAX_NAME: usize = 64;
+pub const MAX_NAME: usize = 64;
 const MAX_DESCRIPTION: usize = 1024;
 const MAX_FIELDS: usize = 32;
 const MAX_VALUE: usize = 64 * 1024;

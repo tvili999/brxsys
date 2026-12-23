@@ -330,3 +330,186 @@
     height: 40px;
   }
 }
+
+/* The UI `show` in the agent's chat (`/show`). The reply around it shows through. */
+.show-page,
+.show-page body {
+  background: transparent;
+}
+
+.show-quiet {
+  color: var(--bx-text-2);
+}
+
+.show-error {
+  color: var(--bx-rose);
+}
+
+/* In a sentence: as wide as its content, and never wider than the frame, so that a long value is cut
+   off rather than its buttons. */
+.show--inline {
+  display: flex;
+  width: fit-content;
+  max-width: 100vw;
+  height: 24px;
+  overflow: hidden;
+  line-height: 24px;
+}
+
+.show--inline .show-note {
+  display: inline-flex;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.show-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.show-value {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.show-value--hidden {
+  letter-spacing: 0.1em;
+  user-select: none;
+}
+
+.show-buttons {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.show-field--inline {
+  position: relative;
+  align-items: center;
+  gap: 2px;
+  padding-left: 6px;
+  border-radius: 6px;
+  background: var(--bx-surface-2);
+}
+
+.show-field--inline > .show-value {
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+/* Dots cut off say as much as all of them. */
+.show-field--inline > .show-value--hidden {
+  text-overflow: clip;
+}
+
+.show-field--inline .bx-icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+/* The frame's edge would cut the ring off. */
+.show-field--inline .bx-icon-button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* On its own. The margin at the edges is for the focus rings. */
+.show--block {
+  display: flow-root;
+  padding: 4px;
+}
+
+.show-entry {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--bx-line);
+  border-radius: var(--bx-radius-control);
+  background: var(--bx-surface);
+}
+
+.show-header {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.show-header > .show-quiet {
+  font-size: var(--bx-text-small);
+}
+
+.show-title {
+  font-weight: 600;
+}
+
+/* Each field's name above its value, so the value gets the whole width. */
+.show-fields .bx-dl-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 8px 0;
+}
+
+.show-fields dt {
+  font-size: var(--bx-text-small);
+  overflow-wrap: anywhere;
+}
+
+.show-fields dd {
+  min-width: 0;
+  text-align: left;
+}
+
+.show-fields .show-field {
+  position: relative;
+}
+
+.show-fields .show-value {
+  padding: 5px 0;
+}
+
+.show-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.show-ask {
+  display: grid;
+  gap: 12px;
+}
+
+/* Fingers: bigger buttons, as far as a line of text has room. */
+@media (pointer: coarse) {
+  .show--inline {
+    height: 32px;
+    line-height: 32px;
+  }
+
+  .show-field--inline .bx-icon-button {
+    width: 36px;
+    height: 32px;
+  }
+
+  /* The buttons are side by side, so their hit areas are what's drawn. */
+  .show-field .bx-icon-button::before {
+    content: none;
+  }
+
+  .show-fields .bx-icon-button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .show-fields .show-value {
+    padding: 10px 0;
+  }
+
+  .show-actions .bx-button {
+    height: 40px;
+  }
+}

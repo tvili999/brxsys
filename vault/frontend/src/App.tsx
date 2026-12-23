@@ -10,7 +10,7 @@ const REFRESH_EVERY = 30_000
 
 type View = { kind: 'list' } | { kind: 'entry'; id: string } | { kind: 'edit'; id: string | null }
 
-/** The vault has only a settings page (`/settings`), which the system shows in its settings: the
+/** The vault's settings page (`/settings`), which the system shows in its settings: the
  * entries, an entry, or the form for one. */
 export default function App() {
   const [entries, setEntries] = useState<Entry[] | null>(null)

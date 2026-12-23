@@ -10,6 +10,10 @@ use crate::error::ApiError;
 /// Set by the system on a package's call made for a user.
 const MADE_FOR_USER: &str = "x-brxsys-for-user";
 
+/// The agent package, which says who its conversations are with. One in development calls with a
+/// user's token, so as that user.
+const AGENT: &str = "agent";
+
 /// The signed-in user's id.
 #[derive(Clone, Copy)]
 pub struct User(pub i64);
@@ -35,14 +39,19 @@ impl<S: Send + Sync> FromRequestParts<S> for User {
 /// with the sandbox's key, also when it names a user). The vault's own page calls as the user.
 pub enum Caller {
     User(User),
-    Package(String),
+    Package { name: String, for_user: bool },
 }
 
 impl Caller {
+    /// Whether it's the agent itself. Not a call it makes for a user: its model writes those.
+    pub fn is_agent(&self) -> bool {
+        matches!(self, Self::Package { name, for_user: false } if name == AGENT)
+    }
+
     pub fn user(&self) -> Option<User> {
         match self {
             Self::User(user) => Some(*user),
-            Self::Package(_) => None,
+            Self::Package { .. } => None,
         }
     }
 }
@@ -52,7 +61,7 @@ impl std::fmt::Display for Caller {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::User(user) => write!(f, "user {}", user.0),
-            Self::Package(package) => write!(f, "package {package}"),
+            Self::Package { name, .. } => write!(f, "package {name}"),
         }
     }
 }
@@ -68,7 +77,10 @@ impl<S: Send + Sync> FromRequestParts<S> for Caller {
             .headers
             .get("x-brxsys-source-pkg")
             .and_then(|value| value.to_str().ok())
-            .map(|package| Self::Package(package.to_owned()))
+            .map(|name| Self::Package {
+                name: name.to_owned(),
+                for_user: parts.headers.contains_key(MADE_FOR_USER),
+            })
             .ok_or(ApiError::NoCaller)
     }
 }
@@ -101,6 +113,8 @@ mod tests {
         ];
         assert!(matches!(user(&for_user).await, Err(ApiError::MadeForUser)));
         let caller = Caller::from_request_parts(&mut parts(&for_user), &()).await;
-        assert!(matches!(caller, Ok(Caller::Package(package)) if package == "sandbox"));
+        assert!(
+            matches!(caller, Ok(Caller::Package { name, for_user: true }) if name == "sandbox")
+        );
     }
 }
