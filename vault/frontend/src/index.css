@@ -331,12 +331,13 @@
   }
 }
 
-/* The UI `show` in the agent's chat (`/show`). The reply around it shows through. */
-.show-page,
-.show-page body {
+/* The UIs in the agent's chat. The reply around them shows through. */
+.chat-page,
+.chat-page body {
   background: transparent;
 }
 
+/* The UI `show` (`/show`). */
 .show-quiet {
   color: var(--bx-text-2);
 }
@@ -483,6 +484,79 @@
   gap: 12px;
 }
 
+/* The UI `request` (`/request`): the form is a box like an entry's block, what's left of it a line. */
+.request-form {
+  display: grid;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--bx-line);
+  border-radius: var(--bx-radius-control);
+  background: var(--bx-surface);
+}
+
+.request-form > *,
+.request-field {
+  min-width: 0;
+}
+
+.request-reason {
+  white-space: pre-line;
+}
+
+.request-field {
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.request-field .bx-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.request-field :is(textarea, select)[aria-invalid='true'] {
+  border-color: var(--bx-rose);
+}
+
+.request-keep {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.request-keep > legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+.request-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.request-option > input {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--bx-accent);
+}
+
+/* What belongs to the option chosen, under its text. */
+.request-chosen {
+  display: grid;
+  gap: 6px;
+  padding-left: 24px;
+}
+
+.request-line {
+  overflow-wrap: anywhere;
+}
+
 /* Fingers: bigger buttons, as far as a line of text has room. */
 @media (pointer: coarse) {
   .show--inline {
@@ -509,7 +583,17 @@
     padding: 10px 0;
   }
 
-  .show-actions .bx-button {
+  .show-actions .bx-button,
+  .request-field .bx-button {
     height: 40px;
+  }
+
+  .request-field .bx-icon-button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .request-option {
+    min-height: 40px;
   }
 }
