@@ -325,12 +325,14 @@ impl Store {
             description: body.description,
             fields,
         };
+        // Claimed before it's saved, so of several calls that keep or delete it only one does. When
+        // saving fails, the claim is dropped and the temporary one stays.
+        let claim = self.temporary.claim(id).await?;
         let entry = self.save(user, None, draft).await?;
         // It's kept already, so this can't fail the call: at worst the temporary one stays until
-        // it expires, which it may just have done.
-        match self.temporary.delete(id).await {
-            Ok(()) | Err(ApiError::NotFound) => {}
-            Err(err) => tracing::warn!(%id, ?err, "couldn't delete a kept temporary entry"),
+        // it expires.
+        if let Err(err) = claim.delete().await {
+            tracing::warn!(%id, ?err, "couldn't delete a kept temporary entry");
         }
         Ok(entry)
     }

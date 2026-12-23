@@ -11,7 +11,7 @@
 use std::{path::Path, sync::Arc};
 
 use chacha20poly1305::aead::{OsRng, rand_core::RngCore};
-use sqlx::{SqlitePool, migrate::Migrator};
+use sqlx::{Sqlite, SqlitePool, Transaction, migrate::Migrator};
 
 use crate::{
     crypto::Cipher,
@@ -81,6 +81,20 @@ async fn truncate_log(db: &SqlitePool) {
         .await;
     if let Err(err) = result {
         tracing::warn!(%err, "couldn't empty the temporary entries' log");
+    }
+}
+
+/// A temporary entry that's about to be deleted. Dropped, the entry stays.
+pub struct Claim<'a> {
+    tx: Transaction<'static, Sqlite>,
+    db: &'a SqlitePool,
+}
+
+impl Claim<'_> {
+    pub async fn delete(self) -> Result<(), ApiError> {
+        self.tx.commit().await?;
+        truncate_log(self.db).await;
+        Ok(())
     }
 }
 
@@ -180,16 +194,23 @@ impl Temporary {
 
     /// Deletes one with its files.
     pub async fn delete(&self, id: &str) -> Result<(), ApiError> {
+        self.claim(id).await?.delete().await
+    }
+
+    /// Takes one to delete it. Until the claim is used or dropped, others that want to take it
+    /// wait; then they don't find it, or get it if the claim was dropped.
+    pub async fn claim(&self, id: &str) -> Result<Claim<'_>, ApiError> {
+        let mut tx = self.db.begin().await?;
+        // It has to be the first statement: it's what takes SQLite's write lock.
         let deleted = sqlx::query("DELETE FROM entries WHERE id = ? AND expires_at > unixepoch()")
             .bind(id)
-            .execute(&self.db)
+            .execute(&mut *tx)
             .await?
             .rows_affected();
         if deleted == 0 {
             return Err(ApiError::NotFound);
         }
-        truncate_log(&self.db).await;
-        Ok(())
+        Ok(Claim { tx, db: &self.db })
     }
 
     /// A file field's contents.

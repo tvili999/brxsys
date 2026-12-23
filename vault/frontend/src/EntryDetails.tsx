@@ -30,6 +30,8 @@ export function EntryDetails({
   const [deleting, setDeleting] = useState(false)
   const [busy, setBusy] = useState(false)
 
+  const showError = (err: unknown) => setError(err === null ? null : errorMessage(err))
+
   const remove = async () => {
     setBusy(true)
     try {
@@ -73,7 +75,7 @@ export function EntryDetails({
         className="entry-field-list"
         items={entry.fields.map((field) => ({
           label: field.name,
-          value: <FieldValue path={`entries/${entry.id}`} field={field} onError={setError} />,
+          value: <FieldValue path={`entries/${entry.id}`} field={field} onError={showError} />,
         }))}
       />
       <Modal
@@ -98,7 +100,8 @@ export function EntryDetails({
   )
 }
 
-/** A field's value with its buttons; `path` is its entry's in the API, e.g. `entries/<id>`. */
+/** A field's value with its buttons; `path` is its entry's in the API, e.g. `entries/<id>`. `onError` gets what
+ * went wrong, and null when the next action starts. */
 export function FieldValue({
   path,
   field,
@@ -106,7 +109,7 @@ export function FieldValue({
 }: {
   path: string
   field: Field
-  onError: (error: string) => void
+  onError: (error: unknown) => void
 }) {
   const [revealed, setRevealed] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -117,7 +120,10 @@ export function FieldValue({
     return () => window.clearTimeout(timer)
   }, [copied])
 
-  const run = (action: () => Promise<void>) => () => void action().catch((err: unknown) => onError(errorMessage(err)))
+  const run = (action: () => Promise<void>) => () => {
+    onError(null)
+    void action().catch(onError)
+  }
   const value = async () => field.value ?? revealed ?? (await fieldValue(path, field))
 
   if (field.kind === 'file') {

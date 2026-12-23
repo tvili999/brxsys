@@ -1,7 +1,7 @@
 import { Banner, Button, Card, CardHeader, DescriptionList, Field, Input, Modal } from '@brxsys/ui-kit'
 import { Save, Trash2 } from '@brxsys/ui-kit/icons'
 import { useState, type FormEvent } from 'react'
-import { api, errorMessage, type Entry, type TemporaryEntry } from './api'
+import { api, ApiError, errorMessage, type Entry, type TemporaryEntry } from './api'
 import { FieldValue } from './EntryDetails'
 import { IGNORED, LITERAL } from './inputs'
 import { formatExpiresIn } from './time'
@@ -12,18 +12,28 @@ export function Temporary({
   now,
   onKept,
   onDeleted,
+  onGone,
 }: {
   entries: TemporaryEntry[]
   now: number
   onKept: (entry: Entry) => void
   onDeleted: () => void
+  /** It turned out to have expired, or to have been deleted or kept elsewhere. */
+  onGone: (entry: TemporaryEntry) => void
 }) {
   return (
     <Card className="temporary">
       <CardHeader title="Temporary" description="These delete themselves when they expire." />
       <ul className="temporary-list">
         {entries.map((entry) => (
-          <TemporaryItem key={entry.id} entry={entry} now={now} onKept={onKept} onDeleted={onDeleted} />
+          <TemporaryItem
+            key={entry.id}
+            entry={entry}
+            now={now}
+            onKept={onKept}
+            onDeleted={onDeleted}
+            onGone={onGone}
+          />
         ))}
       </ul>
     </Card>
@@ -35,11 +45,14 @@ function TemporaryItem({
   now,
   onKept,
   onDeleted,
+  onGone,
 }: {
   entry: TemporaryEntry
   now: number
   onKept: (entry: Entry) => void
   onDeleted: () => void
+  /** It turned out to have expired, or to have been deleted or kept elsewhere. */
+  onGone: (entry: TemporaryEntry) => void
 }) {
   const [error, setError] = useState<string | null>(null)
   const [dialog, setDialog] = useState<'keep' | 'delete' | null>(null)
@@ -53,13 +66,20 @@ function TemporaryItem({
     if (!busy) setDialog(null)
   }
 
+  /** Shows an error with `show`, unless it's that the entry is gone: then there's nothing to show it on. */
+  const fail = (err: unknown, show: (message: string) => void) => {
+    if (err instanceof ApiError && err.status === 404) onGone(entry)
+    else show(errorMessage(err))
+  }
+
   const remove = async () => {
     setBusy(true)
+    setError(null)
     try {
       await api(`temporary/${entry.id}`, { method: 'DELETE' })
       onDeleted()
     } catch (err) {
-      setError(errorMessage(err))
+      fail(err, setError)
     } finally {
       setBusy(false)
       setDialog(null)
@@ -74,7 +94,7 @@ function TemporaryItem({
     try {
       onKept(await api<Entry>(`temporary/${entry.id}/keep`, { method: 'POST', body: { name: name.trim() } }))
     } catch (err) {
-      setKeepError(errorMessage(err))
+      fail(err, setKeepError)
     } finally {
       setBusy(false)
     }
@@ -97,6 +117,7 @@ function TemporaryItem({
             size="sm"
             icon={<Save />}
             onClick={() => {
+              setName('')
               setKeepError(null)
               setDialog('keep')
             }}
@@ -110,7 +131,13 @@ function TemporaryItem({
         className="entry-field-list"
         items={entry.fields.map((field) => ({
           label: field.name,
-          value: <FieldValue path={`temporary/${entry.id}`} field={field} onError={setError} />,
+          value: (
+            <FieldValue
+              path={`temporary/${entry.id}`}
+              field={field}
+              onError={(err) => (err === null ? setError(null) : fail(err, setError))}
+            />
+          ),
         }))}
       />
       <Modal

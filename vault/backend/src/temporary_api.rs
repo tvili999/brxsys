@@ -12,7 +12,10 @@
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    extract::{
+        DefaultBodyLimit, Path, Query, State,
+        rejection::{BytesRejection, JsonRejection, QueryRejection},
+    },
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{delete, get, post},
@@ -135,8 +138,9 @@ async fn list(
 async fn create(
     State(state): State<AppState>,
     user: User,
-    Json(input): Json<TemporaryInput>,
+    input: Result<Json<TemporaryInput>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
+    let Json(input) = input?;
     let entry = input.create(&state).await?;
     tracing::info!(
         user = user.0,
@@ -193,8 +197,9 @@ async fn keep(
     State(state): State<AppState>,
     user: User,
     Path(id): Path<String>,
-    Json(input): Json<KeepInput>,
+    input: Result<Json<KeepInput>, JsonRejection>,
 ) -> Result<(StatusCode, Json<EntryView>), ApiError> {
+    let Json(input) = input?;
     let name = input.name.trim();
     check_name(name, "a name")?;
     let entry = store(&state)?.keep(user, &id, name).await?;
@@ -217,9 +222,11 @@ struct RawQuery {
 async fn create_with_key(
     State(state): State<AppState>,
     caller: Caller,
-    Query(query): Query<RawQuery>,
-    body: Bytes,
+    query: Result<Query<RawQuery>, QueryRejection>,
+    body: Result<Bytes, BytesRejection>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
+    let Query(query) = query?;
+    let body = body?;
     let entry = match query.field {
         Some(field) => {
             let input = FieldInput::secret(field, raw_value(&body)?);
@@ -613,6 +620,62 @@ mod tests {
         }
         let old = api.get(PACKAGE, &format!("/api/v1/entries/{name}")).await;
         assert_eq!(old.0, 404);
+    }
+
+    #[tokio::test]
+    async fn only_one_call_keeps_or_deletes_it() {
+        let api = Api::new().await;
+        for round in 0..10 {
+            api.create(login()).await;
+            let id = api.listed().await[0]["id"].as_str().unwrap().to_owned();
+            let one = format!("/api/temporary/{id}");
+            let keep = format!("{one}/keep");
+            let body = |n: u8| json!({ "name": format!("kept-{round}-{n}") }).to_string();
+            let before = api.store.rows().await;
+            let (a, b, c, deleted) = tokio::join!(
+                api.call(USER, "POST", &keep, body(1)),
+                api.call(USER, "POST", &keep, body(2)),
+                api.call(USER, "POST", &keep, body(3)),
+                api.call(USER, "DELETE", &one, ""),
+            );
+            let kept = [&a, &b, &c].iter().filter(|call| call.0 == 201).count();
+            let gone = [&a, &b, &c, &deleted]
+                .iter()
+                .filter(|call| call.0 == 404)
+                .count();
+            assert_eq!(kept + usize::from(deleted.0 == 204), 1);
+            assert_eq!(gone, 3);
+            // An entry and its file for the one that was kept, and nothing for the others.
+            let kept = kept as i64;
+            assert_eq!(api.store.rows().await, (before.0 + kept, before.1 + kept));
+            assert_eq!(api.store.temporary.rows().await, (0, 0));
+        }
+    }
+
+    #[tokio::test]
+    async fn what_axum_refuses_is_an_error_like_the_others() {
+        let api = Api::new().await;
+        api.create(login()).await;
+        let id = api.listed().await[0]["id"].as_str().unwrap().to_owned();
+        let keep = format!("/api/temporary/{id}/keep");
+        let raw = "/api/v1/temporary?field=password";
+        let large = "x".repeat(MAX_BODY + 1);
+        for (caller, path, body, expected) in [
+            (PACKAGE, &format!("{raw}&expires_in=300.5"), "x", 400),
+            (PACKAGE, &format!("{raw}&expires_in="), "x", 400),
+            (PACKAGE, &format!("{raw}&field=pin"), "x", 400),
+            (PACKAGE, &format!("{raw}&other=1"), "x", 400),
+            (PACKAGE, &raw.to_owned(), &large, 413),
+            (USER, &keep, "{}", 422),
+            (USER, &keep, r#"{"name":1}"#, 422),
+            (USER, &keep, "{", 400),
+            (USER, &"/api/temporary".to_owned(), "{}", 422),
+            (USER, &"/api/temporary".to_owned(), &large, 413),
+        ] {
+            let (status, answer) = api.call(caller, "POST", path, body.to_owned()).await;
+            assert_eq!(status, expected, "{path}: {answer}");
+            assert!(json(&answer)["error"].is_string(), "{path}: {answer}");
+        }
     }
 
     #[tokio::test]

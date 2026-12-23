@@ -1,4 +1,4 @@
-import { Banner, Button, Card, CardHeader, EmptyState, Pill, Table } from '@brxsys/ui-kit'
+import { Banner, Button, Card, CardHeader, EmptyState, Pill, Table, useToast } from '@brxsys/ui-kit'
 import { KeyRound, Plus } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useState } from 'react'
 import { api, errorMessage, type Entry, type TemporaryEntry } from './api'
@@ -18,6 +18,7 @@ export default function App() {
   const [now, setNow] = useState(() => Date.now())
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState<View>({ kind: 'list' })
+  const toast = useToast()
 
   const load = useCallback(
     () =>
@@ -132,6 +133,14 @@ export default function App() {
                 setView({ kind: 'entry', id: kept.id })
               }}
               onDeleted={() => void load()}
+              onGone={(entry) => {
+                toast({
+                  tone: 'blue',
+                  message: 'That temporary secret is gone: it expired, or was deleted or kept elsewhere.',
+                })
+                setTemporary((entries) => entries.filter(({ id }) => id !== entry.id))
+                void load()
+              }}
             />
           )}
         </>

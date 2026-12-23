@@ -219,6 +219,10 @@
     align-items: stretch;
   }
 
+  .temporary-header .bx-button {
+    height: 40px;
+  }
+
   .entry-title {
     min-width: 0;
   }
