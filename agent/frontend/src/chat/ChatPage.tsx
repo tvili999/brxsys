@@ -1,5 +1,16 @@
+import { MODAL_FRAME_NAME } from '@brxsys/client'
 import { Banner, Button, EmptyState, IconButton, Modal, cx, useToast } from '@brxsys/ui-kit'
-import { Bookmark, BookmarkCheck, ChevronDown, MessageSquareX, PanelLeft, Plug, Trash2 } from '@brxsys/ui-kit/icons'
+import {
+  Bookmark,
+  BookmarkCheck,
+  ChevronDown,
+  ExternalLink,
+  MessageSquare,
+  MessageSquareX,
+  PanelLeft,
+  Plug,
+  Trash2,
+} from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   api,
@@ -19,8 +30,16 @@ import { parseCommand } from './commands'
 import { Conversation, type DraftStore } from './Conversation'
 import { Dropdown } from './Dropdown'
 import { ModelPicker, TierPicker } from './ModelPicker'
-import { APPROVALS_LABELS, isAutoModel, rememberChoice, resolveChoice, sessionChoice } from './models'
+import {
+  APPROVALS_LABELS,
+  isAutoModel,
+  rememberChoice,
+  resolveChoice,
+  sameChoice,
+  sessionChoice,
+} from './models'
 import { SessionTree, type Item } from './SessionTree'
+import { playSound, unlockSoundsOnGesture } from './sounds'
 import { SubagentPanel } from './SubagentPanel'
 import { isOver, liveState, type SubagentsInfo } from './subagentState'
 import { formatExpiry, useNow } from './time'
@@ -28,6 +47,8 @@ import { NO_RESULTS, useSessionRun } from './useSessionRun'
 import './chat.css'
 
 const COLLAPSED_KEY = 'agent.collapsed-folders'
+/** The session open last on the full page in this browser, opened again when it opens without one. */
+const LAST_SESSION_KEY = 'agent.last-session'
 /** How often the providers are asked again, so one that's installed, signed in or gone shows up. */
 const PROVIDERS_REFRESH_MS = 10_000
 /** How often the sessions are asked again, so runs elsewhere and calls waiting there show up. */
@@ -39,12 +60,16 @@ const MAX_TITLE = 60
 /** Under the kit's tablet breakpoint the sessions tree is a drawer (see chat.css). */
 const DRAWER_MEDIA = '(width < 960px)'
 
-export function ChatPage() {
+/** The chat page; `embed` makes it the page of the one session in the hash (`/embed#<id>`), for
+ * another package's page to embed: the same conversation, without the sessions tree, and it neither
+ * starts sessions nor changes the one the full page opens again. */
+export function ChatPage({ embed = false }: { embed?: boolean }) {
   const toast = useToast()
   const [folders, setFolders] = useState<Folder[] | null>(null)
   const [sessions, setSessions] = useState<Session[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<number | null>(readSelected)
+  const [start] = useState(() => startSession(embed))
+  const [selected, setSelected] = useState<number | null>(start.id)
   const [pending, setPending] = useState<{ session: number | null; text: string; files: FileBlock[] } | null>(null)
   /** What each session's queue holds, as last asked (see `queue.rs`). */
   const [queues, setQueues] = useState<Record<number, Queued[]>>({})
@@ -60,6 +85,8 @@ export function ChatPage() {
   const [listedAt, setListedAt] = useState<number | undefined>(undefined)
   /** The model chosen for the next new session, before it exists. */
   const [draft, setDraft] = useState<ModelChoice | null>(null)
+  /** The settings' default model, which new sessions start with unless one is chosen for them. */
+  const [defaultModel, setDefaultModel] = useState<ModelChoice | null>(null)
   /** The approvals of the next new session: every one starts at normal. */
   const [draftApprovals, setDraftApprovals] = useState<Approvals>('normal')
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -246,14 +273,18 @@ export function ChatPage() {
   const refreshSessions = useCallback(() => {
     const asked = Date.now()
     return api.sessions().then(
-      (list) => {
+      (list): Session[] | null => {
         setSessions(sortSessions(list))
         setListedAt(asked)
         setUnreachable(false)
+        return list
       },
       // Only no answer, or a proxy or tunnel in between failing, says the connection is down; the
       // backend's own errors don't.
-      (err: unknown) => setUnreachable(cutOff(err)),
+      (err: unknown) => {
+        setUnreachable(cutOff(err))
+        return null
+      },
     )
   }, [])
 
@@ -262,15 +293,25 @@ export function ChatPage() {
   useEffect(() => {
     let cancelled = false
     const refreshProviders = () =>
-      api.providers().then(
-        (list) => {
-          if (cancelled) return
-          setProviders(list)
-          setProvidersFailed(false)
-        },
-        // The list known stays: a failed request says nothing about which providers there are.
-        () => !cancelled && setProvidersFailed(true),
-      )
+      Promise.all([
+        api.providers().then(
+          (list) => {
+            if (cancelled) return
+            setProviders(list)
+            setProvidersFailed(false)
+          },
+          // The list known stays: a failed request says nothing about which providers there are.
+          () => !cancelled && setProvidersFailed(true),
+        ),
+        // The default model is asked along with them, so a changed one shows without a reload. A
+        // failed request keeps the one known.
+        api.settings().then(
+          (settings) =>
+            !cancelled &&
+            setDefaultModel((current) => (sameChoice(current, settings.default_model) ? current : settings.default_model)),
+          () => {},
+        ),
+      ])
     void refreshProviders()
     const sessionsTimer = window.setInterval(() => void refreshSessions(), SESSIONS_REFRESH_MS)
     const providersTimer = window.setInterval(() => void refreshProviders(), PROVIDERS_REFRESH_MS)
@@ -301,23 +342,34 @@ export function ChatPage() {
 
   // A selected session the list doesn't have may be new (a script's, opened from its notification
   // before the list was asked again): the list is asked again once. Still not there (deleted, a
-  // stale link, another user's), the page says so; meanwhile it waits.
+  // stale link, another user's), the page says so; meanwhile it waits. The one opened because it was
+  // open last time (see `startSession`) gives way to a new session instead, without saying so.
   const missing = !!sessions && selected !== null && !sessions.some((session) => session.id === selected)
   /** The missing session the list was asked again for, once it answered. */
   const [checked, setChecked] = useState<number | null>(null)
   useEffect(() => {
     if (!missing || selected === null) return
     let cancelled = false
-    void refreshSessions().finally(() => {
-      if (!cancelled) setChecked(selected)
+    void refreshSessions().then((list) => {
+      if (cancelled) return
+      if (start.remembered && selected === start.id && !list?.some((session) => session.id === selected)) select(null)
+      else setChecked(selected)
     })
     return () => {
       cancelled = true
     }
-  }, [missing, selected, refreshSessions])
+  }, [missing, selected, refreshSessions, start, select])
   const notFound = missing && checked === selected
+  // What's selected is opened again next time, a new session (null) included. Not in a modal or
+  // embedded: one shown there (e.g. a kanban step's) isn't the user's open chat. One that isn't there
+  // is forgotten.
+  useEffect(() => {
+    if (!IN_MODAL && !embed) writeLastSession(notFound ? null : selected)
+  }, [selected, notFound, embed])
   const active = missing ? null : selected
   const activeSession = sessions?.find((session) => session.id === active)
+  /** Sessions whose run the user stopped here, until it ends: its end plays no sound. */
+  const stopping = useRef(new Set<number>())
   const {
     messages,
     error: loadMessagesError,
@@ -339,15 +391,28 @@ export function ChatPage() {
       // Shown at once; the list says the same once it's asked again.
       onUsage: (session, context) =>
         setSessions((current) => current && current.map((s) => (s.id === session ? { ...s, context } : s))),
-      onEnd: (session) => {
+      onEnd: (session, end) => {
         setPending((current) => (current?.session === session ? null : current))
+        const stoppedHere = stopping.current.delete(session)
         // Its activity time and running mark changed, and so may its subagents'.
-        void refreshSessions()
+        const listed = refreshSessions()
+        // It's the user's turn again: a chime, unless the run was stopped, only compacted, or the
+        // session goes on with its queue. The list tells whether it was stopped (here or anywhere
+        // else), and when it ended, which every page following it agrees on.
+        if (!stoppedHere && !end.next && !end.compactOnly)
+          void listed.then((list) => {
+            const ended = list?.find((s) => s.id === session)
+            if (!ended || ended.running || ended.last_end === 'stopped') return
+            void playSound('done', `${session}:${ended.last_end ?? ''}:${ended.last_end_at ?? ''}`)
+          })
         // Its end sent the next queued message on, or left the queue to the user.
         void refreshQueue(session)
       },
+      onWait: (_session, key) => void playSound('approval', key),
     },
   )
+  // Audio can play once the page had a gesture: the first click or key press unlocks it.
+  useEffect(() => unlockSoundsOnGesture(), [])
 
   // The queue of the session shown loads when it's opened, and again with each look at the
   // sessions, so what another page or device queued (or sent) shows.
@@ -414,7 +479,10 @@ export function ChatPage() {
 
   // The session's model, or what it falls back to among the providers there are now.
   const choice =
-    providers && resolveChoice(providers, active === null ? draft : sessionChoice(activeSession))
+    providers &&
+    (active === null
+      ? resolveChoice(providers, draft, defaultModel)
+      : resolveChoice(providers, sessionChoice(activeSession)))
 
   const choose = (next: ModelChoice) => {
     rememberChoice(next)
@@ -501,6 +569,8 @@ export function ChatPage() {
         const title = titleFrom(text) || titleFrom(files[0]?.filename ?? '') || 'Attached files'
         const created = await api.createSession(title, null, choice, draftApprovals)
         setDraftApprovals('normal')
+        // A model picked for this new session was for it alone: the next starts from the default again.
+        setDraft(null)
         markLoaded(created.id, [])
         setSessions((current) => sortSessions([created, ...(current ?? [])]))
         session = created.id
@@ -517,7 +587,13 @@ export function ChatPage() {
   }
 
   const stop = () => {
-    if (active !== null) api.stop(active).catch(fail)
+    if (active === null) return
+    const id = active
+    stopping.current.add(id)
+    api.stop(id).catch((err: unknown) => {
+      stopping.current.delete(id)
+      fail(err)
+    })
   }
 
   const answer = (call: string, approve: boolean) => {
@@ -645,8 +721,8 @@ export function ChatPage() {
   return (
     // The tree sits in the margin left of the card, so the card keeps its full width and stays
     // centered when there's room.
-    <div className="chat-page">
-      {folders && sessions && (
+    <div className={cx('chat-page', embed && 'chat-page--embed')}>
+      {folders && sessions && !embed && (
         <SessionTree
           id={drawerId}
           className={cx(drawerOpen && 'chat-sidebar--open')}
@@ -672,7 +748,8 @@ export function ChatPage() {
         <div className="chat-column">
           {/* The session's title, when it's saved and whether it will go. On narrow frames always, as
               its title is the button that opens the sessions drawer. */}
-          <header className={cx('chat-header', !activeSession && 'chat-header--new')}>
+          <header className={cx('chat-header', !activeSession && 'chat-header--new', embed && 'chat-header--embed')}>
+            {!embed && (
             <button
               ref={drawerButton}
               type="button"
@@ -688,6 +765,7 @@ export function ChatPage() {
               </span>
               <ChevronDown aria-hidden />
             </button>
+            )}
             {activeSession && <h2 className="chat-header-name">{activeSession.title}</h2>}
             <span className="chat-header-spacer" />
             {activeSession?.expires_at && (
@@ -704,6 +782,16 @@ export function ChatPage() {
                 onClick={() => void save(activeSession.id, activeSession.saved_at === null)}
               />
             )}
+            {embed && activeSession && (
+              <a
+                className="bx-button bx-button--ghost bx-button--sm chat-header-open"
+                href={agentPageUrl(activeSession.id)}
+                target="_top"
+              >
+                <ExternalLink aria-hidden />
+                Open in agent
+              </a>
+            )}
           </header>
           {loadError ? (
             <Banner className="chat-load-error" title="Couldn't load the sessions">
@@ -719,7 +807,14 @@ export function ChatPage() {
               icon={<MessageSquareX />}
               title="Session not found"
               description={`Session ${selected} was deleted, or isn’t one of yours.`}
-              action={<Button onClick={() => select(null)}>New session</Button>}
+              action={embed ? undefined : <Button onClick={() => select(null)}>New session</Button>}
+            />
+          ) : embed && selected === null ? (
+            <EmptyState
+              className="chat-empty"
+              icon={<MessageSquare />}
+              title="No session"
+              description="This page shows one session, and its address names none."
             />
           ) : folders === null || sessions === null || providers === null || missing ? (
             <div className="chat-loading">
@@ -844,8 +939,52 @@ const sortFolders = (folders: Folder[]) =>
   [...folders].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
 
 function readSelected(): number | null {
-  const id = Number(location.hash.slice(1))
-  return Number.isInteger(id) && id > 0 ? id : null
+  return parseId(location.hash.slice(1))
+}
+
+function parseId(text: string | null): number | null {
+  const id = Number(text)
+  return text && Number.isInteger(id) && id > 0 ? id : null
+}
+
+/** Whether this page is shown in a shell modal (`openModal`), e.g. a session the kanban opens,
+ * rather than as the agent's own page: only the full page remembers and reopens the last session. */
+const IN_MODAL = window.parent !== window && window.name.startsWith(MODAL_FRAME_NAME)
+
+/** The session the page opens with: the URL's (a link, a notification), else on the full page the
+ * one open last time in this browser, whose id then goes into the URL. `remembered` says it's the
+ * latter, which may be gone since. */
+function startSession(embed: boolean): { id: number | null; remembered: boolean } {
+  const id = readSelected()
+  if (id !== null || IN_MODAL || embed) return { id, remembered: false }
+  const last = readLastSession()
+  if (last === null) return { id: null, remembered: false }
+  history.replaceState(null, '', `#${last}`)
+  return { id: last, remembered: true }
+}
+
+/** The agent's full page in the shell for the session, from the embedded page's own URL
+ * (`/pkg/<agent>/embed`). */
+function agentPageUrl(id: number): string {
+  const agent = /^\/pkg\/([^/]+)\//.exec(location.pathname)?.[1]
+  return agent ? `/pages/${agent}/#${id}` : `./#${id}`
+}
+
+function readLastSession(): number | null {
+  try {
+    return parseId(localStorage.getItem(LAST_SESSION_KEY))
+  } catch {
+    return null
+  }
+}
+
+function writeLastSession(id: number | null) {
+  try {
+    if (id === null) localStorage.removeItem(LAST_SESSION_KEY)
+    else localStorage.setItem(LAST_SESSION_KEY, String(id))
+  } catch {
+    // Only remembered for this visit.
+  }
 }
 
 function readCollapsed(): Set<number> {

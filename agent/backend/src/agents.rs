@@ -520,7 +520,10 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
-    use crate::{automations::tests::Agent, runs};
+    use crate::{
+        automations::tests::{Agent, CANCELLED, TOOL_CALLS},
+        runs,
+    };
 
     /// Starts a session for user 1 whose run answers `text`, e.g. `hang` to keep running.
     async fn parent(agent: &Agent, text: &str) -> i64 {
@@ -712,7 +715,8 @@ mod tests {
             json!({
                 "max_subagents_per_session": 3,
                 "max_subagents": 6,
-                "temporary_session_days": 3
+                "temporary_session_days": 3,
+                "default_model": null
             })
         );
         for bad in [
@@ -740,7 +744,8 @@ mod tests {
             json!({
                 "max_subagents_per_session": 2,
                 "max_subagents": 3,
-                "temporary_session_days": 3
+                "temporary_session_days": 3,
+                "default_model": null
             })
         );
 
@@ -774,7 +779,8 @@ mod tests {
             json!({
                 "max_subagents_per_session": 2,
                 "max_subagents": 10,
-                "temporary_session_days": 3
+                "temporary_session_days": 3,
+                "default_model": null
             })
         );
         start(&agent, second, "hang").await.unwrap();
@@ -852,6 +858,75 @@ mod tests {
         agent.ended(parent_id).await;
         let reports = wait(&agent, parent_id, &[c], 10).await;
         assert_eq!(reports[0].0, "stopped");
+    }
+
+    /// Waits until the fake package `tooly` has the session's call of the tool.
+    async fn called(session: i64, tool: &str) {
+        let session = session.to_string();
+        for _ in 0..500 {
+            let calls = TOOL_CALLS.lock().unwrap().clone();
+            if calls.iter().any(|(name, call)| name == tool && call["session"] == session) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("session {session} didn't call {tool}");
+    }
+
+    /// The cancel `tooly` got for the session's call, if it gets one within a second.
+    async fn cancelled(session: i64) -> Option<Value> {
+        let session = session.to_string();
+        for _ in 0..100 {
+            let cancels = CANCELLED.lock().unwrap().clone();
+            if let Some((_, call)) = cancels.into_iter().find(|(_, call)| call["session"] == session) {
+                return Some(call);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        None
+    }
+
+    #[tokio::test]
+    async fn stopping_cancels_the_call_it_waited_for() {
+        let agent = &Agent::new().await;
+        let stop = |id: i64| async move {
+            let path = format!("/sessions/{id}/stop");
+            let (code, _) = agent.call("POST", &path, Some(1), None).await;
+            assert_eq!(code, StatusCode::NO_CONTENT);
+        };
+
+        // The session's own call: its package gets it as it got the call, without the approval
+        // field.
+        let id = parent(agent, "slow tool").await;
+        called(id, "slow").await;
+        let started = Instant::now();
+        stop(id).await;
+        agent.ended(id).await;
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let call = cancelled(id).await.expect("the call wasn't cancelled");
+        assert_eq!(call["input"], json!({ "n": 1 }));
+        assert_eq!(call["user"], 1);
+        let results = &agent.messages(id).await[2]["content"][0];
+        assert_eq!(results["is_error"], true);
+        assert_eq!(
+            results["content"][0]["text"],
+            "the user stopped the run before this call finished"
+        );
+
+        // A subagent's, when its parent is stopped.
+        let parent_id = parent(agent, "hang").await;
+        let subagent = start(agent, parent_id, "slow tool").await.unwrap();
+        called(subagent, "slow").await;
+        stop(parent_id).await;
+        assert!(cancelled(subagent).await.is_some());
+        assert!(cancelled(parent_id).await.is_none());
+
+        // A package without cancels: the run stops all the same.
+        let id = parent(agent, "stuck tool").await;
+        called(id, "stuck").await;
+        stop(id).await;
+        assert_eq!(agent.ended(id).await["last_end"], "stopped");
+        assert!(cancelled(id).await.is_none());
     }
 
     #[tokio::test]

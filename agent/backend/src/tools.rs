@@ -8,10 +8,11 @@ use std::{collections::HashSet, time::Duration};
 
 use brxsys_provider_api::{ContentBlock, Effort, Tool};
 use brxsys_tool_api::{
-    Content, LABEL, SKILL_FILE, SKILLS_LABEL, SKILLS_PATH, SkillSummary, TOOLS_PATH, ToolCall,
-    ToolDefinition, ToolOutput, VERSION,
+    CANCEL, Content, LABEL, SKILL_FILE, SKILLS_LABEL, SKILLS_PATH, SkillSummary, TOOLS_PATH,
+    ToolCall, ToolDefinition, ToolOutput, VERSION,
 };
 use futures_util::future::join_all;
+use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
@@ -31,6 +32,8 @@ use crate::{
 const LIST_TIMEOUT: Duration = Duration::from_secs(5);
 /// A call that takes longer is given up. Tools that wait (a shell command) wait less.
 const CALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+/// How long a package gets to cancel a call the run gave up.
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(60);
 /// What a tool's answer is cut to, for the model.
 const MAX_OUTPUT_BYTES: usize = 100_000;
 /// What the model takes as a tool's name.
@@ -276,12 +279,7 @@ impl Tools {
         let Some(entry) = toolset.tools.iter().find(|entry| entry.name == name) else {
             return ToolOutput::error(format!("there's no tool called {name}"));
         };
-        let mut input = input.clone();
-        if entry.asks
-            && let Some(fields) = input.as_object_mut()
-        {
-            fields.remove(APPROVAL_FIELD);
-        }
+        let input = entry.package_input(input);
         let package = match &entry.source {
             Source::Own(Own::Shared) if entry.definition.name == shared::SHARE_FILE => {
                 return self.shared.share_file(&self.api, input).await;
@@ -366,6 +364,60 @@ impl Tools {
             .json()
             .await
             .map_err(|err| format!("{package} answered something else: {err}"))
+    }
+
+    /// For a call the run gave up because it was stopped: tells its package, if it's a package's
+    /// tool, that it's cancelled (see `brxsys-tool-api`), in the background. Only a real stop
+    /// does this: a restart or a broken connection must leave what the call started running.
+    pub fn give_up(&self, toolset: &Toolset, name: &str, input: &Value, caller: &Caller<'_>) {
+        let Some(entry) = toolset.tools.iter().find(|entry| entry.name == name) else {
+            return;
+        };
+        let Source::Package(package) = &entry.source else {
+            return;
+        };
+        let call = ToolCall {
+            input: entry.package_input(input),
+            session: caller.session.to_string(),
+            user: Some(caller.user),
+        };
+        let (tools, package, tool) = (self.clone(), package.clone(), entry.definition.name.clone());
+        tokio::spawn(async move { tools.cancel(&package, &tool, &call).await });
+    }
+
+    async fn cancel(&self, package: &str, name: &str, call: &ToolCall) {
+        let Ok((url, token)) = self.api.system() else {
+            return;
+        };
+        let response = self
+            .api
+            .http
+            .post(format!("{url}/pkg/{package}{TOOLS_PATH}/{name}/{CANCEL}"))
+            .timeout(CANCEL_TIMEOUT)
+            .bearer_auth(token)
+            .json(call)
+            .send()
+            .await;
+        match response.map(|response| response.status()) {
+            Ok(status) if status.is_success() => {}
+            // It has nothing to cancel.
+            Ok(StatusCode::NOT_FOUND) => {}
+            Ok(status) => tracing::info!(package, tool = name, %status, "a cancel was refused"),
+            Err(err) => tracing::info!(package, tool = name, %err, "couldn't cancel a call"),
+        }
+    }
+}
+
+impl Entry {
+    /// The call's input as its tool takes it: without the approval field the agent added.
+    fn package_input(&self, input: &Value) -> Value {
+        let mut input = input.clone();
+        if self.asks
+            && let Some(fields) = input.as_object_mut()
+        {
+            fields.remove(APPROVAL_FIELD);
+        }
+        input
     }
 }
 

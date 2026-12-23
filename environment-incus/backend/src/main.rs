@@ -190,6 +190,7 @@ async fn main() {
     };
     state.shells.sweep();
     brx::start(state.incus.clone());
+    tokio::spawn(vms::resume_desktops(state.clone()));
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await

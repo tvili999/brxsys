@@ -56,6 +56,25 @@
   padding-bottom: 24px;
 }
 
+/* Only the screen (`/environments/<name>/screen-only`), in another package's page: it fills the
+   frame, edge to edge. Why there's no screen yet is in the middle. */
+.screen-only {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.screen-only > .screen {
+  border-radius: 0;
+}
+
+.screen-only .bx-empty-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* A name can be 63 characters without a break: the not-found page wraps it anywhere instead of
    widening the page, and the breadcrumbs cut it short. Names that fit look the same. */
 .vm-page .not-found .bx-empty-title {
@@ -115,12 +134,66 @@
 }
 
 .screen-toolbar {
+  position: relative;
+  z-index: 2;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
   padding: 6px 8px;
   color-scheme: dark;
+}
+
+/* In full screen the screen is all there is: no rounded corners, and the backdrop matches. */
+.screen:fullscreen {
+  border-radius: 0;
+}
+
+.screen::backdrop {
+  background: #14141b;
+}
+
+/* The clipboard panel hangs from the toolbar's right end, over the screen. */
+.screen-clipboard {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(340px, calc(100% - 16px));
+  padding: 10px;
+  border-radius: var(--bx-radius-control);
+  background: var(--bx-surface);
+  box-shadow: var(--bx-shadow-overlay);
+  color: var(--bx-text);
+  color-scheme: normal;
+}
+
+textarea.screen-clipboard-text {
+  min-height: 0;
+  max-height: 40vh;
+}
+
+/* 16px on touch screens, or iOS zooms in on focus. */
+@media (width < 640px), (pointer: coarse) {
+  textarea.screen-clipboard-text {
+    font-size: 16px;
+  }
+}
+
+.screen-clipboard-note {
+  margin: 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.screen-clipboard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 /* Scrolls when the screen is zoomed in (touch screens); noVNC scales the screen into the stage,

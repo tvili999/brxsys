@@ -3,24 +3,40 @@
 //! checks the input, sends the call to the environment's provider, and formats its answer, so
 //! every environment answers the same; the provider keeps the shells, per caller and session.
 //! The parameters and limits are the sandbox's tools', with the environment instead of the VM.
+//!
+//! When the user stops a run that waited for a shell call, the agent cancels the call (see
+//! [`cancel`]): its command gets Ctrl-C, and the shell stays open. A dropped connection alone
+//! interrupts nothing, as the agent restarting drops them too.
 
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
+    http::StatusCode,
     routing::{get, post},
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use brxsys_environment_provider_api::{
     Entry, FILE_READ_PATH, FILE_WRITE_PATH, FileRead, FileWrite, MAX_FILE_BYTES,
     MAX_SHELL_TIMEOUT_SECS, SHELL_CLOSE_PATH, SHELL_LIST_PATH, SHELL_RUN_PATH, SHELL_SEND_PATH,
     SHELL_WAIT_PATH, ShellClose, ShellInfo, ShellList, ShellReport, ShellRun, ShellSend,
     ShellStatus, ShellTarget, ShellWait, Status, valid_name, valid_shell_name,
 };
-use brxsys_tool_api::{TOOLS_PATH, ToolCall, ToolDefinition, ToolOutput};
+use brxsys_tool_api::{
+    CANCEL, Content, TOOLS_PATH, ToolCall, ToolDefinition, ToolOutput, image_info,
+};
 use futures_util::future::join_all;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 
 use crate::{
     AppState,
@@ -46,15 +62,228 @@ const SHELL_SLACK: Duration = Duration::from_secs(30);
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long listing a session's shells may take, per environment.
 const SHELL_LIST_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long interrupting a cancelled call's command waits for it to end.
+const INTERRUPT_WAIT: u64 = 2;
+/// How long a cancel waits for the command its call starts to start, to interrupt it.
+const START_WAIT: Duration = Duration::from_secs(10);
+/// How often it looks whether it has started.
+const START_POLL: Duration = Duration::from_millis(50);
+/// How long a cancel that came before its call is kept for it.
+const EARLY_CANCEL: Duration = Duration::from_secs(5);
+/// How long what a call nobody read got is kept for the session's next call of its shell: as long
+/// as a provider keeps a shell without use.
+const KEEP_UNREAD: Duration = Duration::from_secs(30 * 60);
+/// The error of a call whose run was stopped before it got its answer.
+const STOPPED: &str = "the run was stopped before this call finished";
 /// The biggest tool call the core takes: a file of `MAX_FILE_BYTES` as a JSON string, whose escapes
 /// can make it several times longer, and `edit_file` carries two texts (axum's default is 2 MB).
 const MAX_CALL_BYTES: usize = 64 * 1024 * 1024;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route(TOOLS_PATH, get(list)).route(
-        &format!("{TOOLS_PATH}/{{name}}"),
-        post(call).layer(DefaultBodyLimit::max(MAX_CALL_BYTES)),
-    )
+    Router::new()
+        .route(TOOLS_PATH, get(list))
+        .route(
+            &format!("{TOOLS_PATH}/{{name}}"),
+            post(call).layer(DefaultBodyLimit::max(MAX_CALL_BYTES)),
+        )
+        .route(
+            &format!("{TOOLS_PATH}/{{name}}/{CANCEL}"),
+            post(cancel).layer(DefaultBodyLimit::max(MAX_CALL_BYTES)),
+        )
+}
+
+/// The core's shell calls (`shell`, `shell_wait`, `shell_send`) by session, environment and shell:
+/// those waiting for their provider, and what calls nobody read got, for the session's next call of
+/// the shell.
+///
+/// A cancel (see [`cancel`]) interrupts only a command that a call of the core still waits for: one
+/// that has ended is left alone. The call's provider request goes on without the agent's (which a
+/// stop drops), so what the command wrote until the interrupt isn't lost with it; and a cancel that
+/// comes before its call, or before the provider started its command, still stops it.
+#[derive(Default)]
+pub struct ShellCalls(Mutex<Calls>);
+
+#[derive(Default)]
+struct Calls {
+    pending: HashMap<ShellKey, Vec<Arc<Pending>>>,
+    /// Cancels that came while no call of the shell was waiting, with the tool and its input: the
+    /// call may still be on its way, and then it doesn't run.
+    early: HashMap<ShellKey, Vec<(Instant, String, Value)>>,
+    unread: HashMap<ShellKey, Unread>,
+}
+
+impl Calls {
+    fn forget_early(&mut self) {
+        self.early.retain(|_, early| {
+            early.retain(|(at, _, _)| at.elapsed() < EARLY_CANCEL);
+            !early.is_empty()
+        });
+    }
+}
+
+/// A shell: its session, environment and name.
+type ShellKey = (String, String, String);
+
+fn key(session: &str, environment: &str, shell: &str) -> ShellKey {
+    (session.to_owned(), environment.to_owned(), shell.to_owned())
+}
+
+/// A call waiting for its provider.
+#[derive(Default)]
+struct Pending {
+    cancelled: AtomicBool,
+}
+
+/// What calls nobody read got from the shell, merged.
+struct Unread {
+    at: Instant,
+    report: ShellReport,
+    /// The longest a call of them waited, for a command still running.
+    timeout: u64,
+    /// Whether a stop cancelled one of them; else their caller went away (e.g. the agent restarted).
+    stopped: bool,
+}
+
+/// A call waiting for its provider, until it's dropped.
+struct PendingCall {
+    calls: Arc<ShellCalls>,
+    key: ShellKey,
+    pending: Arc<Pending>,
+}
+
+impl Drop for PendingCall {
+    fn drop(&mut self) {
+        let mut calls = self.calls.0.lock().unwrap();
+        if let Some(pending) = calls.pending.get_mut(&self.key) {
+            pending.retain(|other| !Arc::ptr_eq(other, &self.pending));
+            if pending.is_empty() {
+                calls.pending.remove(&self.key);
+            }
+        }
+    }
+}
+
+impl PendingCall {
+    fn cancelled(&self) -> bool {
+        self.pending.cancelled.load(Ordering::SeqCst)
+    }
+}
+
+impl ShellCalls {
+    /// Starts a call of the shell, unless a cancel of the same call came first.
+    fn start(
+        self: &Arc<Self>,
+        key: ShellKey,
+        tool: &str,
+        input: &Value,
+    ) -> Result<PendingCall, String> {
+        let mut calls = self.0.lock().unwrap();
+        calls.forget_early();
+        if let Some(early) = calls.early.get_mut(&key)
+            && let Some(index) = early
+                .iter()
+                .position(|(_, name, early)| name == tool && early == input)
+        {
+            early.remove(index);
+            return Err(STOPPED.into());
+        }
+        let pending = Arc::<Pending>::default();
+        calls
+            .pending
+            .entry(key.clone())
+            .or_default()
+            .push(Arc::clone(&pending));
+        Ok(PendingCall {
+            calls: Arc::clone(self),
+            key,
+            pending,
+        })
+    }
+
+    /// Cancels the shell's waiting calls; whether there were any. Without any, the cancel is
+    /// kept for a while for a call that's still on its way.
+    fn cancel(&self, key: &ShellKey, tool: &str, input: Value) -> bool {
+        let mut calls = self.0.lock().unwrap();
+        if let Some(pending) = calls.pending.get(key) {
+            for call in pending {
+                call.cancelled.store(true, Ordering::SeqCst);
+            }
+            return true;
+        }
+        calls.forget_early();
+        calls
+            .early
+            .entry(key.clone())
+            .or_default()
+            .push((Instant::now(), tool.to_owned(), input));
+        false
+    }
+
+    fn waiting(&self, key: &ShellKey) -> bool {
+        self.0.lock().unwrap().pending.contains_key(key)
+    }
+
+    /// Keeps a report nobody reads, after those kept before.
+    fn keep(&self, key: &ShellKey, report: ShellReport, timeout: u64, stopped: bool) {
+        let mut calls = self.0.lock().unwrap();
+        calls
+            .unread
+            .retain(|_, unread| unread.at.elapsed() < KEEP_UNREAD);
+        match calls.unread.get_mut(key) {
+            Some(unread) => {
+                unread.at = Instant::now();
+                unread.timeout = unread.timeout.max(timeout);
+                unread.stopped |= stopped;
+                let earlier = &mut unread.report;
+                earlier.output.push_str(&report.output);
+                earlier.replaced = earlier.replaced.take().or(report.replaced);
+                // The last word on the command, unless it says less than an earlier one did.
+                let last = matches!(
+                    report.status,
+                    ShellStatus::Exited { .. } | ShellStatus::Ended { .. }
+                ) || !matches!(
+                    earlier.status,
+                    ShellStatus::Exited { .. } | ShellStatus::Ended { .. }
+                );
+                if last {
+                    earlier.status = report.status;
+                }
+            }
+            None => {
+                calls.unread.insert(
+                    key.clone(),
+                    Unread {
+                        at: Instant::now(),
+                        report,
+                        timeout,
+                        stopped,
+                    },
+                );
+            }
+        }
+    }
+
+    /// What calls nobody read got, as the model sees it, if they got anything.
+    fn take(&self, key: &ShellKey) -> Option<String> {
+        let unread = self.0.lock().unwrap().unread.remove(key)?;
+        let report = &unread.report;
+        if unread.at.elapsed() >= KEEP_UNREAD
+            || report.output.is_empty()
+                && report.replaced.is_none()
+                && matches!(report.status, ShellStatus::Idle | ShellStatus::Running)
+        {
+            return None;
+        }
+        let why = if unread.stopped {
+            "the last run was stopped while it waited for this shell"
+        } else {
+            "the last call of this shell was cut off before it answered"
+        };
+        Some(format!(
+            "[{why}; what the shell had for it:]\n{}",
+            text(report, unread.timeout)
+        ))
+    }
 }
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> ToolDefinition {
@@ -154,7 +383,8 @@ fn definitions() -> Vec<ToolDefinition> {
             "read_file",
             "Read a text file in an environment. Returns its lines numbered, like `cat -n`; a \
              long file is read in parts with offset and limit. For a directory, returns its \
-             entries.",
+             entries. A PNG, JPEG, GIF or WebP image comes back as an image you can see (e.g. a \
+             screenshot, to check how a page looks), with its size.",
             json!({
                 "environment": environment,
                 "path": path,
@@ -282,11 +512,113 @@ async fn call(
     }
     // Shells are kept per calling package (or user) and its session.
     let session = format!("{caller}/{}", call.session);
-    let output = run(&state, &session, &name, call.input).await;
-    Ok(Json(match output {
-        Ok(text) => ToolOutput::text(text),
-        Err(error) => ToolOutput::error(error),
-    }))
+    let output = match name.as_str() {
+        "read_file" => read_tool(&state, call.input).await,
+        _ => run(&state, &session, &name, call.input)
+            .await
+            .map(ToolOutput::text),
+    };
+    Ok(Json(output.unwrap_or_else(ToolOutput::error)))
+}
+
+/// A call the agent gave up because its run was stopped (see `brxsys-tool-api`): the command a
+/// shell call waited for gets Ctrl-C, in that session's shell only, if it still runs. Other
+/// tools have nothing to cancel. What goes wrong is only logged: the run is over.
+async fn cancel(
+    Caller(caller): Caller,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(call): Json<ToolCall>,
+) -> Result<StatusCode, ApiError> {
+    if !definitions().iter().any(|tool| tool.name == name) {
+        return Err(ApiError::NotFound(format!("there's no tool {name}")));
+    }
+    let session = format!("{caller}/{}", call.session);
+    if let Err(err) = interrupt(&state, &session, &name, call.input).await {
+        tracing::info!(tool = name, %err, "couldn't interrupt a cancelled call's command");
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn interrupt(
+    state: &AppState,
+    session: &str,
+    name: &str,
+    value: Value,
+) -> Result<(), String> {
+    let (environment, shell) = match name {
+        "shell" => {
+            let input: ShellInput = input(value.clone())?;
+            (input.environment, input.shell)
+        }
+        "shell_wait" => {
+            let input: ShellWaitInput = input(value.clone())?;
+            (input.environment, input.shell)
+        }
+        "shell_send" => {
+            let input: ShellSendInput = input(value.clone())?;
+            (input.environment, input.shell)
+        }
+        _ => return Ok(()),
+    };
+    check_shell_name(&shell)?;
+    let key = key(session, &environment, &shell);
+    // Without a call of the core waiting, the command has ended, or the call hasn't come yet.
+    if !state.shell_calls.cancel(&key, name, value) {
+        return Ok(());
+    }
+    let shells = Shells { state, session };
+    let (provider, target) = shells.target(environment, shell).await?;
+    let list = ShellList {
+        environment: target.environment.clone(),
+        session: session.to_owned(),
+    };
+    let started = Instant::now();
+    // The call's command may not have started yet: then it's interrupted when it does. One that
+    // ends meanwhile is left alone, and so is its shell.
+    loop {
+        let open: Vec<ShellInfo> = state
+            .registry
+            .post(&provider, SHELL_LIST_PATH, &list, SHELL_LIST_TIMEOUT)
+            .await?;
+        if open
+            .iter()
+            .any(|info| info.name == target.shell && info.running)
+        {
+            break;
+        }
+        if !state.shell_calls.waiting(&key) {
+            return Ok(());
+        }
+        if started.elapsed() >= START_WAIT {
+            return Err("the cancelled call's command didn't start".into());
+        }
+        tokio::time::sleep(START_POLL).await;
+    }
+    let send = ShellSend {
+        target,
+        text: String::new(),
+        interrupt: true,
+        timeout_secs: INTERRUPT_WAIT,
+    };
+    let report: ShellReport = state
+        .registry
+        .post(
+            &provider,
+            SHELL_SEND_PATH,
+            &send,
+            Duration::from_secs(INTERRUPT_WAIT) + SHELL_SLACK,
+        )
+        .await?;
+    state.shell_calls.keep(&key, report, INTERRUPT_WAIT, true);
+    Ok(())
+}
+
+/// `read_file`, which may answer with an image.
+async fn read_tool(state: &AppState, value: Value) -> Result<ToolOutput, String> {
+    let input: ReadInput = input(value)?;
+    let view = usable(state, &input.environment).await?;
+    read_file(state, &view, &input).await
 }
 
 fn input<T: for<'de> Deserialize<'de>>(input: Value) -> Result<T, String> {
@@ -317,24 +649,71 @@ impl Shells<'_> {
         ))
     }
 
-    async fn report<B: serde::Serialize>(
+    /// Starts a call of the shell (see [`ShellCalls`]), before anything else is awaited, so that a
+    /// cancel finds it.
+    fn start(
         &self,
-        provider: &str,
-        path: &str,
-        body: &B,
+        tool: &str,
+        input: &Value,
+        environment: &str,
+        shell: &str,
+    ) -> Result<PendingCall, String> {
+        let key = key(self.session, environment, shell);
+        self.state.shell_calls.start(key, tool, input)
+    }
+
+    /// Sends the call to the provider, and its report as the model sees it, after what calls of
+    /// the shell nobody read got. The provider's request goes on when the caller goes away (a
+    /// stop, a restart): what it gets is kept for the session's next call of the shell.
+    async fn report<B: serde::Serialize + Send + Sync + 'static>(
+        &self,
+        call: PendingCall,
+        provider: String,
+        path: &'static str,
+        body: B,
         timeout: u64,
     ) -> Result<String, String> {
-        let report: ShellReport = self
-            .state
-            .registry
-            .post(
-                provider,
-                path,
-                body,
-                Duration::from_secs(timeout) + SHELL_SLACK,
-            )
-            .await?;
-        Ok(text(&report, timeout))
+        let registry = Arc::clone(&self.state.registry);
+        let key = call.key.clone();
+        let (answer, answered) = oneshot::channel();
+        tokio::spawn(async move {
+            if call.cancelled() {
+                let _ = answer.send(Err(STOPPED.to_owned()));
+                return;
+            }
+            let result: Result<ShellReport, String> = registry
+                .post(
+                    &provider,
+                    path,
+                    &body,
+                    Duration::from_secs(timeout) + SHELL_SLACK,
+                )
+                .await;
+            // Kept before the call stops waiting, which ends a cancel's watch.
+            match result {
+                Ok(report) if call.cancelled() => {
+                    call.calls.keep(&call.key, report, timeout, true);
+                    let _ = answer.send(Err(STOPPED.to_owned()));
+                }
+                Ok(report) => {
+                    if let Err(Ok(report)) = answer.send(Ok(report)) {
+                        call.calls.keep(&call.key, report, timeout, false);
+                    }
+                }
+                Err(err) => {
+                    let _ = answer.send(Err(err));
+                }
+            }
+            drop(call);
+        });
+        let report = answered
+            .await
+            .map_err(|_| "the call ended without an answer".to_owned())??;
+        let text = text(&report, timeout);
+        Ok(match self.state.shell_calls.take(&key) {
+            Some(earlier) => format!("{earlier}\n\n{text}"),
+            None => text,
+        })
     }
 }
 
@@ -349,9 +728,10 @@ async fn run(state: &AppState, session: &str, name: &str, value: Value) -> Resul
             environment_list(state, session).await
         }
         "shell" => {
-            let input: ShellInput = input(value)?;
+            let input: ShellInput = input(value.clone())?;
             let timeout = seconds(input.timeout, DEFAULT_TIMEOUT);
             check_shell_name(&input.shell)?;
+            let pending = shells.start(name, &value, &input.environment, &input.shell)?;
             let view = usable(state, &input.environment).await?;
             let call = ShellRun {
                 target: ShellTarget {
@@ -363,27 +743,31 @@ async fn run(state: &AppState, session: &str, name: &str, value: Value) -> Resul
                 timeout_secs: timeout,
             };
             shells
-                .report(&view.provider, SHELL_RUN_PATH, &call, timeout)
+                .report(pending, view.provider, SHELL_RUN_PATH, call, timeout)
                 .await
         }
         "shell_wait" => {
-            let input: ShellWaitInput = input(value)?;
+            let input: ShellWaitInput = input(value.clone())?;
             let timeout = seconds(input.timeout, DEFAULT_WAIT);
+            check_shell_name(&input.shell)?;
+            let pending = shells.start(name, &value, &input.environment, &input.shell)?;
             let (provider, target) = shells.target(input.environment, input.shell).await?;
             let call = ShellWait {
                 target,
                 timeout_secs: timeout,
             };
             shells
-                .report(&provider, SHELL_WAIT_PATH, &call, timeout)
+                .report(pending, provider, SHELL_WAIT_PATH, call, timeout)
                 .await
         }
         "shell_send" => {
-            let input: ShellSendInput = input(value)?;
+            let input: ShellSendInput = input(value.clone())?;
             if input.text.is_empty() && !input.interrupt {
                 return Err("give text to send, or interrupt".into());
             }
             let timeout = seconds(input.timeout, DEFAULT_SEND_WAIT);
+            check_shell_name(&input.shell)?;
+            let pending = shells.start(name, &value, &input.environment, &input.shell)?;
             let (provider, target) = shells.target(input.environment, input.shell).await?;
             let call = ShellSend {
                 target,
@@ -392,13 +776,16 @@ async fn run(state: &AppState, session: &str, name: &str, value: Value) -> Resul
                 timeout_secs: timeout,
             };
             shells
-                .report(&provider, SHELL_SEND_PATH, &call, timeout)
+                .report(pending, provider, SHELL_SEND_PATH, call, timeout)
                 .await
         }
         "shell_close" => {
             let input: ShellCloseInput = input(value)?;
             let (provider, target) = shells.target(input.environment, input.shell).await?;
             let name = target.shell.clone();
+            state
+                .shell_calls
+                .take(&key(session, &target.environment, &target.shell));
             state
                 .registry
                 .post_empty(
@@ -409,11 +796,6 @@ async fn run(state: &AppState, session: &str, name: &str, value: Value) -> Resul
                 )
                 .await?;
             Ok(format!("closed the shell {name:?}"))
-        }
-        "read_file" => {
-            let input: ReadInput = input(value)?;
-            let view = usable(state, &input.environment).await?;
-            read_file(state, &view, &input).await
         }
         "write_file" => {
             let input: WriteInput = input(value)?;
@@ -646,11 +1028,11 @@ async fn read_file(
     state: &AppState,
     view: &EnvironmentView,
     input: &ReadInput,
-) -> Result<String, String> {
+) -> Result<ToolOutput, String> {
     let text = match read(state, view, &input.path).await? {
         Entry::Directory { mut entries } => {
             entries.sort();
-            return Ok(format!(
+            return Ok(ToolOutput::text(format!(
                 "{} is a directory: {}",
                 input.path,
                 if entries.is_empty() {
@@ -658,15 +1040,51 @@ async fn read_file(
                 } else {
                     entries.join(", ")
                 }
-            ));
+            )));
         }
+        // Images by their content, whatever their name; offset and limit don't apply.
+        Entry::File { content } => match image(&input.path, &content) {
+            Some(image) => return Ok(image),
+            None => text_file(&input.path, Entry::File { content })?,
+        },
         entry => text_file(&input.path, entry)?,
     };
-    Ok(numbered(
+    Ok(ToolOutput::text(numbered(
         &text,
         input.offset.unwrap_or(1),
         input.limit.unwrap_or(DEFAULT_LINES),
-    ))
+    )))
+}
+
+/// A PNG, JPEG, GIF or WebP file (by its content) as an image for the model, after a line on
+/// what it is, as the sandbox has it; `None` for other files.
+fn image(path: &str, content: &[u8]) -> Option<ToolOutput> {
+    let info = image_info(content)?;
+    let kind = info
+        .mime_type
+        .trim_start_matches("image/")
+        .to_ascii_uppercase();
+    let text = format!(
+        "{path}: {kind} image, {}x{} pixels, {}",
+        info.width,
+        info.height,
+        file_size(content.len())
+    );
+    Some(ToolOutput {
+        content: vec![
+            Content::Text { text },
+            Content::image(info.mime_type, STANDARD.encode(content)),
+        ],
+        is_error: false,
+    })
+}
+
+fn file_size(bytes: usize) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1024.0),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
 }
 
 /// Lines from `offset` (1-based), numbered, as many as fit.

@@ -17,10 +17,13 @@ export type Vm = {
   agent: boolean
   progress: string | null
   error: string | null
+  /** Whether it has a screen: every VM, and the containers of a desktop image. */
+  desktop: boolean
   created_at: string | null
 }
 
-export type Image = { id: string; name: string; types: InstanceType[] }
+/** `note`: what the create form says about it. */
+export type Image = { id: string; name: string; types: InstanceType[]; note: string | null }
 
 /** A kind of environment the create form offers. */
 export type TypeInfo = {

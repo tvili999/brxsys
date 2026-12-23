@@ -37,11 +37,16 @@ export function servedByLabel(served: ServedBy, providers: Provider[]): string {
 
 /**
  * What to talk to, among what the providers offer now: the wanted choice when it's there (with
- * its effort if the model takes it, else the model's default), then the last one used, then the
- * first model. Null when there are no models.
+ * its effort if the model takes it, else the model's default), then the default model from the
+ * settings (for a new session), then the last one used on this browser, then the first model. Null
+ * when there are no models.
  */
-export function resolveChoice(providers: Provider[], wanted: Partial<ModelChoice> | null): ModelChoice | null {
-  for (const candidate of [wanted, readLast()]) {
+export function resolveChoice(
+  providers: Provider[],
+  wanted: Partial<ModelChoice> | null,
+  defaultChoice: ModelChoice | null = null,
+): ModelChoice | null {
+  for (const candidate of [wanted, defaultChoice, readLast()]) {
     const provider = providers.find((provider) => provider.id === candidate?.provider)
     const model = provider?.models.find((model) => model.id === candidate?.model)
     if (provider && model) return withEffort(provider.id, model, candidate?.effort ?? null)
@@ -65,7 +70,8 @@ export function sessionChoice(session: Session | undefined): Partial<ModelChoice
     : null
 }
 
-/** The choice for new sessions: the last one made, on this browser. */
+/** The choice for new sessions when the settings have no default model: the last one made, on
+ * this browser. */
 export function rememberChoice(choice: ModelChoice) {
   try {
     localStorage.setItem(LAST_KEY, JSON.stringify(choice))
@@ -84,4 +90,11 @@ function readLast(): Partial<ModelChoice> | null {
 
 export function sameChoice(a: ModelChoice | null, b: ModelChoice | null) {
   return a?.provider === b?.provider && a?.model === b?.model && a?.effort === b?.effort
+}
+
+/** The provider and model of a choice, if a provider offers it now. */
+export function offered(providers: Provider[], choice: ModelChoice | null) {
+  const provider = providers.find((provider) => provider.id === choice?.provider)
+  const model = provider?.models.find((model) => model.id === choice?.model)
+  return provider && model ? { provider, model } : null
 }

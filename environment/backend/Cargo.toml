@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 axum = "0.8.9"
+base64 = "0.23.1"
 brxsys-environment-provider-api = { path = "../provider-api" }
 brxsys-tool-api = { path = "../../agent/tool-api" }
 futures-util = "0.3.34"

@@ -1,11 +1,21 @@
-import { Banner, Button, Card, CardHeader, EmptyState, Field, Input, useToast } from '@brxsys/ui-kit'
+import { Banner, Button, Card, CardHeader, EmptyState, Field, Input, Select, Toggle, useToast } from '@brxsys/ui-kit'
 import { LockKeyhole } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
-import { api, type Settings } from './api'
+import { api, type Effort, type ModelChoice, type Provider, type Settings } from './api'
+import { EFFORT_LABELS, offered, sameChoice } from './chat/models'
+import {
+  previewSound,
+  setSoundSetting,
+  soundSettings,
+  soundSettingsSnapshot,
+  subscribeSoundSettings,
+  type SoundKind,
+} from './chat/sounds'
 import { RoutesCard } from './Routes'
 import { session } from './session'
 
-type Limit = keyof Settings
+/** The settings that are whole numbers, each a field of a limits form. */
+type Limit = Exclude<keyof Settings, 'default_model'>
 
 /** A setting's field: the default an empty field stands for (the backend's), the most it may be
  * (none: any), and the unit shown after it, singular and plural. */
@@ -24,6 +34,17 @@ const SESSION_LIMITS: readonly Spec[] = [
 
 const DESCRIPTION =
   'How many subagents may run at once. A session that would go over a limit is told to wait until one of its subagents finishes. Leave a field empty for the default.'
+
+const DEFAULT_MODEL_DESCRIPTION =
+  'The model new sessions start with, for everyone. You can still pick another one in a session. With no default, a new session starts with the model you used last.'
+
+const SOUNDS_DESCRIPTION = "Sounds this browser plays when a session's run finishes or waits for your approval."
+
+/** The sounds' switches, in the page's order. */
+const SOUNDS: readonly { kind: SoundKind; label: string }[] = [
+  { kind: 'done', label: 'When a run finishes' },
+  { kind: 'approval', label: 'When a call needs approval' },
+]
 
 const SESSIONS_DESCRIPTION =
   'New sessions are temporary until you save them, move them into a folder or rename them. A temporary session is deleted once nothing has happened in it for this long. Leave the field empty for the default.'
@@ -55,25 +76,35 @@ function parse(draft: string, { fallback, max = Number.MAX_SAFE_INTEGER }: Spec)
   return Number.isSafeInteger(value) && value >= 1 && value <= max ? value : null
 }
 
-/** The settings page the system shows in the agent's settings (`/settings`): the subagent limits and
- * how long temporary sessions are kept. */
+/** The settings page the system shows in the agent's settings (`/settings`): the default model, the
+ * subagent limits, how long temporary sessions are kept, and this browser's sounds. */
 export function SettingsPage() {
   const state = useSyncExternalStore(session.subscribe, session.getState)
   const anonymous = state.status === 'anonymous'
 
   if (anonymous) {
+    // The sounds are this browser's, so they don't need to know who you are.
     return (
-      <main className="page-message">
-        <EmptyState
-          icon={<LockKeyhole />}
-          title="Open the settings in brxsys"
-          description="They need to know who you are, which the system tells them."
-        />
-      </main>
+      <>
+        <main className="page-message">
+          <EmptyState
+            icon={<LockKeyhole />}
+            title="Open the settings in brxsys"
+            description="They need to know who you are, which the system tells them."
+          />
+        </main>
+        <div className="settings">
+          <SoundsCard />
+        </div>
+      </>
     )
   }
   return (
     <div className="settings">
+      <Card>
+        <CardHeader title="Default model" description={DEFAULT_MODEL_DESCRIPTION} />
+        <DefaultModelForm />
+      </Card>
       <Card>
         <CardHeader title="Subagents" description={DESCRIPTION} />
         <LimitsForm fields={SUBAGENT_LIMITS} />
@@ -83,7 +114,191 @@ export function SettingsPage() {
         <LimitsForm fields={SESSION_LIMITS} />
       </Card>
       <RoutesCard />
+      <SoundsCard />
     </div>
+  )
+}
+
+/** This browser's sounds: a switch for each, and a button that plays it. Kept in localStorage, so
+ * another tab's change shows here too. */
+function SoundsCard() {
+  // The snapshot only tells when they change; the settings are read from storage.
+  useSyncExternalStore(subscribeSoundSettings, soundSettingsSnapshot)
+  const settings = soundSettings()
+  return (
+    <Card>
+      <CardHeader title="Sounds" description={SOUNDS_DESCRIPTION} />
+      <div className="settings-sounds">
+        {SOUNDS.map(({ kind, label }) => (
+          <div key={kind} className="settings-sound">
+            <Toggle
+              label={label}
+              checked={settings[kind]}
+              onChange={(event) => setSoundSetting(kind, event.target.checked)}
+            />
+            <Button size="sm" aria-label={`Play the sound ${label.toLowerCase()}`} onClick={() => previewSound(kind)}>
+              Play
+            </Button>
+          </div>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+/** A model select's value for no default. */
+const NONE = ''
+
+/** A model select's value for a provider's model. */
+const modelKey = (provider: string, model: string) => JSON.stringify([provider, model])
+
+/**
+ * The default model: a provider's model and its effort, or none, saved on its own. A saved default no
+ * provider offers now stays selected, with a warning, until the user picks another.
+ */
+function DefaultModelForm() {
+  const toast = useToast()
+  const [loaded, setLoaded] = useState<{ providers: Provider[]; saved: ModelChoice | null } | null>(null)
+  /** What the form shows; the saved default until the user picks another. */
+  const [choice, setChoice] = useState<ModelChoice | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let current = true
+    Promise.all([api.providers(), api.settings()])
+      .then(([providers, settings]) => {
+        if (!current) return
+        setLoaded({ providers, saved: settings.default_model })
+        setChoice(settings.default_model)
+      })
+      .catch((err: unknown) => current && setLoadError(err instanceof Error ? err.message : String(err)))
+    return () => {
+      current = false
+    }
+  }, [attempt])
+
+  const retry = useCallback(() => {
+    setLoadError(null)
+    setAttempt((n) => n + 1)
+  }, [])
+
+  if (loadError) {
+    return (
+      <Banner
+        className="settings-banner"
+        title="Couldn't load the settings"
+        actions={<Button onClick={retry}>Try again</Button>}
+      >
+        {loadError}
+      </Banner>
+    )
+  }
+  if (!loaded) return null
+  const { providers, saved } = loaded
+
+  const chosen = offered(providers, choice)
+  /** The saved default, when no provider offers it now. */
+  const missing = saved && !offered(providers, saved) ? saved : null
+  const changed = !sameChoice(choice, saved)
+
+  const pickModel = (value: string) => {
+    if (value === NONE) return setChoice(null)
+    const [providerId, modelId] = JSON.parse(value) as [string, string]
+    const picked = offered(providers, { provider: providerId, model: modelId, effort: null })
+    if (!picked) {
+      // The saved default that isn't offered: back to it as it was.
+      if (missing) setChoice(missing)
+      return
+    }
+    // Another model keeps the effort where it takes it, else gets its own default.
+    const effort = choice?.effort && picked.model.efforts.includes(choice.effort) ? choice.effort : null
+    setChoice({ provider: picked.provider.id, model: picked.model.id, effort })
+  }
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!changed || saving) return
+    setSaving(true)
+    try {
+      const settings = await api.updateSettings({ default_model: choice })
+      setLoaded((current) => current && { ...current, saved: settings.default_model })
+      setChoice(settings.default_model)
+      setSaveError(null)
+      toast({ tone: 'green', message: 'Saved' })
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const defaultEffort = chosen?.model.default_effort
+  return (
+    <form className="settings-form" noValidate onSubmit={(event) => void submit(event)}>
+      {missing && (
+        <Banner
+          tone="peach"
+          className="settings-banner"
+          title={`${missing.model} isn't offered now; new sessions use the model used last`}
+        >
+          {`It applies again once ${missing.provider} offers it, unless you pick another.`}
+        </Banner>
+      )}
+      <Field label="Model" hint={chosen ? `From ${chosen.provider.name}.` : undefined}>
+        <Select
+          aria-label="Model"
+          value={choice ? modelKey(choice.provider, choice.model) : NONE}
+          onChange={(event) => pickModel(event.target.value)}
+        >
+          <option value={NONE}>None</option>
+          {missing && (
+            <option value={modelKey(missing.provider, missing.model)}>{`${missing.model} (not offered now)`}</option>
+          )}
+          {providers.map((provider) => (
+            <optgroup key={provider.id} label={provider.dev ? `${provider.name} (Dev)` : provider.name}>
+              {provider.models.map((model) => (
+                <option key={model.id} value={modelKey(provider.id, model.id)} title={model.hint}>
+                  {model.name}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </Select>
+      </Field>
+      {chosen && chosen.model.efforts.length > 0 && (
+        <Field label="Effort">
+          <Select
+            aria-label="Effort"
+            value={choice?.effort ?? NONE}
+            onChange={(event) =>
+              setChoice((current) => current && { ...current, effort: (event.target.value || null) as Effort | null })
+            }
+          >
+            <option value={NONE}>
+              {defaultEffort ? `The model's default (${EFFORT_LABELS[defaultEffort]})` : "The model's default"}
+            </option>
+            {chosen.model.efforts.map((effort) => (
+              <option key={effort} value={effort}>
+                {EFFORT_LABELS[effort]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      {saveError && (
+        <Banner className="settings-banner" title="Couldn't save the settings">
+          {saveError}
+        </Banner>
+      )}
+      <div className="settings-actions">
+        <Button type="submit" variant="primary" loading={saving} disabled={!changed || saving}>
+          Save
+        </Button>
+      </div>
+    </form>
   )
 }
 
