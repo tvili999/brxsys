@@ -691,7 +691,10 @@ async fn follow_creation(state: AppState, name: String, operation: String, deskt
             Err(err) => err.message,
         };
         tracing::warn!(name, error, "couldn't create VM");
-        set(&|creation| creation.error = Some(error.clone()));
+        set(&|creation| {
+            creation.progress = None;
+            creation.error = Some(error.clone());
+        });
         return;
     }
 }
@@ -715,7 +718,10 @@ async fn finish_desktop(state: &AppState, name: &str) {
         }
         Err(error) => {
             tracing::warn!(name, error, "couldn't set up the desktop");
-            set(&|creation| creation.error = Some(error.clone()));
+            set(&|creation| {
+                creation.progress = None;
+                creation.error = Some(error.clone());
+            });
         }
     }
 }
@@ -773,7 +779,7 @@ async fn set_up_desktop(state: &AppState, name: &str) -> Result<(), String> {
             }
             _ => String::new(),
         };
-        let tail = last_lines(&log, 3);
+        let tail = last_chars(&last_lines(&log, 3), 400);
         return Err(if tail.is_empty() {
             format!("the desktop couldn't be set up (exit code {code})")
         } else {
@@ -796,6 +802,17 @@ fn last_lines(text: &str, n: usize) -> String {
         .filter(|line| !line.is_empty())
         .collect();
     lines[lines.len().saturating_sub(n)..].join(" ")
+}
+
+/// At most the last `n` characters of `text`, with an ellipsis before them if it was longer (a log
+/// line can be long).
+fn last_chars(text: &str, n: usize) -> String {
+    let count = text.chars().count();
+    if count <= n {
+        return text.to_owned();
+    }
+    let start = text.char_indices().nth(count - n).map_or(0, |(at, _)| at);
+    format!("…{}", &text[start..])
 }
 
 /// Finishes the setup of the desktop containers that aren't set up, e.g. because the package
@@ -1187,6 +1204,11 @@ async fn screen(
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     let name = checked(name)?;
+    // A desktop container's proxy device is up while its desktop is set up, but there's no screen
+    // yet (and none of a VM or container that couldn't be made).
+    if state.vms.creating.lock().unwrap().contains_key(&name) {
+        return Err(ApiError::Conflict("it isn't made yet".into()));
+    }
     let vnc = UnixStream::connect(state.vms.vnc_socket(&name))
         .await
         .map_err(|_| ApiError::Conflict("the screen isn't available".into()))?;
@@ -1233,6 +1255,13 @@ mod tests {
         assert_eq!(last_lines("a\n\nb\n  c  \n\n", 2), "b c");
         assert_eq!(last_lines("a", 3), "a");
         assert_eq!(last_lines("", 3), "");
+    }
+
+    #[test]
+    fn last_chars_keep_the_end() {
+        assert_eq!(last_chars("abc", 3), "abc");
+        assert_eq!(last_chars("abcdef", 3), "…def");
+        assert_eq!(last_chars("árvíztűrő", 4), "…tűrő");
     }
 
     #[test]

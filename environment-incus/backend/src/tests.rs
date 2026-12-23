@@ -1056,7 +1056,11 @@ async fn a_failed_desktop_setup_says_why_and_can_be_deleted() {
     test.fake.files.lock().unwrap().insert(
         "/var/log/brx-desktop-setup.log".into(),
         file(
-            b"Reading package lists...\nE: Unable to locate package chromium\n\n",
+            format!(
+                "Reading package lists...\n{}\nE: Unable to locate package chromium\n\n",
+                "x".repeat(3000)
+            )
+            .as_bytes(),
             0,
             0o644,
         ),
@@ -1081,6 +1085,9 @@ async fn a_failed_desktop_setup_says_why_and_can_be_deleted() {
         error.contains("E: Unable to locate package chromium"),
         "{error}"
     );
+    // Only the end of a long log line.
+    assert!(error.chars().count() < 500, "{error}");
+    assert_eq!(vm["progress"], Value::Null);
     let desk = listed(&test.app, "desk").await;
     assert_eq!(desk.status, Status::Error);
     assert!(desk.reason.unwrap().contains("Unable to locate package"));

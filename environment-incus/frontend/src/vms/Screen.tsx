@@ -12,6 +12,10 @@ type State = { state: 'connecting' } | { state: 'connected' } | { state: 'ended'
 
 const MAX_ZOOM = 5
 const ZOOM_STEP = 1.5
+/** How often, and how far apart, it reconnects by itself after a connection ended: a restart, of
+ * the VM or of a container's desktop, takes a few seconds. */
+const RETRIES = 10
+const RETRY_MS = 2000
 
 /** The two-finger gestures noVNC recognizes, which the page takes for zooming and panning. */
 type Gesture = {
@@ -42,8 +46,9 @@ const NAMED_KEYS: Record<string, KeySym> = {
   ArrowDown: screenKey('ArrowDown'),
 }
 
-/** The VM's screen: QEMU's display (or a desktop container's desktop) as VNC, which the backend relays on a websocket to noVNC. It's
- * scaled to fit, and takes the keyboard and mouse when clicked.
+/** The VM's screen: QEMU's display (or a desktop container's desktop) as VNC, which the backend
+ * relays on a websocket to noVNC. It's scaled to fit, and takes the keyboard and mouse when clicked.
+ * When the connection ends (e.g. a restart), it reconnects by itself for a while before it says so.
  *
  * On phones and touch screens it zooms (pinch, or the buttons) and pans (two fingers) inside its
  * box, and a Keyboard button opens the on-screen keyboard, whose typing goes to the VM. */
@@ -55,6 +60,8 @@ export function Screen({ name, unreachable }: { name: string; unreachable: strin
   const rfb = useRef<RFB | null>(null)
   const [state, setState] = useState<State>({ state: 'connecting' })
   const [attempt, setAttempt] = useState(0)
+  // How many more times it reconnects by itself: all of them again once it's connected.
+  const retries = useRef(RETRIES)
   const touch = useMedia(TOUCH_MEDIA)
   const zoomRef = useRef(1)
   const [zoom, setZoom] = useState(1)
@@ -68,6 +75,7 @@ export function Screen({ name, unreachable }: { name: string; unreachable: strin
   useEffect(() => {
     let closed = false
     let connected = false
+    let retry: number | undefined
     socketUrl(`vms/${name}/screen`).then(
       (url) => {
         if (closed) return
@@ -78,10 +86,19 @@ export function Screen({ name, unreachable }: { name: string; unreachable: strin
         client.focusOnClick = !window.matchMedia(TOUCH_MEDIA).matches
         client.addEventListener('connect', () => {
           connected = true
+          retries.current = RETRIES
           setState({ state: 'connected' })
         })
         client.addEventListener('disconnect', (event) => {
           if (closed) return
+          // It's done with: disconnecting it again (when this effect ends) only complains.
+          if (rfb.current === client) rfb.current = null
+          if (retries.current > 0) {
+            retries.current -= 1
+            setState({ state: 'connecting' })
+            retry = window.setTimeout(() => setAttempt((count) => count + 1), RETRY_MS)
+            return
+          }
           const { clean } = (event as CustomEvent<{ clean: boolean }>).detail
           setState({
             state: 'ended',
@@ -94,6 +111,7 @@ export function Screen({ name, unreachable }: { name: string; unreachable: strin
     )
     return () => {
       closed = true
+      window.clearTimeout(retry)
       rfb.current?.disconnect()
       rfb.current = null
     }
@@ -368,6 +386,7 @@ export function Screen({ name, unreachable }: { name: string; unreachable: strin
           <Button
             size="sm"
             onClick={() => {
+              retries.current = RETRIES
               setState({ state: 'connecting' })
               setAttempt((count) => count + 1)
               // A new connection starts at the fitted size.

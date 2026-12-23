@@ -22,14 +22,22 @@ for _ in $(seq 60); do
     sleep 1
 done
 
+# A slow or flaky network right after the start shouldn't fail the setup: each apt step is tried a
+# few times, with a pause between.
 apt_get() {
-    apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=3 "$@"
+    local attempt
+    for attempt in 1 2 3 4 5; do
+        apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=3 "$@" && return 0
+        echo "apt-get $1 failed (attempt ${attempt})"
+        sleep $((attempt * 5))
+    done
+    return 1
 }
 apt_get update
 # Noto covers the scripts DejaVu doesn't (other scripts were boxes without it), CJK and emoji too.
 apt_get install -y --no-install-recommends \
     tigervnc-standalone-server xfce4 xfce4-terminal dbus-x11 dbus-user-session chromium xauth sudo \
-    fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+    fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji procps
 apt_get clean
 
 if ! id desktop >/dev/null 2>&1; then
@@ -74,6 +82,33 @@ exit 1
 EOF
 chmod 0755 /usr/local/lib/brx-desktop/run
 
+# Run as root before the desktop starts and after it ends. The service's login session (PAMName)
+# makes logind move X and XFCE into a session scope of their own, outside the service's cgroup, so
+# stopping the service doesn't end them: an X server left over would hold the display, and the new
+# one would fail to start again and again. So end the desktop user's sessions, and whatever of the
+# user is still running (but its systemd --user), and wait until they're gone.
+cat >/usr/local/lib/brx-desktop/clean <<'EOF'
+#!/bin/bash
+for session in $(loginctl show-user desktop --property=Sessions --value 2>/dev/null); do
+    loginctl terminate-session "${session}" 2>/dev/null || true
+done
+leftovers() {
+    pgrep -u desktop | while read -r pid; do
+        grep -q 'user@[0-9]*\.service' "/proc/${pid}/cgroup" 2>/dev/null || echo "${pid}"
+    done
+}
+for signal in TERM TERM TERM KILL KILL KILL KILL; do
+    pids=$(leftovers)
+    [[ -z "${pids}" ]] && break
+    # shellcheck disable=SC2086
+    kill "-${signal}" ${pids} 2>/dev/null || true
+    sleep 1
+done
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+exit 0
+EOF
+chmod 0755 /usr/local/lib/brx-desktop/clean
+
 # No lock screen in XFCE either (the session's own settings, as the user's defaults).
 mkdir -p /etc/xdg/xfce4/xfconf/xfce-perchannel-xml
 cat >/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-screensaver.xml <<'EOF'
@@ -101,8 +136,11 @@ RuntimeDirectory=desktop
 RuntimeDirectoryMode=0700
 WorkingDirectory=~
 Environment=LANG=C.UTF-8
+# A crash, or a restart, ends all of it (the X server too) before it starts again: what's in the
+# login session's scope isn't in the unit's cgroup, so `clean` ends that (as root, with +).
+ExecStartPre=+/usr/local/lib/brx-desktop/clean
 ExecStart=/usr/local/lib/brx-desktop/run
-# A crash, or a restart, ends all of it (the X server too) before it starts again.
+ExecStopPost=+/usr/local/lib/brx-desktop/clean
 KillMode=control-group
 TimeoutStopSec=10
 Restart=always

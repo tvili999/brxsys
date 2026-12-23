@@ -299,6 +299,12 @@ function Live({
   needsAgent?: boolean
   children: ReactNode
 }) {
+  if (vm.status === 'creating') {
+    return <EmptyState icon={icon} title={`The ${kindOf(vm)} is still being made`} />
+  }
+  if (vm.status === 'failed') {
+    return <EmptyState icon={icon} title={`The ${kindOf(vm)} couldn't be made`} />
+  }
   if (vm.status !== 'running') {
     return <EmptyState icon={icon} title={`Start the ${kindOf(vm)} to see its ${what}`} />
   }
