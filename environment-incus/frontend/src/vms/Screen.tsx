@@ -1,9 +1,10 @@
-import RFB from '@novnc/novnc'
+import RFB, { type ClipboardDetail } from '@novnc/novnc'
 import { Button, IconButton } from '@brxsys/ui-kit'
-import { Keyboard, ZoomIn, ZoomOut } from '@brxsys/ui-kit/icons'
+import { Clipboard, Keyboard, Maximize, Minimize, ZoomIn, ZoomOut } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { errorMessage, socketUrl } from '../api'
 import { TOUCH_MEDIA, useMedia } from '../media'
+import { ClipboardPanel } from './ClipboardPanel'
 import { ExtraKeys } from './ExtraKeys'
 import { useHiddenBottom } from './keyboard'
 import { BACKSPACE, CONTROL, charKeysym, screenKey, type ExtraKey, type KeySym } from './keys'
@@ -51,8 +52,21 @@ const NAMED_KEYS: Record<string, KeySym> = {
  * When the connection ends (e.g. a restart), it reconnects by itself for a while before it says so.
  *
  * On phones and touch screens it zooms (pinch, or the buttons) and pans (two fingers) inside its
- * box, and a Keyboard button opens the on-screen keyboard, whose typing goes to the VM. */
-export function Screen({ name, unreachable }: { name: string; unreachable: string }) {
+ * box, and a Keyboard button opens the on-screen keyboard, whose typing goes to the VM.
+ *
+ * Where the browser has element full screen (not iPhones), a button shows it, toolbar and all, in
+ * full screen, scaled to fit: the remote screen keeps its resolution. With `clipboard` (desktop
+ * containers: QEMU's VNC has no clipboard without help from the guest) a Clipboard panel trades
+ * text with the desktop's clipboard. */
+export function Screen({
+  name,
+  unreachable,
+  clipboard = false,
+}: {
+  name: string
+  unreachable: string
+  clipboard?: boolean
+}) {
   const box = useRef<HTMLDivElement>(null)
   const view = useRef<HTMLDivElement>(null)
   const target = useRef<HTMLDivElement>(null)
@@ -71,6 +85,10 @@ export function Screen({ name, unreachable }: { name: string; unreachable: strin
   const ctrlHeld = useRef(false)
   const [ctrl, setCtrl] = useState(false)
   const hidden = useHiddenBottom(box, touch)
+  const [fullscreen, setFullscreen] = useState(false)
+  const [clipOpen, setClipOpen] = useState(false)
+  // The clipboard panel's text: what was typed there, or what the desktop copied last.
+  const [clipText, setClipText] = useState('')
 
   useEffect(() => {
     let closed = false
@@ -89,6 +107,11 @@ export function Screen({ name, unreachable }: { name: string; unreachable: strin
           retries.current = RETRIES
           setState({ state: 'connected' })
         })
+        if (clipboard) {
+          client.addEventListener('clipboard', (event) =>
+            setClipText((event as CustomEvent<ClipboardDetail>).detail.text),
+          )
+        }
         client.addEventListener('disconnect', (event) => {
           if (closed) return
           // It's done with: disconnecting it again (when this effect ends) only complains.
@@ -115,7 +138,25 @@ export function Screen({ name, unreachable }: { name: string; unreachable: strin
       rfb.current?.disconnect()
       rfb.current = null
     }
-  }, [name, attempt, unreachable])
+  }, [name, attempt, unreachable, clipboard])
+
+  // Follows full screen, also when the browser leaves it (Esc), and leaves it when the screen goes.
+  useEffect(() => {
+    const element = box.current
+    const changed = () => setFullscreen(element !== null && document.fullscreenElement === element)
+    document.addEventListener('fullscreenchange', changed)
+    return () => {
+      document.removeEventListener('fullscreenchange', changed)
+      if (element && document.fullscreenElement === element) document.exitFullscreen().catch(() => {})
+    }
+  }, [])
+
+  const toggleFullscreen = () => {
+    const element = box.current
+    if (!element) return
+    if (document.fullscreenElement === element) document.exitFullscreen().catch(() => {})
+    else element.requestFullscreen().catch(() => {})
+  }
 
   /** Sizes the stage noVNC scales the screen into: the view at 1×, and zoom times the fitted
    * screen beyond that (never smaller than the view, so it stays centred while it fits). */
@@ -348,6 +389,47 @@ export function Screen({ name, unreachable }: { name: string; unreachable: strin
         >
           Ctrl+Alt+Del
         </Button>
+        {clipboard &&
+          (touch ? (
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label="Clipboard"
+              icon={<Clipboard />}
+              aria-expanded={clipOpen}
+              onClick={() => setClipOpen((open) => !open)}
+            />
+          ) : (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Clipboard />}
+              aria-expanded={clipOpen}
+              onClick={() => setClipOpen((open) => !open)}
+            >
+              Clipboard
+            </Button>
+          ))}
+        {/* Not where the browser has no element full screen (iPhones). */}
+        {document.fullscreenEnabled && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label={fullscreen ? 'Leave full screen' : 'Full screen'}
+            icon={fullscreen ? <Minimize /> : <Maximize />}
+            onClick={toggleFullscreen}
+          />
+        )}
+        {clipboard && clipOpen && (
+          <ClipboardPanel
+            text={clipText}
+            onText={setClipText}
+            onSend={(text) => rfb.current?.clipboardPasteFrom(text)}
+            canSend={connected}
+            autoFocus={!touch}
+            onClose={() => setClipOpen(false)}
+          />
+        )}
       </div>
       <div className="screen-view" ref={view}>
         {/* noVNC's alone: it puts its canvas in it. */}
