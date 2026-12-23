@@ -3,8 +3,10 @@
 //!
 //! A file is written before the entry that points to it and deleted after, so a crash in between
 //! leaves only files no entry points to; they're swept on start.
+//!
+//! Entries that delete themselves are kept apart from both, see `temporary`.
 
-use std::{collections::HashSet, path::Path, str::FromStr, time::Duration};
+use std::{collections::HashSet, path::Path, str::FromStr, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use sqlx::{
@@ -13,7 +15,12 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
 
-use crate::{crypto::Cipher, error::ApiError, user::User};
+use crate::{
+    crypto::Cipher,
+    error::ApiError,
+    temporary::{self, Temporary},
+    user::User,
+};
 
 static ENTRIES: Migrator = sqlx::migrate!("./migrations/vault");
 static FILES: Migrator = sqlx::migrate!("./migrations/files");
@@ -111,7 +118,8 @@ macro_rules! select {
 pub struct Store {
     entries: SqlitePool,
     files: SqlitePool,
-    cipher: Cipher,
+    cipher: Arc<Cipher>,
+    pub temporary: Temporary,
 }
 
 impl Store {
@@ -121,8 +129,9 @@ impl Store {
         tokio::fs::create_dir_all(dir)
             .await
             .map_err(|err| format!("couldn't create the data dir: {err}"))?;
-        let entries = database(&dir.join("vault.db"), &ENTRIES).await?;
-        let files = database(&dir.join("files.db"), &FILES).await?;
+        let entries = database(&dir.join("vault.db"), &ENTRIES, false).await?;
+        let files = database(&dir.join("files.db"), &FILES, false).await?;
+        let temporary = temporary::open(dir).await?;
         let failed = |err: sqlx::Error| format!("couldn't read the vault: {err}");
         let empty = !sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM entries)")
             .fetch_one(&entries)
@@ -131,11 +140,16 @@ impl Store {
             && !sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM files)")
                 .fetch_one(&files)
                 .await
+                .map_err(failed)?
+            && !sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM entries)")
+                .fetch_one(&temporary)
+                .await
                 .map_err(failed)?;
-        let cipher = Cipher::load(&dir.join("vault.key"), empty)?;
+        let cipher = Arc::new(Cipher::load(&dir.join("vault.key"), empty)?);
         let store = Self {
             entries,
             files,
+            temporary: Temporary::new(temporary, cipher.clone()),
             cipher,
         };
         store.sweep().await;
@@ -191,51 +205,18 @@ impl Store {
             Some(id) => Some(self.get(user, id).await?),
             None => None,
         };
+        // One that had such a name before they were taken can keep it.
+        if draft.name.starts_with(temporary::PREFIX)
+            && old.as_ref().is_none_or(|entry| entry.name != draft.name)
+        {
+            return Err(ApiError::BadRequest(format!(
+                "names starting with {} are for temporary entries",
+                temporary::PREFIX
+            )));
+        }
         let old_fields = old.as_ref().map_or(&[][..], |entry| &entry.body.fields[..]);
 
-        let mut fields = Vec::with_capacity(draft.fields.len());
-        let mut new_files = Vec::new();
-        for draft_field in draft.fields {
-            let old = draft_field
-                .id
-                .as_deref()
-                .and_then(|id| old_fields.iter().find(|field| field.id == id));
-            let mut field = Field {
-                id: old.map_or_else(new_id, |old| old.id.clone()),
-                name: draft_field.name,
-                kind: draft_field.kind,
-                value: None,
-                file: None,
-            };
-            if field.kind.is_text() {
-                field.value = match (draft_field.value, old) {
-                    (Some(value), _) => Some(value),
-                    (None, Some(old)) if old.kind.is_text() => old.value.clone(),
-                    _ => {
-                        return Err(ApiError::BadRequest(format!(
-                            "{} needs a value",
-                            field.name
-                        )));
-                    }
-                };
-            } else {
-                field.file = match (draft_field.file, old) {
-                    (Some(file), _) => {
-                        let info = FileInfo {
-                            id: new_id(),
-                            name: file.name,
-                            content_type: file.content_type,
-                            size: file.content.len(),
-                        };
-                        new_files.push((info.id.clone(), file.content));
-                        Some(info)
-                    }
-                    (None, Some(old)) if old.kind == Kind::File => old.file.clone(),
-                    _ => return Err(ApiError::BadRequest(format!("{} needs a file", field.name))),
-                };
-            }
-            fields.push(field);
-        }
+        let (fields, new_files) = new_fields(draft.fields, old_fields)?;
         let kept: HashSet<&str> = fields
             .iter()
             .filter_map(|field| field.file.as_ref())
@@ -317,6 +298,45 @@ impl Store {
         Ok(())
     }
 
+    /// Makes a temporary entry an ordinary shared one named `name`, and removes the temporary one.
+    pub async fn keep(&self, user: User, id: &str, name: &str) -> Result<Entry, ApiError> {
+        let body = self.temporary.get(id).await?.body;
+        let mut fields = Vec::with_capacity(body.fields.len());
+        for field in body.fields {
+            let file = match field.file {
+                Some(info) => Some(NewFile {
+                    content: self.temporary.file(&info).await?,
+                    name: info.name,
+                    content_type: info.content_type,
+                }),
+                None => None,
+            };
+            fields.push(DraftField {
+                id: None,
+                name: field.name,
+                kind: field.kind,
+                value: field.value,
+                file,
+            });
+        }
+        let draft = Draft {
+            name: name.to_owned(),
+            shared: true,
+            description: body.description,
+            fields,
+        };
+        // Claimed before it's saved, so of several calls that keep or delete it only one does. When
+        // saving fails, the claim is dropped and the temporary one stays.
+        let claim = self.temporary.claim(id).await?;
+        let entry = self.save(user, None, draft).await?;
+        // It's kept already, so this can't fail the call: at worst the temporary one stays until
+        // it expires.
+        if let Err(err) = claim.delete().await {
+            tracing::warn!(%id, ?err, "couldn't delete a kept temporary entry");
+        }
+        Ok(entry)
+    }
+
     /// A file field's contents.
     pub async fn file(&self, file: &FileInfo) -> Result<Vec<u8>, ApiError> {
         let (content,): (Vec<u8>,) = sqlx::query_as("SELECT content FROM files WHERE id = ?")
@@ -346,6 +366,20 @@ impl Store {
             created_at,
             updated_at,
         })
+    }
+
+    /// How many rows there are: entries and files.
+    #[cfg(test)]
+    pub async fn rows(&self) -> (i64, i64) {
+        let entries = sqlx::query_scalar("SELECT count(*) FROM entries")
+            .fetch_one(&self.entries)
+            .await
+            .unwrap();
+        let files = sqlx::query_scalar("SELECT count(*) FROM files")
+            .fetch_one(&self.files)
+            .await
+            .unwrap();
+        (entries, files)
     }
 
     /// Best effort: a file left over is swept on the next start.
@@ -393,7 +427,60 @@ impl Store {
     }
 }
 
-fn new_id() -> String {
+/// The fields as they're stored, and the new files' ids and contents. A field without a value or
+/// file keeps that of the one it changes in `old_fields`.
+#[allow(clippy::type_complexity)]
+pub fn new_fields(
+    draft_fields: Vec<DraftField>,
+    old_fields: &[Field],
+) -> Result<(Vec<Field>, Vec<(String, Vec<u8>)>), ApiError> {
+    let mut fields = Vec::with_capacity(draft_fields.len());
+    let mut new_files = Vec::new();
+    for draft_field in draft_fields {
+        let old = draft_field
+            .id
+            .as_deref()
+            .and_then(|id| old_fields.iter().find(|field| field.id == id));
+        let mut field = Field {
+            id: old.map_or_else(new_id, |old| old.id.clone()),
+            name: draft_field.name,
+            kind: draft_field.kind,
+            value: None,
+            file: None,
+        };
+        if field.kind.is_text() {
+            field.value = match (draft_field.value, old) {
+                (Some(value), _) => Some(value),
+                (None, Some(old)) if old.kind.is_text() => old.value.clone(),
+                _ => {
+                    return Err(ApiError::BadRequest(format!(
+                        "{} needs a value",
+                        field.name
+                    )));
+                }
+            };
+        } else {
+            field.file = match (draft_field.file, old) {
+                (Some(file), _) => {
+                    let info = FileInfo {
+                        id: new_id(),
+                        name: file.name,
+                        content_type: file.content_type,
+                        size: file.content.len(),
+                    };
+                    new_files.push((info.id.clone(), file.content));
+                    Some(info)
+                }
+                (None, Some(old)) if old.kind == Kind::File => old.file.clone(),
+                _ => return Err(ApiError::BadRequest(format!("{} needs a file", field.name))),
+            };
+        }
+        fields.push(field);
+    }
+    Ok((fields, new_files))
+}
+
+pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
@@ -405,15 +492,24 @@ fn file_aad(id: &str) -> String {
     format!("file:{id}")
 }
 
-async fn database(path: &Path, migrator: &Migrator) -> Result<SqlitePool, String> {
+/// Opens a database, creating it if needed. With `secure_delete`, SQLite overwrites what's deleted
+/// with zeros.
+pub async fn database(
+    path: &Path,
+    migrator: &Migrator,
+    secure_delete: bool,
+) -> Result<SqlitePool, String> {
     let failed = |err: &dyn std::fmt::Display| format!("couldn't open {}: {err}", path.display());
-    let options = SqliteConnectOptions::from_str("sqlite://")
+    let mut options = SqliteConnectOptions::from_str("sqlite://")
         .map_err(|err| failed(&err))?
         .filename(path)
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal)
         .busy_timeout(Duration::from_secs(5));
+    if secure_delete {
+        options = options.pragma("secure_delete", "ON");
+    }
     let pool = SqlitePoolOptions::new()
         .max_connections(4)
         .connect_with(options)
@@ -585,6 +681,41 @@ mod tests {
             store.delete(User(2), &mine.id).await,
             Err(ApiError::NotFound)
         ));
+    }
+
+    #[tokio::test]
+    async fn temporary_names_are_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        let me = User(1);
+        let field = || vec![text(None, "token", Kind::Secret, Some("x"))];
+        let refused = |result| matches!(result, Err(ApiError::BadRequest(_)));
+
+        for shared in [true, false] {
+            let new = store
+                .save(me, None, draft("tmp-login", shared, field()))
+                .await;
+            assert!(refused(new));
+        }
+        let entry = store
+            .save(me, None, draft("tmp", true, field()))
+            .await
+            .unwrap();
+        let renamed = store
+            .save(me, Some(&entry.id), draft("tmp-login", true, field()))
+            .await;
+        assert!(refused(renamed));
+
+        // One from before can still be read and changed.
+        sqlx::query("UPDATE entries SET name = 'tmp-old'")
+            .execute(&store.entries)
+            .await
+            .unwrap();
+        let changed = store
+            .save(me, Some(&entry.id), draft("tmp-old", true, field()))
+            .await;
+        assert!(changed.is_ok());
+        assert!(store.find(None, "tmp-old").await.is_ok());
     }
 
     #[tokio::test]

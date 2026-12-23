@@ -2,7 +2,8 @@
 
 The vault keeps the credentials for logging into things: logins, passwords, tokens, API keys and
 SSH keys. Anything in a sandbox VM can read its shared entries with `BRX_URL` and `BRX_API_KEY`,
-which every shell in the VM has. VMs can't read a user's personal entries, and can't change any.
+which every shell in the VM has. VMs can't read a user's personal entries, and can't change any; all
+they can add is a temporary one (below).
 
 ## Rules
 
@@ -38,6 +39,31 @@ curl -sf -H "$auth" "$api/entries/gitlab-bot" | jq -r .fields.username
 
 Keep `-f`: without it, curl gives an error's JSON as if it were the value. A 404 is a name that
 isn't there (check the list); a 401 is a missing key.
+
+## Storing a generated secret for a while
+
+A temporary entry deletes itself, after 24 hours by default. Pipe the secret in, so it's never in
+the output or a command's arguments. The answer is the entry's name (`tmp-` and random letters) and
+when it expires, not the value:
+
+```sh
+name=$(openssl rand -base64 24 | curl -sf -H "$auth" --data-binary @- \
+  "$api/temporary?field=password&description=Test%20database&expires_in=3600" | jq -r .name)
+
+# Read it back by name, like any other.
+password=$(curl -sf -H "$auth" "$api/entries/$name/password")
+```
+
+- `expires_in` is in seconds, 300 to 604800 (7 days). The description is what the user sees, so say
+  what it's for.
+- Several fields or a file: POST JSON to `$api/temporary` without `?field=`, from a file or a pipe,
+  e.g. `{"description": "...", "expires_in": 3600, "fields": [{"name": "username", "kind": "text",
+  "value": "bot"}, {"name": "password", "kind": "secret", "value": "..."}]}`. A file field has
+  `"kind": "file"` and `"file": {"name": "...", "content": "<base64>"}`.
+- Whoever has the name can read the entry, and no list has it: note it down while you need it, and
+  don't put it in files others see, commits or logs.
+- To delete it early, or to keep it for good under a name of its own, the user goes to the vault's
+  page (Settings → Packages → {{package}} → Secrets → Temporary).
 
 ## Using them without leaking
 

@@ -1,7 +1,9 @@
 //! The API for reading secrets, for anything with a key: other packages, the sandbox's VMs
-//! (`BRX_URL`, `BRX_API_KEY`) and users' own tokens. It's read-only and finds entries by name.
+//! (`BRX_URL`, `BRX_API_KEY`) and users' own tokens. It finds entries by name. The only thing it
+//! writes is a new temporary entry (see `temporary_api`).
 //! A user gets their own entry of a name if they have one, else the shared one. A caller without a
-//! user, such as a package or a VM, only ever gets shared entries.
+//! user, such as a package or a VM, only ever gets shared entries. A temporary entry is for anyone
+//! who knows its name, and is never listed.
 //!
 //! - `GET /api/v1/entries`: what there is, without values.
 //! - `GET /api/v1/entries/{name}`: an entry, with its text values; files only described.
@@ -20,9 +22,10 @@ use serde::Serialize;
 
 use crate::{
     AppState,
-    entries::{header_safe, store},
+    entries::{download, store},
     error::ApiError,
-    store::{Entry, Kind},
+    store::{Body, Kind, Store},
+    temporary::{PREFIX, short_name},
     user::Caller,
 };
 
@@ -82,6 +85,9 @@ struct Read {
     name: String,
     shared: bool,
     description: String,
+    /// When a temporary entry deletes itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<String>,
     /// By name, so `jq -r .fields.token` gets one: text and secret fields as their value, file
     /// fields as what the file is (read it on its own).
     fields: BTreeMap<String, FieldValue>,
@@ -105,9 +111,8 @@ async fn entry(
     caller: Caller,
     Path(name): Path<String>,
 ) -> Result<Json<Read>, ApiError> {
-    let entry = found(store(&state)?.find(caller.user(), &name).await, &name)?;
-    tracing::info!(%caller, entry = entry.name, "read an entry");
-    let shared = entry.owner.is_none();
+    let entry = find(store(&state)?, &caller, &name).await?;
+    tracing::info!(%caller, entry = entry.log_name(), "read an entry");
     let fields = entry
         .body
         .fields
@@ -126,8 +131,9 @@ async fn entry(
         .collect();
     Ok(Json(Read {
         name: entry.name,
-        shared,
+        shared: entry.shared,
         description: entry.body.description,
+        expires_at: entry.expires_at,
         fields,
     }))
 }
@@ -140,7 +146,9 @@ async fn field(
     Path((name, field_name)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let store = store(&state)?;
-    let entry = found(store.find(caller.user(), &name).await, &name)?;
+    let entry = find(store, &caller, &name).await?;
+    let log_name = entry.log_name();
+    let temporary = entry.expires_at.is_some();
     let Some(field) = entry
         .body
         .fields
@@ -151,19 +159,16 @@ async fn field(
             "{name} has no field {field_name}"
         )));
     };
-    tracing::info!(%caller, entry = entry.name, field = field.name, "read a field");
+    tracing::info!(%caller, entry = log_name, field = field.name, "read a field");
     Ok(match field.file {
         Some(file) => {
-            let content = store.file(&file).await?;
-            let disposition = format!("attachment; filename=\"{}\"", header_safe(&file.name));
-            (
-                [
-                    (header::CONTENT_TYPE, file.content_type),
-                    (header::CONTENT_DISPOSITION, disposition),
-                ],
-                content,
-            )
-                .into_response()
+            let content = if temporary {
+                let content = store.temporary.file(&file).await;
+                content.map_err(|err| missing(err, &name))?
+            } else {
+                store.file(&file).await?
+            };
+            download(file, content)
         }
         None => (
             [(header::CONTENT_TYPE, "text/plain; charset=utf-8".to_owned())],
@@ -173,12 +178,59 @@ async fn field(
     })
 }
 
+/// An entry a name led to, ordinary or temporary.
+struct Found {
+    name: String,
+    shared: bool,
+    body: Body,
+    /// Only a temporary entry has one.
+    expires_at: Option<String>,
+}
+
+impl Found {
+    /// Its name for logs: a temporary one's gives access, so only its start.
+    fn log_name(&self) -> String {
+        match self.expires_at {
+            Some(_) => short_name(&self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+async fn find(store: &Store, caller: &Caller, name: &str) -> Result<Found, ApiError> {
+    if name.starts_with(PREFIX) {
+        match store.temporary.find(name).await {
+            Ok(entry) => {
+                return Ok(Found {
+                    name: entry.name,
+                    shared: true,
+                    body: entry.body,
+                    expires_at: Some(entry.expires_at),
+                });
+            }
+            // It may be an ordinary one from before such names were taken.
+            Err(ApiError::NotFound) => {}
+            Err(err) => return Err(err),
+        }
+    }
+    let entry = store
+        .find(caller.user(), name)
+        .await
+        .map_err(|err| missing(err, name))?;
+    Ok(Found {
+        name: entry.name,
+        shared: entry.owner.is_none(),
+        body: entry.body,
+        expires_at: None,
+    })
+}
+
 /// Says which name isn't there.
-fn found(entry: Result<Entry, ApiError>, name: &str) -> Result<Entry, ApiError> {
-    entry.map_err(|err| match err {
+fn missing(err: ApiError, name: &str) -> ApiError {
+    match err {
         ApiError::NotFound => ApiError::Missing(format!("there's no entry named {name}")),
         err => err,
-    })
+    }
 }
 
 #[cfg(test)]

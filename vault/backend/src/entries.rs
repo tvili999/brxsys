@@ -21,7 +21,7 @@ use serde_json::json;
 use crate::{
     AppState,
     error::ApiError,
-    store::{Draft, DraftField, Entry, Kind, NewFile, Store},
+    store::{Draft, DraftField, Entry, Field, FileInfo, Kind, NewFile, Store},
     user::User,
 };
 
@@ -32,7 +32,7 @@ const MAX_VALUE: usize = 64 * 1024;
 const MAX_FILE: usize = 1024 * 1024;
 const MAX_FILE_NAME: usize = 255;
 /// Room for a few files at their largest, as base64.
-const MAX_BODY: usize = 16 * 1024 * 1024;
+pub const MAX_BODY: usize = 16 * 1024 * 1024;
 
 static NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[a-z0-9]+(-[a-z0-9]+)*$").expect("the name pattern is valid"));
@@ -46,7 +46,7 @@ pub fn router() -> Router<AppState> {
 }
 
 #[derive(Serialize)]
-struct EntryView {
+pub struct EntryView {
     id: String,
     name: String,
     shared: bool,
@@ -59,7 +59,7 @@ struct EntryView {
 }
 
 #[derive(Serialize)]
-struct FieldView {
+pub struct FieldView {
     id: String,
     name: String,
     kind: Kind,
@@ -78,32 +78,35 @@ struct FileView {
     size: usize,
 }
 
-fn view(entry: Entry, overridden: bool) -> EntryView {
+pub fn view(entry: Entry, overridden: bool) -> EntryView {
     EntryView {
         id: entry.id,
         name: entry.name,
         shared: entry.owner.is_none(),
         overridden,
         description: entry.body.description,
-        fields: entry
-            .body
-            .fields
-            .into_iter()
-            .map(|field| FieldView {
-                value: field.value.filter(|_| field.kind == Kind::Text),
-                file: field.file.map(|file| FileView {
-                    name: file.name,
-                    content_type: file.content_type,
-                    size: file.size,
-                }),
-                id: field.id,
-                name: field.name,
-                kind: field.kind,
-            })
-            .collect(),
+        fields: field_views(entry.body.fields),
         created_at: entry.created_at,
         updated_at: entry.updated_at,
     }
+}
+
+/// An entry's fields as the page lists them.
+pub fn field_views(fields: Vec<Field>) -> Vec<FieldView> {
+    fields
+        .into_iter()
+        .map(|field| FieldView {
+            value: field.value.filter(|_| field.kind == Kind::Text),
+            file: field.file.map(|file| FileView {
+                name: file.name,
+                content_type: file.content_type,
+                size: file.size,
+            }),
+            id: field.id,
+            name: field.name,
+            kind: field.kind,
+        })
+        .collect()
 }
 
 pub fn store(state: &AppState) -> Result<&Arc<Store>, ApiError> {
@@ -185,21 +188,26 @@ async fn field(
     );
     if let Some(file) = field.file {
         let content = store.file(&file).await?;
-        let disposition = format!("attachment; filename=\"{}\"", header_safe(&file.name));
-        return Ok((
-            [
-                (header::CONTENT_TYPE, file.content_type),
-                (header::CONTENT_DISPOSITION, disposition),
-            ],
-            content,
-        )
-            .into_response());
+        return Ok(download(file, content));
     }
     Ok(Json(json!({ "value": field.value.unwrap_or_default() })).into_response())
 }
 
+/// A file field's contents, as it was uploaded.
+pub fn download(file: FileInfo, content: Vec<u8>) -> Response {
+    let disposition = format!("attachment; filename=\"{}\"", header_safe(&file.name));
+    (
+        [
+            (header::CONTENT_TYPE, file.content_type),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        content,
+    )
+        .into_response()
+}
+
 /// A file name that fits in a quoted header value.
-pub fn header_safe(name: &str) -> String {
+fn header_safe(name: &str) -> String {
     name.chars()
         .map(|c| {
             let plain = (c.is_ascii_graphic() || c == ' ') && !matches!(c, '"' | '\\');
@@ -220,7 +228,7 @@ struct EntryInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FieldInput {
+pub struct FieldInput {
     /// The field it changes; without a value or file, its value is kept.
     #[serde(default)]
     id: Option<String>,
@@ -242,11 +250,24 @@ struct FileInput {
     content: String,
 }
 
-fn bad(message: impl Into<String>) -> ApiError {
+impl FieldInput {
+    /// A new secret field.
+    pub fn secret(name: String, value: String) -> Self {
+        Self {
+            id: None,
+            name,
+            kind: Kind::Secret,
+            value: Some(value),
+            file: None,
+        }
+    }
+}
+
+pub fn bad(message: impl Into<String>) -> ApiError {
     ApiError::BadRequest(message.into())
 }
 
-fn check_name(name: &str, what: &str) -> Result<(), ApiError> {
+pub fn check_name(name: &str, what: &str) -> Result<(), ApiError> {
     if name.len() > MAX_NAME || !NAME.is_match(name) {
         return Err(bad(format!(
             "{what} must be lowercase letters, digits and single hyphens, at most {MAX_NAME}: {name:?}"
@@ -259,54 +280,7 @@ impl EntryInput {
     fn check(self) -> Result<Draft, ApiError> {
         let name = self.name.trim().to_owned();
         check_name(&name, "a name")?;
-        let description = self.description.trim().to_owned();
-        if description.chars().count() > MAX_DESCRIPTION {
-            return Err(bad(format!(
-                "the description is longer than {MAX_DESCRIPTION} characters"
-            )));
-        }
-        if self.fields.is_empty() || self.fields.len() > MAX_FIELDS {
-            return Err(bad(format!("an entry has 1 to {MAX_FIELDS} fields")));
-        }
-        let mut names = HashSet::new();
-        let mut ids = HashSet::new();
-        let mut fields = Vec::with_capacity(self.fields.len());
-        for field in self.fields {
-            let name = field.name.trim().to_owned();
-            check_name(&name, "a field's name")?;
-            if !names.insert(name.clone()) {
-                return Err(bad(format!("there are two fields named {name}")));
-            }
-            if let Some(id) = &field.id
-                && !ids.insert(id.clone())
-            {
-                return Err(bad("two fields have the same id"));
-            }
-            let file = match (field.kind, field.value.is_some(), field.file) {
-                (Kind::File, false, Some(file)) => Some(file.check(&name)?),
-                (Kind::File, false, None) => None,
-                (Kind::File, true, _) => return Err(bad(format!("{name} is a file, not text"))),
-                (_, _, Some(_)) => return Err(bad(format!("{name} is text, not a file"))),
-                (_, _, None) => None,
-            };
-            if field
-                .value
-                .as_ref()
-                .is_some_and(|value| value.len() > MAX_VALUE)
-            {
-                return Err(bad(format!(
-                    "{name} is longer than {} KB",
-                    MAX_VALUE / 1024
-                )));
-            }
-            fields.push(DraftField {
-                id: field.id,
-                name,
-                kind: field.kind,
-                value: field.value,
-                file,
-            });
-        }
+        let (description, fields) = check_content(&self.description, self.fields)?;
         Ok(Draft {
             name,
             shared: self.shared,
@@ -314,6 +288,62 @@ impl EntryInput {
             fields,
         })
     }
+}
+
+/// Checks an entry's description and fields.
+pub fn check_content(
+    description: &str,
+    input: Vec<FieldInput>,
+) -> Result<(String, Vec<DraftField>), ApiError> {
+    let description = description.trim().to_owned();
+    if description.chars().count() > MAX_DESCRIPTION {
+        return Err(bad(format!(
+            "the description is longer than {MAX_DESCRIPTION} characters"
+        )));
+    }
+    if input.is_empty() || input.len() > MAX_FIELDS {
+        return Err(bad(format!("an entry has 1 to {MAX_FIELDS} fields")));
+    }
+    let mut names = HashSet::new();
+    let mut ids = HashSet::new();
+    let mut fields = Vec::with_capacity(input.len());
+    for field in input {
+        let name = field.name.trim().to_owned();
+        check_name(&name, "a field's name")?;
+        if !names.insert(name.clone()) {
+            return Err(bad(format!("there are two fields named {name}")));
+        }
+        if let Some(id) = &field.id
+            && !ids.insert(id.clone())
+        {
+            return Err(bad("two fields have the same id"));
+        }
+        let file = match (field.kind, field.value.is_some(), field.file) {
+            (Kind::File, false, Some(file)) => Some(file.check(&name)?),
+            (Kind::File, false, None) => None,
+            (Kind::File, true, _) => return Err(bad(format!("{name} is a file, not text"))),
+            (_, _, Some(_)) => return Err(bad(format!("{name} is text, not a file"))),
+            (_, _, None) => None,
+        };
+        if field
+            .value
+            .as_ref()
+            .is_some_and(|value| value.len() > MAX_VALUE)
+        {
+            return Err(bad(format!(
+                "{name} is longer than {} KB",
+                MAX_VALUE / 1024
+            )));
+        }
+        fields.push(DraftField {
+            id: field.id,
+            name,
+            kind: field.kind,
+            value: field.value,
+            file,
+        });
+    }
+    Ok((description, fields))
 }
 
 impl FileInput {
