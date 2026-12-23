@@ -1,5 +1,6 @@
 import { Button, Field, Input } from '@brxsys/ui-kit'
 import { useState, type FormEvent } from 'react'
+import { appUrl, open } from '../modals'
 import { useChatUi, useUiContext, useUiSize } from './useUi'
 
 type Params = { question: string; placeholder?: string }
@@ -8,7 +9,8 @@ type Answer = { text: string }
 /**
  * The UI `form` (`/ui/form`): a question of the agent's, as a block in its reply. What the user
  * sends becomes their next message, which the agent goes on from, so a form must never ask for a
- * secret. It takes one answer, and shows it from then on.
+ * secret. It takes one answer, and shows it from then on. The text can also come from a system modal,
+ * which a UI opens like any page.
  */
 export function FormUi() {
   const ui = useChatUi()
@@ -36,6 +38,13 @@ export function FormUi() {
     setSending(false)
   }
 
+  const write = async () => {
+    setRefused(null)
+    const outcome = await open(appUrl('modal'), { size: 'small', data: { question: params?.question } })
+    if (outcome.kind === 'error') setRefused(outcome.error)
+    if (outcome.kind === 'result') setText((outcome.result as Answer).text)
+  }
+
   return (
     <div ref={content} className="form-ui">
       {error !== null && <p role="alert">{error}</p>}
@@ -56,9 +65,12 @@ export function FormUi() {
               onChange={(event) => setText(event.target.value)}
             />
           </Field>
-          <Button type="submit" variant="primary" disabled={sending || !text.trim()}>
-            Send
-          </Button>
+          <div className="demo-row">
+            <Button type="submit" variant="primary" disabled={sending || !text.trim()}>
+              Send
+            </Button>
+            <Button onClick={() => void write()}>Write in a modal</Button>
+          </div>
         </form>
       )}
     </div>

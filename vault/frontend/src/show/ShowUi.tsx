@@ -2,7 +2,7 @@ import { getUi } from '@brxsys/client'
 import { LinkButton } from '@brxsys/ui-kit'
 import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError, errorMessage, type Entry, type ShownEntry } from '../api'
-import { EntryBlock } from './EntryBlock'
+import { EntryBlock, type Outcome } from './EntryBlock'
 import { ShownField } from './ShownField'
 import { useUiContext, useUiSize } from './useUi'
 
@@ -14,6 +14,8 @@ type State =
   /** It isn't in the vault, or not any more. */
   | { status: 'gone' }
   | { status: 'deleted' }
+  /** Kept under this name, but it couldn't be loaded to show it. */
+  | { status: 'kept'; name: string }
   | { status: 'shown'; entry: ShownEntry; kept?: boolean }
 
 /** The least time until an entry that should have expired is asked for again, in ms. */
@@ -76,6 +78,26 @@ export function ShowUi() {
   const content = useUiSize<HTMLDivElement>(ui, failed !== null || state.status !== 'loading', display)
   const onGone = useCallback(() => setState({ status: 'gone' }), [])
 
+  const onOutcome = async (entry: ShownEntry, outcome: Outcome) => {
+    if (outcome?.status === 'gone' || outcome?.status === 'deleted') return setState({ status: outcome.status })
+    if (outcome?.status === 'kept') {
+      const { id, name } = outcome
+      // By its id: the user may have a personal entry of the same name.
+      const kept = await api<Entry[]>('entries').then(
+        (entries) => entries.find((entry) => entry.id === id),
+        () => undefined,
+      )
+      if (!kept) return setState({ status: 'kept', name })
+      const { description, fields } = kept
+      const shown = { id, name, description, fields: fields.filter((one) => !field || one.name === field) }
+      return setState({ status: 'shown', kept: true, entry: shown })
+    }
+    // Dismissed, maybe while the call was on its way: then it's gone after all.
+    const next = await load()
+    if (next.status !== 'gone') return
+    setState((state) => (state.status === 'shown' && state.entry === entry ? next : state))
+  }
+
   if (!ui) return <p>The agent shows this page in its chat.</p>
   const temporary = name?.startsWith('tmp-') ?? false
 
@@ -98,6 +120,13 @@ export function ShowUi() {
       )
     }
     if (state.status === 'deleted') return <Note>Deleted from the vault</Note>
+    if (state.status === 'kept') {
+      return (
+        <Note>
+          Kept as <span className="bx-mono">{state.name}</span>, shared with everyone
+        </Note>
+      )
+    }
     if (state.status === 'gone') {
       if (display === 'inline') return <Note>{temporary ? 'expired or deleted' : 'not in the vault any more'}</Note>
       return (
@@ -120,14 +149,7 @@ export function ShowUi() {
           path={path}
           kept={kept}
           onGone={onGone}
-          onDeleted={() => setState({ status: 'deleted' })}
-          onKept={({ id, name, description, fields }: Entry) =>
-            setState({
-              status: 'shown',
-              kept: true,
-              entry: { id, name, description, fields: fields.filter((one) => !field || one.name === field) },
-            })
-          }
+          onOutcome={(outcome) => void onOutcome(entry, outcome)}
         />
       )
     }

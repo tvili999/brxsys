@@ -1,23 +1,25 @@
-import { Banner, Button, DescriptionList, Field, Input } from '@brxsys/ui-kit'
+import { Banner, Button, DescriptionList } from '@brxsys/ui-kit'
 import { Save, Trash2 } from '@brxsys/ui-kit/icons'
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { api, ApiError, errorMessage, type Entry, type ShownEntry } from '../api'
-import { IGNORED, LITERAL } from '../inputs'
+import { useEffect, useRef, useState } from 'react'
+import { errorMessage, type ShownEntry } from '../api'
+import { openPage, type ModalPages } from '../modal/open'
 import { formatExpiresIn } from '../time'
 import { ShownField } from './ShownField'
 
 const REFRESH_EVERY = 30_000
 
+/** How the modal for keeping or deleting the entry ended: null when the user dismissed it. */
+export type Outcome = ModalPages['keep' | 'delete']['result'] | null
+
 /**
- * An entry as a block in the agent's reply. A temporary one can be kept or deleted here; both ask in
- * the block itself, as the chat's frame is too small for a dialog.
+ * An entry as a block in the agent's reply. A temporary one can be kept or deleted: both in a system
+ * modal of their own, which makes the call.
  */
 export function EntryBlock({
   entry,
   path,
   kept,
-  onKept,
-  onDeleted,
+  onOutcome,
   onGone,
 }: {
   entry: ShownEntry
@@ -25,17 +27,13 @@ export function EntryBlock({
   path: string
   /** It was a temporary one, which the user just kept. */
   kept: boolean
-  onKept: (entry: Entry) => void
-  onDeleted: () => void
+  onOutcome: (outcome: Outcome) => void
   onGone: () => void
 }) {
   const [now, setNow] = useState(() => Date.now())
-  const [asking, setAsking] = useState<'keep' | 'delete' | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const keepButton = useRef<HTMLButtonElement>(null)
-  const deleteButton = useRef<HTMLButtonElement>(null)
+  /** A modal is open or about to: a double click mustn't open two. */
+  const asking = useRef(false)
 
   const expires = entry.expires_at
   useEffect(() => {
@@ -44,48 +42,17 @@ export function EntryBlock({
     return () => window.clearInterval(timer)
   }, [expires])
 
-  const ask = (what: 'keep' | 'delete') => {
-    setError(null)
-    setAsking(what)
-  }
-
-  const cancel = () => {
-    if (busy) return
-    const button = asking === 'keep' ? keepButton : deleteButton
-    setAsking(null)
-    // Back to where the keyboard was, once the button is there again.
-    window.setTimeout(() => button.current?.focus())
-  }
-
-  const send = async (action: () => Promise<void>) => {
-    if (busy) return
-    setBusy(true)
+  const ask = async (page: 'keep' | 'delete', button: HTMLElement) => {
+    if (asking.current) return
+    asking.current = true
     setError(null)
     try {
-      await action()
+      onOutcome(await openPage(page, { id: entry.id }, button))
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) onGone()
-      else setError(errorMessage(err))
+      setError(errorMessage(err))
     } finally {
-      setBusy(false)
+      asking.current = false
     }
-  }
-
-  const keep = (event: FormEvent) => {
-    event.preventDefault()
-    void send(async () => onKept(await api<Entry>(`${path}/keep`, { method: 'POST', body: { name: name.trim() } })))
-  }
-
-  const remove = () =>
-    void send(async () => {
-      await api(path, { method: 'DELETE' })
-      onDeleted()
-    })
-
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return
-    event.preventDefault()
-    cancel()
   }
 
   return (
@@ -112,63 +79,20 @@ export function EntryBlock({
           value: <ShownField key={field.id} path={path} field={field} display="block" onGone={onGone} />,
         }))}
       />
-      {expires && asking === null && (
+      {error !== null && <Banner title="Something went wrong">{error}</Banner>}
+      {expires && (
         <div className="show-actions">
-          <Button ref={keepButton} size="sm" icon={<Save />} onClick={() => ask('keep')}>
+          <Button size="sm" icon={<Save />} onClick={(event) => void ask('keep', event.currentTarget)}>
             Keep
           </Button>
           <Button
-            ref={deleteButton}
             size="sm"
             variant="soft-danger"
             icon={<Trash2 />}
-            onClick={() => ask('delete')}
+            onClick={(event) => void ask('delete', event.currentTarget)}
           >
             Delete now
           </Button>
-        </div>
-      )}
-      {asking === 'keep' && (
-        <form className="show-ask" autoComplete="off" {...IGNORED} onSubmit={keep} onKeyDown={onKeyDown}>
-          <Field
-            label="Keep it as"
-            hint="It becomes an ordinary secret everyone sees, and no longer expires. Lowercase letters, digits and dashes."
-            error={error ?? undefined}
-          >
-            <Input
-              mono
-              autoFocus
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="gitlab-login"
-              required
-              autoComplete="off"
-              {...LITERAL}
-              {...IGNORED}
-            />
-          </Field>
-          <div className="show-actions">
-            <Button size="sm" variant="primary" type="submit" loading={busy}>
-              Keep
-            </Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={cancel}>
-              Cancel
-            </Button>
-          </div>
-        </form>
-      )}
-      {asking === 'delete' && (
-        <div className="show-ask" role="group" aria-label="Delete it now?" onKeyDown={onKeyDown}>
-          {error && <Banner title="Couldn’t delete it">{error}</Banner>}
-          <span>Delete it now? Its values are gone for good.</span>
-          <div className="show-actions">
-            <Button size="sm" variant="danger" autoFocus loading={busy} onClick={remove}>
-              Delete now
-            </Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={cancel}>
-              Cancel
-            </Button>
-          </div>
         </div>
       )}
     </section>
