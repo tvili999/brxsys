@@ -1,3 +1,4 @@
+import { MODAL_FRAME_NAME } from '@brxsys/client'
 import { Banner, Button, cx, EmptyState, IconButton, Modal, Pill, useToast } from '@brxsys/ui-kit'
 import { Activity, Ellipsis, FolderPlus, LockKeyhole, PanelLeft, Plus, Settings, SquareKanban, Trash2, Workflow } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
@@ -53,6 +54,32 @@ function useRoute() {
     }
   }, [])
   return [route, navigate] as const
+}
+
+/** The board open last on the full page in this browser, opened again when the page opens without one. */
+const LAST_BOARD_KEY = 'kanban.last-board'
+
+/** Whether this page is shown in a shell modal (`openModal`), e.g. a task another package opens,
+ * rather than as the kanban's own page: only the full page remembers and reopens the last board. */
+const IN_MODAL = window.parent !== window && window.name.startsWith(MODAL_FRAME_NAME)
+
+function readLastBoard(): number | null {
+  try {
+    const text = localStorage.getItem(LAST_BOARD_KEY)
+    const id = Number(text)
+    return text && Number.isInteger(id) && id > 0 ? id : null
+  } catch {
+    return null
+  }
+}
+
+function writeLastBoard(id: number | null) {
+  try {
+    if (id === null) localStorage.removeItem(LAST_BOARD_KEY)
+    else localStorage.setItem(LAST_BOARD_KEY, String(id))
+  } catch {
+    // Only remembered for this visit.
+  }
 }
 
 const COLLAPSED_KEY = 'kanban.collapsed'
@@ -204,10 +231,29 @@ export default function App() {
     setAdding(null)
   }, [route.board, loadBoard])
 
-  // The first board, when none is chosen.
+  // The board open last time, when the page opens without one in the URL (a link's board wins). Read
+  // once: later on, a board that's gone gives way to the first one.
+  const [startBoard] = useState(() => (route.board === null && !IN_MODAL ? readLastBoard() : null))
+  const lastBoard = useRef(startBoard)
+
+  // When none is chosen, the one open last time if the tree still has it (checked there, so one
+  // that's gone never shows a "not found"), else the first board. Replacing the URL adds no history entry, so Back still
+  // leaves the page.
   useEffect(() => {
-    if (route.board === null && tree?.boards.length) navigate({ board: tree.boards[0].id, task: null }, true)
+    if (route.board !== null || !tree) return
+    const last = lastBoard.current
+    lastBoard.current = null
+    const next = tree.boards.find((b) => b.id === last) ?? tree.boards[0]
+    if (next) navigate({ board: next.id, task: null }, true)
+    // Gone, or no boards left: forgotten, so it isn't tried again.
+    else if (!IN_MODAL) writeLastBoard(null)
   }, [route.board, tree, navigate])
+
+  // The open board is opened again next time, also one from a link. Not in a modal: a task shown
+  // there isn't the user's open board.
+  useEffect(() => {
+    if (route.board !== null && !IN_MODAL) writeLastBoard(route.board)
+  }, [route.board])
 
   // Everyone's changes come back as events: reload what they touch.
   const anonymous = sessionState.status === 'anonymous'

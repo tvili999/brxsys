@@ -5,6 +5,7 @@
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use axum::{
@@ -15,6 +16,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{any, get},
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use brxsys_environment_provider_api::MAX_FILE_BYTES;
 use brxsys_tool_api::{Content, ToolCall, ToolOutput};
 use serde_json::{Value, json};
@@ -85,6 +87,7 @@ async fn setup(providers: &[(&str, &TestProvider)]) -> (Router, Arc<Registry>, P
     let registry = Arc::new(Registry::new(SystemApi::at(&url, "token")));
     let state = AppState {
         registry: Arc::clone(&registry),
+        shell_calls: Arc::default(),
     };
     (app(state, None), registry, packages)
 }
@@ -117,11 +120,16 @@ async fn request(
     )
 }
 
-/// Calls a tool as the agent, in session `s1`; the text, and whether it's an error.
-async fn tool(app: &Router, name: &str, input: Value) -> (String, bool) {
+/// Calls a tool as the agent, in session `s1`; its whole output.
+async fn output(app: &Router, name: &str, input: Value) -> ToolOutput {
+    output_in(app, "s1", name, input).await
+}
+
+/// Calls a tool as the agent, in the session; its whole output.
+async fn output_in(app: &Router, session: &str, name: &str, input: Value) -> ToolOutput {
     let call = ToolCall {
         input,
-        session: "s1".into(),
+        session: session.into(),
         user: Some(1),
     };
     let (status, body) = request(
@@ -133,7 +141,31 @@ async fn tool(app: &Router, name: &str, input: Value) -> (String, bool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let output: ToolOutput = serde_json::from_value(body).unwrap();
+    serde_json::from_value(body).unwrap()
+}
+
+/// Cancels a call as the agent does when it stops the run that waited for it, in the session.
+async fn cancel(app: &Router, session: &str, name: &str, input: Value) -> StatusCode {
+    let call = ToolCall {
+        input,
+        session: session.into(),
+        user: Some(1),
+    };
+    let (status, body) = request(
+        app,
+        "POST",
+        &format!("/ai/v1/tools/{name}/cancel"),
+        &[("x-brxsys-source-pkg", "agent")],
+        Some(serde_json::to_value(call).unwrap()),
+    )
+    .await;
+    assert!(status != StatusCode::NO_CONTENT || body.is_null(), "{body}");
+    status
+}
+
+/// Calls a tool as the agent, in session `s1`; the text, and whether it's an error.
+async fn tool(app: &Router, name: &str, input: Value) -> (String, bool) {
+    let output = output(app, name, input).await;
     let Content::Text { text } = &output.content[0] else {
         panic!("not text");
     };
@@ -317,6 +349,195 @@ async fn runs_shells_in_the_providers_environments() {
 }
 
 #[tokio::test]
+async fn a_cancelled_call_interrupts_its_command() {
+    let incus = TestProvider::new("Incus", &["dev"]);
+    let (app, _, _) = setup(&[("environment-incus", &incus)]).await;
+    // Commands run and are waited for as in a real shell.
+    incus.set_slow(Some(Duration::ZERO));
+    let run = |command: &str, shell: &str, timeout: u64| json!({ "environment": "dev", "command": command, "shell": shell, "timeout": timeout });
+    let text_in = |session: &'static str, name: &'static str, input: Value| {
+        let app = app.clone();
+        async move {
+            let output = output_in(&app, session, name, input).await;
+            let Content::Text { text } = &output.content[0] else {
+                panic!("not text");
+            };
+            text.clone()
+        }
+    };
+    // A call in session s1 that the test stops while it waits: its text, and whether it failed.
+    let waiting = |name: &'static str, input: Value| {
+        let app = app.clone();
+        tokio::spawn(async move { tool(&app, name, input).await })
+    };
+    let started = |session: &'static str, shell: &'static str| async move {
+        for _ in 0..300 {
+            let list = text_in(session, "list", json!({})).await;
+            if list.contains(&format!("{shell} (running)")) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{shell} in {session} didn't start");
+    };
+    let stopped = (
+        "the run was stopped before this call finished".to_owned(),
+        true,
+    );
+    let header = "[the last run was stopped while it waited for this shell; what the shell had \
+                  for it:]\n";
+    let idle = "[nothing is running in this shell]";
+    let wait = json!({ "environment": "dev", "timeout": 1 });
+
+    // A command of several lines: the rest doesn't run. A command in another shell, and one in
+    // another session's shell of the same name, go on.
+    ok(&app, "shell", run("sleep 100", "server", 1)).await;
+    text_in("s2", "shell", run("sleep 100", "main", 1)).await;
+    let long = run("echo started\nsleep 100\necho rest", "main", 60);
+    let call = waiting("shell", long.clone());
+    started("s1", "main").await;
+    assert_eq!(
+        cancel(&app, "s1", "shell", long).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(call.await.unwrap(), stopped);
+    let list = ok(&app, "list", json!({})).await;
+    assert!(
+        list.contains("shells: main (idle), server (running)"),
+        "{list}"
+    );
+    let list = text_in("s2", "list", json!({})).await;
+    assert!(list.contains("shells: main (running)"), "{list}");
+
+    // What it wrote until then comes with the session's next call of the shell, once.
+    assert_eq!(
+        ok(&app, "shell_wait", wait.clone()).await,
+        format!("{header}started\n^C\n[exit code 130]\n\n{idle}")
+    );
+    assert_eq!(ok(&app, "shell_wait", wait.clone()).await, idle);
+
+    // The same for waits and sends, and with a new command next.
+    ok(&app, "shell", run("sleep 100", "main", 1)).await;
+    let long_wait = json!({ "environment": "dev", "timeout": 60 });
+    let call = waiting("shell_wait", long_wait.clone());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        cancel(&app, "s1", "shell_wait", long_wait).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(call.await.unwrap(), stopped);
+    assert_eq!(
+        ok(&app, "shell", run("echo next", "main", 1)).await,
+        format!("{header}^C\n[exit code 130]\n\nnext\n[exit code 0]")
+    );
+    ok(&app, "shell", run("read", "main", 1)).await;
+    let send = json!({ "environment": "dev", "text": "y", "timeout": 60 });
+    let call = waiting("shell_send", send.clone());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        cancel(&app, "s1", "shell_send", send).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(call.await.unwrap(), stopped);
+    assert_eq!(
+        ok(&app, "shell_wait", wait.clone()).await,
+        format!("{header}^C\n[exit code 130]\n\n{idle}")
+    );
+
+    // A cancel that comes before the provider started the command: it's interrupted once it has.
+    incus.set_slow(Some(Duration::from_millis(300)));
+    let slow = run("echo slow\nsleep 100\necho rest", "main", 60);
+    let call = waiting("shell", slow.clone());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        cancel(&app, "s1", "shell", slow).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(call.await.unwrap(), stopped);
+    assert_eq!(
+        ok(&app, "shell_wait", wait.clone()).await,
+        format!("{header}slow\n^C\n[exit code 130]\n\n{idle}")
+    );
+    incus.set_slow(Some(Duration::ZERO));
+
+    // One that comes before its call: the call doesn't run, a later one does.
+    let early = run("echo early", "main", 60);
+    assert_eq!(
+        cancel(&app, "s1", "shell", early.clone()).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(tool(&app, "shell", early.clone()).await, stopped);
+    assert_eq!(ok(&app, "shell_wait", wait.clone()).await, idle);
+    assert_eq!(ok(&app, "shell", early).await, "early\n[exit code 0]");
+
+    // A command that ended already is left alone (no Ctrl-C, no report); so is a closed shell.
+    let done = run("echo done", "main", 1);
+    ok(&app, "shell", done.clone()).await;
+    assert_eq!(
+        cancel(&app, "s1", "shell", done).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(ok(&app, "shell_wait", wait.clone()).await, idle);
+    assert_eq!(
+        ok(&app, "shell", run("echo new", "main", 1)).await,
+        "new\n[exit code 0]"
+    );
+    let gone = json!({ "environment": "dev", "shell": "gone" });
+    assert_eq!(
+        cancel(&app, "s1", "shell_wait", gone).await,
+        StatusCode::NO_CONTENT
+    );
+
+    // A call cut off without a cancel (the agent restarting): the command goes on, and what the
+    // call would have got comes with the next one.
+    let cut = run("echo before\nsleep 100", "main", 1);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), tool(&app, "shell", cut))
+            .await
+            .is_err()
+    );
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(
+        ok(&app, "shell_wait", wait.clone()).await,
+        "[the last call of this shell was cut off before it answered; what the shell had for \
+         it:]\nbefore\n[still running after 1 s: environment_shell_wait waits for more, \
+         environment_shell_send gives it input or interrupts it]\n\n[still running after 1 s: \
+         environment_shell_wait waits for more, environment_shell_send gives it input or \
+         interrupts it]"
+    );
+    ok(&app, "shell_close", json!({ "environment": "dev" })).await;
+
+    // Other tools have nothing to cancel, bad input is only logged, unknown tools are 404s.
+    assert_eq!(
+        cancel(&app, "s1", "list", json!({})).await,
+        StatusCode::NO_CONTENT
+    );
+    let bad = json!({ "vm": "dev", "command": "ls" });
+    assert_eq!(
+        cancel(&app, "s1", "shell", bad).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        cancel(&app, "s1", "nope", json!({})).await,
+        StatusCode::NOT_FOUND
+    );
+    let (status, _) = request(
+        &app,
+        "POST",
+        "/ai/v1/tools/shell/cancel",
+        &[],
+        Some(json!({ "input": {}, "session": "s1" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // The background command and the other session's are still running.
+    let list = ok(&app, "list", json!({})).await;
+    assert!(list.contains("server (running)"), "{list}");
+    let list = text_in("s2", "list", json!({})).await;
+    assert!(list.contains("shells: main (running)"), "{list}");
+}
+
+#[tokio::test]
 async fn reads_writes_and_edits_files() {
     let incus = TestProvider::new("Incus", &["dev"]);
     let (app, _, _) = setup(&[("environment-incus", &incus)]).await;
@@ -393,6 +614,90 @@ async fn reads_writes_and_edits_files() {
 }
 
 #[tokio::test]
+async fn reads_images_as_images() {
+    let incus = TestProvider::new("Incus", &["dev"]);
+    let (app, _, _) = setup(&[("environment-incus", &incus)]).await;
+    let at = |path: &str| json!({ "environment": "dev", "path": path });
+
+    let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x03\x20\0\0\x02\x58\x08\x06\0\0\0";
+    let jpeg: &[u8] = b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0\
+                        \xff\xff\xc0\0\x11\x08\x02\x80\x01\xe0\x03\x01\x22\0";
+    let gif: &[u8] = b"GIF89a\x10\0\x20\0\xf7\0\0";
+    let webp: &[u8] = b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0\x30\x01\0\x9d\x01\x2a\x40\x01\xf0\0";
+    // By the content, not the name: the GIF is called .txt.
+    let images = [
+        (
+            "/root/shot.png",
+            png,
+            "image/png",
+            "PNG image, 800x600 pixels, 29 B",
+        ),
+        (
+            "/root/photo.jpg",
+            jpeg,
+            "image/jpeg",
+            "JPEG image, 480x640 pixels, 34 B",
+        ),
+        (
+            "/root/notes.txt",
+            gif,
+            "image/gif",
+            "GIF image, 16x32 pixels, 13 B",
+        ),
+        (
+            "/root/pic.webp",
+            webp,
+            "image/webp",
+            "WEBP image, 320x240 pixels, 30 B",
+        ),
+    ];
+    for (path, bytes, mime_type, what) in images {
+        incus.put_file("dev", path, bytes);
+        // Offset and limit don't apply to an image.
+        let input = json!({ "environment": "dev", "path": path, "offset": 5, "limit": 1 });
+        for input in [at(path), input] {
+            let output = output(&app, "read_file", input).await;
+            assert!(!output.is_error, "{path}");
+            assert_eq!(
+                output.content,
+                [
+                    Content::Text {
+                        text: format!("{path}: {what}")
+                    },
+                    Content::image(mime_type, STANDARD.encode(bytes)),
+                ]
+            );
+        }
+    }
+
+    // Named like an image, but text: read as text.
+    incus.put_file("dev", "/root/fake.png", b"not a png\n");
+    assert_eq!(
+        ok(&app, "read_file", at("/root/fake.png")).await,
+        "     1\tnot a png\n"
+    );
+    // Other binary files are refused, as are images over the limit.
+    incus.put_file("dev", "/root/a.bin", b"\0\x01\x02");
+    assert_eq!(
+        fails(&app, "read_file", at("/root/a.bin")).await,
+        "/root/a.bin is a binary file (3 bytes)"
+    );
+    let mut big = png.to_vec();
+    big.resize(MAX_FILE_BYTES as usize + 1, 0);
+    incus.put_file("dev", "/root/big.png", &big);
+    assert!(
+        fails(&app, "read_file", at("/root/big.png"))
+            .await
+            .contains("is too big")
+    );
+    // edit_file still refuses an image.
+    let edit = json!({ "environment": "dev", "path": "/root/notes.txt", "old_text": "GIF", "new_text": "PNG" });
+    let error = fails(&app, "edit_file", edit).await;
+    assert!(error.contains("binary file"), "{error}");
+    assert_eq!(incus.file("dev", "/root/notes.txt").unwrap(), gif);
+}
+
+#[tokio::test]
 async fn routes_names_to_their_provider_and_shows_whats_unavailable() {
     let a = TestProvider::new("A", &["shared", "alpha"]);
     let b = TestProvider::new("B", &["shared", "beta"]);
@@ -433,6 +738,15 @@ async fn routes_names_to_their_provider_and_shows_whats_unavailable() {
             .contains("A (a) has an environment called shared")
     );
     assert_eq!(snapshot["providers"][0]["create_url"], "/create");
+    assert!(snapshot["environments"][0].get("screen_url").is_none());
+
+    // An environment with a screen: its screen page is passed on, for other packages to embed.
+    c.set_desktop("gamma", true);
+    registry.refresh().await;
+    let (_, snapshot) = request(&app, "GET", "/api/environments", &user, None).await;
+    let gamma = &snapshot["environments"][2];
+    assert_eq!(gamma["capabilities"]["desktop"], true);
+    assert_eq!(gamma["screen_url"], "/environments/gamma/screen-only");
     let for_user = [("x-brxsys-user", "1"), ("x-brxsys-for-user", "1")];
     let (status, _) = request(&app, "GET", "/api/environments", &for_user, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);

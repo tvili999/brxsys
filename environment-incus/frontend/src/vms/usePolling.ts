@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ApiError, errorMessage } from '../api'
 
 /** Loads `load` now and every `intervalMs`, so changes in the background (a VM booting) show up.
- * `missing` is set when it answers 404. */
+ * `missing` is set while it answers 404. */
 export function usePolling<T>(load: () => Promise<T>, intervalMs: number) {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -18,6 +18,8 @@ export function usePolling<T>(load: () => Promise<T>, intervalMs: number) {
         if (cancelled) return
         setData(next)
         setError(null)
+        // It's there (again), e.g. made after a page waiting for it was opened.
+        setMissing(false)
       } catch (err) {
         if (cancelled) return
         if (err instanceof ApiError && err.status === 404) setMissing(true)

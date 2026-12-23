@@ -9,13 +9,14 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react'
+import { useBackToClose } from '../backStack'
 import { cx } from '../cx'
 import { toneClass, type Tone } from '../tone'
 import { IconCircle } from './Badges'
 
 export type ModalProps = {
   open: boolean
-  /** Called on Escape, a backdrop click or a close button; the parent decides whether to close. */
+  /** Called on Escape, a backdrop click, a close button or Back; the parent decides whether to close. */
   onClose: () => void
   title: ReactNode
   description?: ReactNode
@@ -28,7 +29,8 @@ export type ModalProps = {
   className?: string
 }
 
-/** A confirmation dialog on top of the page. Built on <dialog>, so focus and Escape come from the browser. */
+/** A confirmation dialog on top of the page. Built on <dialog>, so focus and Escape come from the browser.
+ * While open it has a history entry of its own, so Back closes it rather than leaving the page. */
 export function Modal({
   open,
   onClose,
@@ -41,6 +43,7 @@ export function Modal({
   className,
 }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null)
+  useBackToClose(open, onClose)
 
   useEffect(() => {
     const dialog = ref.current

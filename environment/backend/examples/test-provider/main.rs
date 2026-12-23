@@ -1,6 +1,7 @@
 //! Serves the test provider (see `provider.rs`), to try the core against without a real one:
 //! `cargo run --example test-provider`, then make it a package or a dev tunnel with the label
-//! `brxsys.environment-provider: "1"`. It starts with one environment, `test-1`.
+//! `brxsys.environment-provider: "1"`. It starts with two environments: `test-1`, and
+//! `test-desktop` with a (pretend) screen.
 //!
 //! LISTEN_ADDR is where it listens (`0.0.0.0:8081` by default). With ENVIRONMENT_CORE_URL (the
 //! core's names endpoint, e.g. `http://system/pkg/environment/env/v1/names`) and BRXSYS_TOKEN set,
@@ -32,7 +33,8 @@ async fn main() {
             .ok()
             .filter(|value: &String| !value.is_empty())
     };
-    let mut provider = provider::TestProvider::new("Test", &["test-1"]);
+    let mut provider = provider::TestProvider::new("Test", &["test-1", "test-desktop"]);
+    provider.set_desktop("test-desktop", true);
     if let Some((url, token)) = var("ENVIRONMENT_CORE_URL").zip(var("BRXSYS_TOKEN")) {
         provider = provider.with_core(&url, &token);
     }

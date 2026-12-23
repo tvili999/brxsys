@@ -253,6 +253,10 @@ export type Settings = {
   max_subagents: number
   /** How many days a session that isn't saved is kept without activity: 1 to 90. */
   temporary_session_days: number
+  /** The model new sessions start with, for everyone; null for none (they start with the model used
+   * last). Kept while no provider offers it, and skipped meanwhile. Its effort is null for the
+   * model's default. */
+  default_model: ModelChoice | null
 }
 
 /** A request the backend refused, with its HTTP status (404: what it names is gone). */

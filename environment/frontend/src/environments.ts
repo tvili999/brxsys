@@ -45,6 +45,9 @@ export type Environment = {
   capabilities: Capabilities
   /** Its detail iframe's path in the provider's package. */
   detail_url: string
+  /** A page in the provider's package with only its screen, for other packages to embed; only
+   * with a desktop. */
+  screen_url?: string
   /** Set when another provider has the name: this one isn't used, with why. */
   conflict?: string
 }

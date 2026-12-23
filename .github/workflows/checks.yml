@@ -1,0 +1,76 @@
+# Tests, lint and type checks of every project, on each pull request and on main. The `checks` job
+# is the one main's protection requires. It needs no secrets, so it's safe for forks' pull requests.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  crates:
+    runs-on: ubuntu-latest
+    outputs:
+      crates: ${{ steps.crates.outputs.crates }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: crates
+        run: echo "crates=$(scripts/check.sh crates)" >> "$GITHUB_OUTPUT"
+
+  rust:
+    name: rust (${{ matrix.crate }})
+    needs: crates
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJSON(needs.crates.outputs.crates) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The version the release images build with.
+      - run: |
+          version=$(sed -n 's/^ARG RUST_VERSION=//p' system/.docker/Dockerfile | head -1)
+          rustup toolchain install "$version" --profile minimal --component clippy
+          rustup default "$version"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ${{ matrix.crate }}/target
+          key: rust-${{ matrix.crate }}-${{ hashFiles('system/.docker/Dockerfile', format('{0}/Cargo.lock', matrix.crate)) }}
+          restore-keys: rust-${{ matrix.crate }}-
+      - run: scripts/check.sh rust "$CRATE"
+        env:
+          CRATE: ${{ matrix.crate }}
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable
+      - run: scripts/check.sh frontend
+
+  checks:
+    needs: [crates, rust, frontend]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$RESULTS" = "success success success"
+        env:
+          RESULTS: ${{ needs.crates.result }} ${{ needs.rust.result }} ${{ needs.frontend.result }}

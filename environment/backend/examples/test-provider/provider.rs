@@ -1,7 +1,8 @@
 //! A provider for tests: environments that live in memory, with a pretend shell and file system.
-//! It implements the whole provider API (see `brxsys-environment-provider-api`) and the two
-//! iframes, so the core's tools and pages can be tried against it end to end. The core's unit tests
-//! use it in-process; `cargo run --example test-provider` serves it (see `main.rs`). Never shipped.
+//! It implements the whole provider API (see `brxsys-environment-provider-api`), the two iframes
+//! and a pretend screen page for environments with a desktop (`set_desktop`), so the core's tools
+//! and pages can be tried against it end to end. The core's unit tests use it in-process;
+//! `cargo run --example test-provider` serves it (see `main.rs`). Never shipped.
 //!
 //! The shell understands a few commands, one per line: `echo <text>`, `pwd`, `cd <dir>`,
 //! `cat <file>`, `exit <code>`, `true`, `false`, `sleep <secs>` (runs until interrupted), `read`
@@ -11,6 +12,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -42,10 +44,14 @@ pub struct TestProvider {
 struct Inner {
     environments: BTreeMap<String, Env>,
     shells: HashMap<ShellTarget, Shell>,
+    /// See [`TestProvider::set_slow`].
+    slow: Option<Duration>,
 }
 
 struct Env {
     running: bool,
+    /// Whether it has a (pretend) screen, with its screen page.
+    desktop: bool,
     /// Files by absolute path; directories are the paths' parents, plus those in `dirs`.
     files: BTreeMap<String, Vec<u8>>,
     dirs: BTreeSet<String>,
@@ -57,6 +63,7 @@ impl Env {
         files.insert("/etc/hostname".into(), b"test\n".to_vec());
         Self {
             running: true,
+            desktop: false,
             files,
             dirs: ["/root".to_owned(), "/tmp".to_owned()].into(),
         }
@@ -158,6 +165,20 @@ impl TestProvider {
         }
     }
 
+    /// Makes a shell's command start `start` after its call came, and a call that runs or waits
+    /// for one wait until it ends (or the call's timeout), as a real shell's do; `None` for
+    /// commands that start and answer at once.
+    pub fn set_slow(&self, start: Option<Duration>) {
+        self.inner.lock().unwrap().slow = start;
+    }
+
+    /// Gives it a screen (`capabilities.desktop`, with its `screen_url`), or takes it away.
+    pub fn set_desktop(&self, name: &str, desktop: bool) {
+        if let Some(env) = self.inner.lock().unwrap().environments.get_mut(name) {
+            env.desktop = desktop;
+        }
+    }
+
     pub fn file(&self, environment: &str, path: &str) -> Option<Vec<u8>> {
         let inner = self.inner.lock().unwrap();
         inner
@@ -166,6 +187,15 @@ impl TestProvider {
             .files
             .get(path)
             .cloned()
+    }
+
+    /// Puts a file with any bytes in an environment, e.g. an image, which `write_file`'s text
+    /// can't carry.
+    pub fn put_file(&self, environment: &str, path: &str, content: &[u8]) {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(env) = inner.environments.get_mut(environment) {
+            env.files.insert(path.into(), content.to_vec());
+        }
     }
 
     /// The provider API, and the iframes with the API they use (`api/`, for the signed-in user).
@@ -182,6 +212,7 @@ impl TestProvider {
             .route("/create", get(create_page))
             .route("/tokens.js", get(tokens_js))
             .route("/environments/{name}", get(detail_page))
+            .route("/environments/{name}/screen-only", get(screen_page))
             .route("/api/environments", post(create))
             .route("/api/environments/{name}", delete(remove))
             .route("/api/environments/{name}/state", post(set_state))
@@ -244,11 +275,15 @@ async fn list(State(provider): State<TestProvider>, headers: HeaderMap) -> Answe
             ready: env.running,
             details: vec!["test".into(), format!("{} files", env.files.len())],
             capabilities: Capabilities {
+                desktop: env.desktop,
                 create_delete: true,
                 start_stop: true,
                 ..Capabilities::default()
             },
             detail_url: format!("/environments/{name}"),
+            screen_url: env
+                .desktop
+                .then(|| format!("/environments/{name}/screen-only")),
         })
         .collect();
     Ok(Json(EnvironmentList {
@@ -374,36 +409,65 @@ async fn shell_run(
     if !valid_shell_name(&call.target.shell) {
         return Err(refuse(StatusCode::BAD_REQUEST, "invalid shell name"));
     }
-    let mut guard = provider.inner.lock().unwrap();
-    let inner = &mut *guard;
-    running(inner, &call.target.environment)?;
-    let Inner {
-        environments,
-        shells,
-    } = inner;
-    let env = &environments[&call.target.environment];
-    let open = shells
-        .keys()
-        .filter(|target| target.session == call.target.session)
-        .count();
-    if !shells.contains_key(&call.target) && open >= MAX_SHELLS_PER_SESSION {
-        return Err(refuse(StatusCode::CONFLICT, "too many shells: close one"));
+    let slow = provider.inner.lock().unwrap().slow;
+    if let Some(start) = slow {
+        tokio::time::sleep(start).await;
     }
-    let shell = shells.entry(call.target.clone()).or_insert_with(|| Shell {
-        cwd: "/root".into(),
-        ..Shell::default()
-    });
-    if shell.running.is_some() {
-        return Err(refuse(
-            StatusCode::CONFLICT,
-            "a command is still running in this shell: wait for it, interrupt it, or use another \
-             shell",
-        ));
+    {
+        let mut guard = provider.inner.lock().unwrap();
+        let inner = &mut *guard;
+        running(inner, &call.target.environment)?;
+        let Inner {
+            environments,
+            shells,
+            ..
+        } = inner;
+        let env = &environments[&call.target.environment];
+        let open = shells
+            .keys()
+            .filter(|target| target.session == call.target.session)
+            .count();
+        if !shells.contains_key(&call.target) && open >= MAX_SHELLS_PER_SESSION {
+            return Err(refuse(StatusCode::CONFLICT, "too many shells: close one"));
+        }
+        let shell = shells.entry(call.target.clone()).or_insert_with(|| Shell {
+            cwd: "/root".into(),
+            ..Shell::default()
+        });
+        if shell.running.is_some() {
+            return Err(refuse(
+                StatusCode::CONFLICT,
+                "a command is still running in this shell: wait for it, interrupt it, or use \
+                 another shell",
+            ));
+        }
+        shell.output.clear();
+        shell.exit = None;
+        execute(env, shell, &call.command);
+        if slow.is_none() {
+            return Ok(Json(report(shell)));
+        }
     }
-    shell.output.clear();
-    shell.exit = None;
-    execute(env, shell, &call.command);
-    Ok(Json(report(shell)))
+    Ok(Json(
+        settle(&provider, &call.target, call.timeout_secs).await,
+    ))
+}
+
+/// The shell's report once its command ended, or after `timeout_secs` (for a slow provider).
+async fn settle(provider: &TestProvider, target: &ShellTarget, timeout_secs: u64) -> ShellReport {
+    let started = Instant::now();
+    loop {
+        {
+            let mut inner = provider.inner.lock().unwrap();
+            let Some(shell) = inner.shells.get_mut(target) else {
+                return ShellReport::default();
+            };
+            if shell.running.is_none() || started.elapsed() >= Duration::from_secs(timeout_secs) {
+                return report(shell);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 fn open_shell<'a>(inner: &'a mut Inner, target: &ShellTarget) -> Result<&'a mut Shell, Refusal> {
@@ -424,8 +488,17 @@ async fn shell_wait(
     Json(call): Json<ShellWait>,
 ) -> Answer<ShellReport> {
     package(&headers)?;
-    let mut inner = provider.inner.lock().unwrap();
-    Ok(Json(report(open_shell(&mut inner, &call.target)?)))
+    {
+        let mut inner = provider.inner.lock().unwrap();
+        let slow = inner.slow.is_some();
+        let shell = open_shell(&mut inner, &call.target)?;
+        if !slow || shell.running.is_none() {
+            return Ok(Json(report(shell)));
+        }
+    }
+    Ok(Json(
+        settle(&provider, &call.target, call.timeout_secs).await,
+    ))
 }
 
 async fn shell_send(
@@ -434,19 +507,27 @@ async fn shell_send(
     Json(call): Json<ShellSend>,
 ) -> Answer<ShellReport> {
     package(&headers)?;
-    let mut inner = provider.inner.lock().unwrap();
-    let shell = open_shell(&mut inner, &call.target)?;
-    if shell.running == Some("read") && call.text.ends_with('\n') {
-        shell.output.push_str(&call.text);
-        shell.running = None;
-        shell.exit = Some(0);
+    {
+        let mut inner = provider.inner.lock().unwrap();
+        let slow = inner.slow.is_some();
+        let shell = open_shell(&mut inner, &call.target)?;
+        if shell.running == Some("read") && call.text.ends_with('\n') {
+            shell.output.push_str(&call.text);
+            shell.running = None;
+            shell.exit = Some(0);
+        }
+        if call.interrupt && shell.running.is_some() {
+            shell.output.push_str("^C\n");
+            shell.running = None;
+            shell.exit = Some(130);
+        }
+        if !slow || shell.running.is_none() {
+            return Ok(Json(report(shell)));
+        }
     }
-    if call.interrupt && shell.running.is_some() {
-        shell.output.push_str("^C\n");
-        shell.running = None;
-        shell.exit = Some(130);
-    }
-    Ok(Json(report(shell)))
+    Ok(Json(
+        settle(&provider, &call.target, call.timeout_secs).await,
+    ))
 }
 
 async fn shell_close(
@@ -618,6 +699,10 @@ async fn create_page() -> Html<&'static str> {
 
 async fn detail_page() -> Html<&'static str> {
     Html(include_str!("detail.html"))
+}
+
+async fn screen_page() -> Html<&'static str> {
+    Html(include_str!("screen.html"))
 }
 
 async fn tokens_js() -> impl IntoResponse {
