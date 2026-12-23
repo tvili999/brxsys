@@ -32,8 +32,18 @@ desk windows                open windows: id, desktop, x, y, width, height, titl
 desk focus TITLE            bring the window whose title contains TITLE to the front
 E
 }
+# Stop with the command's usage unless there are at least $1 arguments, or unless all are numbers.
+need() { [ $(($# - 1)) -ge "$1" ] || { usage | grep "^desk $cmd " >&2; exit 2; }; }
+nums() { local a; for a; do [[ $a =~ ^-?[0-9]+$ ]] || { echo "not a number: $a" >&2; exit 2; }; done; }
 cmd=${1:-help}; shift || true
 cd /
+case "$cmd" in
+  click|double|move) need 2 "$@"; nums "$@" ;;
+  drag) need 4 "$@"; nums "$@" ;;
+  scroll) need 3 "$@"; nums "$1" "$2" ${4:+"$4"}
+    [[ $3 == up || $3 == down ]] || { echo "up or down, not $3" >&2; exit 2; } ;;
+  type|paste|key|open|focus) need 1 "$@" ;;
+esac
 case "$cmd" in
   shot) sleep 0.4; f=${1:-/tmp/shot.png}; d=$(as mktemp -d); as scrot -p "$d/s.png"; mv -f "$d/s.png" "$f"; rmdir "$d"; echo "$f" ;;
   click) as xdotool mousemove "$1" "$2" sleep 0.05 click "${3:-1}" ;;
@@ -44,10 +54,13 @@ case "$cmd" in
   # xdotool types a capital that isn't on the keyboard layout (Á) as a small letter: those are pasted.
   type) focused; if LC_ALL=C grep -q '[^ -~]' <<<"$1"; then paste "$1"; else as xdotool type --clearmodifiers --delay 25 -- "$1"; fi ;;
   paste) focused; paste "$1" ;;
-  key) focused; as xdotool key --clearmodifiers --delay 60 "$@" ;;
-  open) as setsid -f "$@" >/dev/null 2>&1 </dev/null ;;
+  # xdotool skips a key name it doesn't know with only a message, and exits 0.
+  key) focused; err=$(as xdotool key --clearmodifiers --delay 60 "$@" 2>&1 >/dev/null) || true
+    if [ -n "$err" ]; then sort -u <<<"$err" >&2; echo "key names are X keysyms: Return, ctrl+s, alt+F4, ..." >&2; exit 1; fi ;;
+  open) as sh -c 'command -v "$1"' sh "$1" >/dev/null || { echo "no such command: $1" >&2; exit 1; }
+    as setsid -f "$@" >/dev/null 2>&1 </dev/null ;;
   windows) as wmctrl -lG | tr -s ' ' ;;
-  focus) as wmctrl -a "$1" ;;
+  focus) as wmctrl -a "$1" || { echo "no window's title contains $1: desk windows lists them" >&2; exit 1; } ;;
   help|-h|--help) usage ;;
   *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;
 esac

@@ -1,10 +1,10 @@
 #!/opt/computer-use/venv/bin/python
 """The desktop's visible Chromium, over CDP. `web help` lists the commands."""
-import json, os, shlex, subprocess, sys, time, urllib.request
+import base64, json, os, re, shlex, signal, socket, subprocess, sys, time, urllib.parse, urllib.request
 
 HELP = """web open URL          go to URL in the active tab (starts Chromium if needed)
 web new [URL]         a new tab
-web tabs              the tabs; * is the active one
+web tabs              the tabs; * is the active one (the one the window shows)
 web tab N             switch to tab N
 web close [N]         close a tab
 web snap              title, URL, text and elements with refs (e1, e2, ...)
@@ -13,12 +13,18 @@ web click REF         click an element
 web fill REF TEXT     replace a field's content
 web select REF TEXT   choose an option by its label
 web press KEY [REF]   e.g. Enter, Tab, Control+a
-web js CODE           evaluate JavaScript, prints the result as JSON
+web js CODE           evaluate JavaScript, prints the result as JSON (stopped after 10 s)
 web shot [FILE]       screenshot of the page (default /tmp/page.png)
 web back              go back
 Several at once:      web do 'fill e1 "some text"' 'press Enter' snap"""
 CDP = "http://127.0.0.1:9222"
 DOWNLOADS = "/home/desktop/Downloads"
+ORDER = "/home/desktop/.cache/computer-use/tabs.json"
+# The arguments each command needs at least.
+NEED = {"open": 1, "new": 0, "tabs": 0, "tab": 1, "close": 0, "snap": 0, "text": 0, "click": 1,
+        "fill": 2, "select": 2, "press": 1, "js": 1, "shot": 0, "back": 0}
+USAGE = {line.split("  ")[0].split(" ", 2)[1]: line.split("  ")[0] for line in HELP.splitlines()[:14]}
+JS_TIMEOUT = 10
 
 SNAP = r"""(prefix) => {
   const out = []; let n = 0
@@ -48,6 +54,83 @@ SNAP = r"""(prefix) => {
   visit(document); return out }"""
 
 
+class Socket:
+    """Just enough of a WebSocket client to ask a tab over CDP whether it still answers."""
+
+    def __init__(self, url):
+        u = urllib.parse.urlparse(url)
+        self.s = socket.create_connection((u.hostname, u.port), timeout=3)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.s.sendall((f"GET {u.path} HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\n"
+                        f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        self.buf = b""
+        while b"\r\n\r\n" not in self.buf:
+            chunk = self.s.recv(4096)
+            if not chunk:
+                raise OSError("closed")
+            self.buf += chunk
+        head, self.buf = self.buf.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n")[0]:
+            raise OSError("no WebSocket")
+
+    def send(self, obj):
+        data, mask = json.dumps(obj).encode(), os.urandom(4)
+        n = len(data)
+        head = b"\x81" + (bytes([0x80 | n]) if n < 126 else bytes([0xFE]) + n.to_bytes(2, "big"))
+        self.s.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def frame(self):
+        while True:
+            if len(self.buf) >= 2:
+                n, at = self.buf[1] & 0x7F, 2
+                if n >= 126:
+                    at = 4 if n == 126 else 10
+                    n = int.from_bytes(self.buf[2:at], "big") if len(self.buf) >= at else None
+                if n is not None and len(self.buf) >= at + n:
+                    data, self.buf = self.buf[at:at + n], self.buf[at + n:]
+                    return data
+            chunk = self.s.recv(65536)
+            if not chunk:
+                raise OSError("closed")
+            self.buf += chunk
+
+    def answers(self, wait):
+        """Whether the tab evaluates `1` within wait seconds."""
+        self.send({"id": 1, "method": "Runtime.evaluate", "params": {"expression": "1"}})
+        end = time.time() + wait
+        while time.time() < end:
+            self.s.settimeout(max(0.01, end - time.time()))
+            try:
+                if json.loads(self.frame()).get("id") == 1:
+                    return True
+            except OSError:  # also the timeout
+                return False
+        return False
+
+
+def tabs_by_use():
+    """The tabs, the one used last first: Chromium sorts /json/list by the tabs' last activation."""
+    with urllib.request.urlopen(CDP + "/json/list", timeout=5) as r:
+        return [t for t in json.load(r) if t["type"] == "page"]
+
+
+def unstick():
+    """Closes the tabs that don't answer: a script on them runs forever, and then every CDP client
+    attaching to the browser waits on them. Even Runtime.terminateExecution and Page.crash queue
+    behind such a loop; closing the tab from the browser's side works at once."""
+    closed = []
+    for t in tabs_by_use():
+        try:
+            if Socket(t["webSocketDebuggerUrl"]).answers(3):
+                continue
+        except (OSError, KeyError):
+            continue
+        urllib.request.urlopen(f"{CDP}/json/close/{t['id']}", timeout=5).read()
+        closed.append(t["url"])
+        print(f"closed the tab {t['url']}: it didn't answer (a script on it runs forever)", flush=True)
+    return closed
+
+
 def up():
     try:
         urllib.request.urlopen(CDP + "/json/version", timeout=2).read()
@@ -67,14 +150,64 @@ def start():
     sys.exit("Chromium didn't answer on port 9222. One opened before the setup has no port: close it and try again.")
 
 
+IDS = {}
+
+
+def pages(ctx):
+    """The tabs in the same order in every call, so web tab N means the same tab later: Playwright
+    lists them in another order each time. The order they were first seen in is kept in a file."""
+    for page in ctx.pages:
+        if page not in IDS:
+            session = ctx.new_cdp_session(page)
+            try:
+                IDS[page] = session.send("Target.getTargetInfo")["targetInfo"]["targetId"]
+            except Exception:
+                continue
+            finally:
+                session.detach()
+    live = {IDS[p]: p for p in ctx.pages if p in IDS}
+    try:
+        with open(ORDER) as f:
+            known = json.load(f)
+    except (OSError, ValueError):
+        known = []
+    order = [i for i in known if i in live] + [i for i in live if i not in known]
+    if order != known:
+        os.makedirs(os.path.dirname(ORDER), exist_ok=True)
+        with open(ORDER + ".new", "w") as f:
+            json.dump(order, f)
+        os.replace(ORDER + ".new", ORDER)
+    return [live[i] for i in order]
+
+
 def active(ctx):
-    for page in reversed(ctx.pages):
-        try:
-            if page.evaluate("document.visibilityState") == "visible":
-                return page
-        except Exception:
-            pass
-    return ctx.pages[-1] if ctx.pages else ctx.new_page()
+    """The tab the window shows: Playwright reports every tab as visible, so ask Chromium."""
+    if not ctx.pages:
+        return ctx.new_page()
+    pages(ctx)
+    by_id = {IDS[p]: p for p in ctx.pages if p in IDS}
+    for t in tabs_by_use():
+        if t["id"] in by_id:
+            return by_id[t["id"]]
+    return ctx.pages[-1]
+
+
+def tab(ctx, n):
+    tabs = pages(ctx)
+    if not n.isdigit() or not 1 <= int(n) <= len(tabs):
+        sys.exit(f"no tab {n}: there are {len(tabs)}, see web tabs")
+    return tabs[int(n) - 1]
+
+
+def address(url):
+    if re.match(r"(?i)javascript:", url):
+        sys.exit("for JavaScript use web js CODE")
+    if re.match(r"[a-zA-Z][\w+.-]*://", url) or re.match(r"(?i)(about|data|file|chrome|view-source|blob):", url):
+        return url
+    # host:port, localhost and IP addresses are mostly plain HTTP.
+    if re.match(r"(localhost|[\d.]+|\[[\da-fA-F:]+\]|[\w.-]+:\d+)(:\d+)?([/?#]|$)", url):
+        return "http://" + url
+    return "https://" + url
 
 
 def cut(text, limit=12000):
@@ -110,27 +243,80 @@ def snap(page):
     print("\n## Elements\n" + cut("\n".join(lines), 7000))
 
 
+JSON_OF = """function () {
+  const seen = new WeakSet()
+  return JSON.stringify(this, (k, v) => {
+    if (v instanceof Node) return (v.outerHTML || v.textContent || '').slice(0, 300)
+    if (typeof v === 'bigint') return v.toString()
+    if (typeof v === 'object' && v !== null) { if (seen.has(v)) return '[cycle]'; seen.add(v) }
+    return v
+  })
+}"""
+
+
+def js(ctx, page, code):
+    from playwright.sync_api import Error
+    """Like page.evaluate (a function is called), but over CDP with a timeout, which stops a
+    script that runs forever instead of hanging the tab and every later web call."""
+    session = ctx.new_cdp_session(page)
+
+    def check(r):
+        if "exceptionDetails" in r:
+            d = r["exceptionDetails"]
+            text = d.get("exception", {}).get("description") or d.get("text", "")
+            if "terminated" in text.lower():
+                sys.exit(f"the script ran longer than {JS_TIMEOUT} s and was stopped")
+            sys.exit("JavaScript error: " + text[:800])
+        return r["result"]
+
+    def evaluate(expression):
+        try:
+            return check(session.send("Runtime.evaluate", {
+                "expression": expression, "awaitPromise": True, "userGesture": True,
+                "timeout": JS_TIMEOUT * 1000}))
+        except Error as err:
+            if "Internal error" in str(err):  # how Chromium answers when the timeout stopped it
+                sys.exit(f"the script ran longer than {JS_TIMEOUT} s and was stopped")
+            raise
+
+    result = evaluate(code)
+    if result.get("type") == "function":
+        session.send("Runtime.callFunctionOn", {"objectId": result["objectId"],
+                                                "functionDeclaration": "function () { globalThis.__cuCall = this }"})
+        result = evaluate("(() => { const f = globalThis.__cuCall; delete globalThis.__cuCall; return f() })()")
+    if "unserializableValue" in result:
+        return result["unserializableValue"]
+    if "objectId" in result:
+        text = check(session.send("Runtime.callFunctionOn", {
+            "objectId": result["objectId"], "functionDeclaration": JSON_OF, "returnByValue": True})).get("value")
+        return json.loads(text) if text is not None else result.get("description")
+    return result.get("value")
+
+
 def run(ctx, page, args):
     cmd, rest = args[0], args[1:]
     if cmd == "open":
-        url = rest[0] if "://" in rest[0] or rest[0].startswith(("about:", "data:")) else "https://" + rest[0]
-        page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        page.goto(address(rest[0]), wait_until="domcontentloaded", timeout=45000)
         settle(page); print(page.title(), page.url)
     elif cmd == "new":
         page = ctx.new_page(); page.bring_to_front()
         if rest:
             return run(ctx, page, ["open", rest[0]])
     elif cmd == "tabs":
-        for i, p in enumerate(ctx.pages, 1):
+        for i, p in enumerate(pages(ctx), 1):
             print("*" if p == page else " ", i, p.title(), p.url)
     elif cmd == "tab":
-        page = ctx.pages[int(rest[0]) - 1]; page.bring_to_front(); print(page.title(), page.url)
+        page = tab(ctx, rest[0]); page.bring_to_front(); print(page.title(), page.url)
     elif cmd == "close":
-        (ctx.pages[int(rest[0]) - 1] if rest else page).close(); page = active(ctx)
+        gone = tab(ctx, rest[0]) if rest else page
+        if len(ctx.pages) == 1:  # Chromium would quit with its last tab
+            ctx.new_page()
+        gone.close()
+        page = active(ctx); page.bring_to_front(); print(page.title(), page.url)
     elif cmd == "snap":
         snap(page)
     elif cmd == "text":
-        print(cut(page.evaluate("document.body.innerText"), 30000))
+        print(cut(page.evaluate("document.body ? document.body.innerText : ''"), 30000))
     elif cmd == "click":
         before = len(ctx.pages)
         find(page, rest[0]).click(timeout=8000)
@@ -146,15 +332,40 @@ def run(ctx, page, args):
         find(page, rest[1]).press(rest[0]) if len(rest) > 1 else page.keyboard.press(rest[0])
         page.wait_for_timeout(300); settle(page); print(page.title(), page.url)
     elif cmd == "js":
-        print(cut(json.dumps(page.evaluate(rest[0]), ensure_ascii=False, indent=1, default=str)))
+        print(cut(json.dumps(js(ctx, page, rest[0]), ensure_ascii=False, indent=1, default=str)))
     elif cmd == "shot":
         file = rest[0] if rest else "/tmp/page.png"
         page.screenshot(path=file); print(file)
     elif cmd == "back":
         page.go_back(wait_until="domcontentloaded"); print(page.title(), page.url)
-    else:
-        sys.exit(f"unknown command: {cmd}\n{HELP}")
     return page
+
+
+STEP = ["connecting", 40, 0.0]  # what web does, how long it may take, since when
+CHECK = 15
+
+
+def stuck(signum, frame):
+    """Every 15 s of a step: a step that waits on a tab that doesn't answer (a script on it runs
+    forever) would wait for good, so close such tabs and stop. A step over its time stops too."""
+    took = time.time() - STEP[2]
+    if unstick():
+        print(f"web: stopped {STEP[0]} after {took:.0f} s", flush=True)
+        os._exit(1)
+    if took >= STEP[1]:
+        print(f"web: {STEP[0]} didn't finish in {STEP[1]} s, though the tabs answer: try again, "
+              "or take a desk shot to see the screen", flush=True)
+        os._exit(1)
+    signal.alarm(min(CHECK, max(1, round(STEP[1] - took))))
+
+
+def connect(p):
+    try:
+        return p.chromium.connect_over_cdp(CDP, timeout=10000)
+    except Exception:
+        if not unstick():
+            sys.exit("Chromium doesn't answer on its CDP port: close it (pkill chromium), and web starts it again")
+        return p.chromium.connect_over_cdp(CDP, timeout=10000)
 
 
 def main():
@@ -162,7 +373,19 @@ def main():
     if not args or args[0] in ("help", "-h", "--help"):
         print(HELP)
         return
-    steps = [shlex.split(s) for s in args[1:]] if args[0] == "do" else [args]
+    steps = []
+    for step in args[1:] if args[0] == "do" else [" ".join(map(shlex.quote, args))]:
+        try:
+            words = shlex.split(step)
+        except ValueError as err:
+            sys.exit(f"can't read the step {step!r}: {err}")
+        if not words:
+            continue
+        if words[0] not in NEED:
+            sys.exit(f"unknown command: {words[0]}\n{HELP}")
+        if len(words) - 1 < NEED[words[0]]:
+            sys.exit(f"usage: {USAGE[words[0]]}")
+        steps.append(words)
     from playwright.sync_api import Error, sync_playwright
     start()
     # As the desktop's user from here: Chromium writes downloads into a directory this makes.
@@ -170,8 +393,11 @@ def main():
     if os.getuid() == 0:
         os.initgroups("desktop", 1000); os.setgid(1000); os.setuid(1000)
         os.environ["HOME"] = "/home/desktop"
+    signal.signal(signal.SIGALRM, stuck)
     with sync_playwright() as p:
-        ctx = p.chromium.connect_over_cdp(CDP).contexts[0]
+        STEP[2] = time.time()
+        signal.alarm(CHECK)
+        ctx = connect(p).contexts[0]
         downloads = []
 
         def dialog(d):
@@ -187,10 +413,17 @@ def main():
         page = active(ctx)
         try:
             for step in steps:
+                # open waits up to 45 s for the page, and 12 s more for it to settle.
+                STEP[:] = [shlex.join(step)[:80], JS_TIMEOUT + 20 if step[0] == "js" else 70, time.time()]
+                signal.alarm(CHECK)
                 page = run(ctx, page, step)
-        except (Error, IndexError, ValueError) as err:
-            sys.exit(f"{type(err).__name__}: {str(err)[:800]}")
+        except Error as err:
+            signal.alarm(0)
+            print(f"{type(err).__name__}: {str(err)[:800]}", file=sys.stderr, flush=True)
+            unstick()  # a click that started a script that runs forever times out so
+            sys.exit(1)
         finally:
+            signal.alarm(0)
             for d in downloads:
                 os.makedirs(DOWNLOADS, exist_ok=True)
                 path = os.path.join(DOWNLOADS, os.path.basename(d.suggested_filename))

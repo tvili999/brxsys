@@ -49,7 +49,10 @@ desk key ctrl+End; desk type 'Árvíztűrő'; desk key ctrl+s; desk shot
   sure of in one call: `web do` takes several, and a shell command can run several `desk`s.
 - Refs (`e6`, `f1e2` in a frame) come from the last `snap`: take a new one after the page changes.
 - Page alerts are dismissed and printed. Downloads started by `web click` go to
-  `/home/desktop/Downloads`. `web` acts on the active tab, which may be one the user chose.
+  `/home/desktop/Downloads`.
+- `web` acts on the tab the window shows: the last one switched to, by `web tab N`, `web new`, a
+  link that opened a tab, or the user clicking a tab. `web tabs` marks it with `*`; its numbers
+  stay the same between calls (new tabs at the end).
 - `desk` types into the window that has the keyboard: `desk focus TITLE` first, and wait for a new
   app's window. Shells are root; apps and files on the desktop belong to `desktop`.
 
@@ -66,6 +69,9 @@ desk key ctrl+End; desk type 'Árvíztűrő'; desk key ctrl+s; desk shot
 
 ## Pitfalls (handled by the scripts)
 
+- A page whose script runs forever blocks every CDP client. `web js` stops its script after 10 s,
+  and a `web` step waiting on a tab that doesn't answer closes that tab and says so (within about
+  15 s): open it again if it's needed, or tell the user.
 - xfwm4's compositing keeps the screen one update behind, so screenshots show the state before:
   `setup.sh` turns it off.
 - `xdotool` types capitals that aren't on the layout (Á) as small letters: `desk type` pastes
