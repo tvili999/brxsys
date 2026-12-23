@@ -44,6 +44,7 @@ import { SubagentPanel } from './SubagentPanel'
 import { isOver, liveState, type SubagentsInfo } from './subagentState'
 import { formatExpiry, useNow } from './time'
 import { NO_RESULTS, useSessionRun } from './useSessionRun'
+import { useUis } from './useUis'
 import './chat.css'
 
 const COLLAPSED_KEY = 'agent.collapsed-folders'
@@ -477,6 +478,15 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
     )
   }
 
+  // The packages' UIs in the session's replies. An answer is sent as the user's message: its run is
+  // followed, or it waits in the queue.
+  const uis = useUis(active, { updatedAt: activeSession?.updated_at, running: activeBusy }, async (id, ui, result) => {
+    const { sent } = await api.answerUi(id, ui, result)
+    if (sent) attach(id)
+    void refreshQueue(id)
+    void refreshSessions()
+  })
+
   // The session's model, or what it falls back to among the providers there are now.
   const choice =
     providers &&
@@ -838,6 +848,7 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
               onLoadOlder={loadOlder}
               pending={pending && pending.session === active ? pending : null}
               reply={activeRun?.running ? activeRun.reply : null}
+              replyKey={activeRun?.replyKey}
               runError={outdated ? null : (activeRun?.error ?? null)}
               running={activeRun?.running ?? false}
               compacting={!outdated && (activeRun?.compacting ?? false)}
@@ -855,6 +866,7 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
               reconnecting={!!activeRun?.reconnecting || unreachable}
               context={activeSession?.context ?? null}
               subagents={subagentsInfo}
+              uis={uis}
               providers={providers}
               readOnly={activeSession?.parent_id != null}
               footer={

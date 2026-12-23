@@ -24,6 +24,8 @@ export type Live = {
   compacting: boolean
   /** The reply until it's stored; each reply of the run in turn. */
   reply: ContentBlock[]
+  /** What the reply's parts are keyed by, also once it's stored (see `messageKey`). */
+  replyKey: string
   /** Why the last run failed. */
   error: string | null
   /** Why the run's last compaction by itself failed (the run went on without it). */
@@ -50,6 +52,7 @@ export const IDLE: Live = {
   running: false,
   compacting: false,
   reply: [],
+  replyKey: 'reply',
   error: null,
   compactError: null,
   approval: null,
@@ -58,6 +61,18 @@ export const IDLE: Live = {
   subagents: NO_SUBAGENTS,
   newest: 0,
   reconnecting: false,
+}
+
+/** The keys of the replies that came while this page followed them, by the id of their stored
+ * message: they keep it, so nothing in them starts over when they're stored (a UI's page would load
+ * again, and lose what the user typed in it). */
+const storedKeys = new Map<number, string>()
+let replies = 0
+const nextReplyKey = () => `r${++replies}`
+
+/** What a stored message's parts are keyed by. */
+export function messageKey(id: number): string {
+  return storedKeys.get(id) ?? `m${id}`
 }
 
 /** How long to wait before following a run again after its stream broke off, in ms: doubled after
@@ -346,7 +361,11 @@ export function useSessionRun(
         waits.current.add(key)
         if (!known && Date.now() >= link.catchUpUntil) heard.current.onWait?.(session, key)
       }
-      updateRun(session, () => ({ ...IDLE, running: true }))
+      let replyKey = nextReplyKey()
+      /** Something of the reply shown was heard: a run followed from its middle first tells the
+       * messages it stored before, which aren't that reply. */
+      let replyHeard = false
+      updateRun(session, () => ({ ...IDLE, running: true, replyKey }))
 
       /** The run's events, across the streams it's followed with. */
       async function* events(): AsyncGenerator<RunEvent> {
@@ -369,6 +388,7 @@ export function useSessionRun(
             // The run surely exists now: following it again is safe.
             link.resumable = true
             if (reconnected) {
+              replyHeard = false
               // The run tells the reply so far, its calls and what waits again, from where it is.
               updateRun(session, (run) => ({
                 ...run,
@@ -419,16 +439,26 @@ export function useSessionRun(
             updateRun(session, (run) => ({ ...run, compacting: false, compactError: event.error }))
           } else if (event.type === 'message') {
             newest = Math.max(newest, event.message.id)
+            if (event.message.role === 'assistant' && replyHeard) {
+              const { id } = event.message
+              const shown = shownMessages.current
+              if (shown?.session !== session || !shown.messages?.some((message) => message.id === id))
+                storedKeys.set(id, replyKey)
+              replyKey = nextReplyKey()
+              replyHeard = false
+            }
             append(session, event.message)
             if (event.message.role === 'assistant') {
               // The reply is stored: it shows as a message now.
-              updateRun(session, (run) => ({ ...run, reply: [] }))
+              const key = replyKey
+              updateRun(session, (run) => ({ ...run, reply: [], replyKey: key }))
             } else {
               // Stored results are in the messages now.
               updateRun(session, (run) => ({ ...run, results: NO_RESULTS, current: null }))
               if (!isToolResults(event.message)) heard.current.onUserMessage?.(session)
             }
           } else if (event.type === 'text' || event.type === 'thinking' || event.type === 'tool_use') {
+            replyHeard = true
             updateRun(session, (run) => ({ ...run, reply: addToReply(run.reply, event) }))
           } else if (event.type === 'approval') {
             waited(`${session}:call:${event.id}`)

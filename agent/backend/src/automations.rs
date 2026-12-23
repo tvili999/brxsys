@@ -27,7 +27,7 @@ use crate::{
     error::ApiError,
     folders,
     providers::Provider,
-    sessions::{self, ContextSize, ModelChoice},
+    sessions::{self, ContextSize, ModelChoice, Sender},
     settings, system,
     user::User,
 };
@@ -164,7 +164,7 @@ async fn start(
     let text = &body.text;
     let sent = if body.reply {
         let events =
-            sessions::start_turn(&state, user, session.id, text, Vec::new(), model.clone(), None)
+            sessions::start_turn(&state, user, session.id, text, Vec::new(), model.clone(), Sender::User)
                 .await;
         // The run goes on without anyone following it; its events are just let go.
         events.map(|events| drop(tokio::spawn(events.for_each(|_| async {}))))
@@ -268,7 +268,8 @@ struct Status {
     id: i64,
     /// Whether a reply is on the way.
     running: bool,
-    /// Whether its run waits for the user to approve a call.
+    /// Whether it waits for the user: its run for them to approve a call, or, while none goes on,
+    /// its last reply for them to answer a UI in it (see `uis.rs`).
     waiting: bool,
     /// How its last run ended: `round_limit`, `error`, `end_turn` or `stopped`; null while it has
     /// never run, and while a run goes on.
@@ -289,8 +290,7 @@ async fn status(
 ) -> Result<Json<Status>, ApiError> {
     let user = caller.acting_as(of.user)?;
     sessions::transcript(&state.db, user, id).await?;
-    let running = state.runs.is_running(id);
-    let waiting = state.runs.is_waiting(id);
+    let (running, waiting) = sessions::run_state(&state, id).await?;
     // A run's ending is kept before it's let go, so one that isn't running has it.
     let (last_end, last_error) = if running {
         (None, None)
@@ -368,7 +368,7 @@ async fn send(
         ));
     }
     let files = attachments::resolve(state.tools.api(), &body.files).await?;
-    let events = sessions::start_turn(&state, user, id, &body.text, files, model, Some(package))
+    let events = sessions::start_turn(&state, user, id, &body.text, files, model, Sender::Package(package))
         .await?;
     tokio::spawn(events.for_each(|_| async {}));
     tracing::info!(
@@ -443,8 +443,9 @@ pub(crate) mod tests {
     /// tools of those names, which never answer (see [`TOOL_CALLS`]); only `slow` takes a cancel
     /// (see [`CANCELLED`]). A line `describe` answers with what the last user message's
     /// blocks are. `edit` writes a file in the shared folder, and `edit badly` fails to edit one,
-    /// then they say `edited`; summarizing `which model`, it says the model it is. Its file store
-    /// has two files, [`DOCX`] and [`PNG`].
+    /// then they say `edited`; `say <text>` answers the text, and `ui <input>` calls
+    /// `ui_create` with that JSON (the package `showy` has UIs, `mute` doesn't list its own);
+    /// summarizing `which model`, it says the model it is. Its file store has two files, [`DOCX`] and [`PNG`].
     pub(crate) async fn fake_system() -> String {
         let fake = Router::new()
             .route(
@@ -478,6 +479,11 @@ pub(crate) mod tests {
                         json!([{ "name": "fake", "kind": "package" }])
                     } else if label.starts_with("brxsys.ai-tools=") {
                         json!([{ "name": "tooly", "kind": "package" }])
+                    } else if label.starts_with("brxsys.ai-ui=") {
+                        json!([
+                            { "name": "showy", "kind": "package" },
+                            { "name": "mute", "kind": "package" },
+                        ])
                     } else {
                         json!([])
                     })
@@ -505,6 +511,49 @@ pub(crate) mod tests {
                 post(|Json(call): Json<Value>| async move {
                     CANCELLED.lock().unwrap().push(("slow".into(), call));
                     StatusCode::NO_CONTENT
+                }),
+            )
+            .route(
+                "/pkg/showy/ai/v1/ui",
+                get(|| async {
+                    Json(json!([
+                        {
+                            "name": "value", "description": "Shows a value", "path": "/ui/value",
+                            "params": { "type": "object" }, "display": ["inline"],
+                        },
+                        {
+                            "name": "form", "description": "Asks something", "path": "/ui/form",
+                            "params": {
+                                "type": "object",
+                                "properties": { "question": { "type": "string" } },
+                                "required": ["question"],
+                            },
+                            "display": ["block"], "answers": true,
+                        },
+                        {
+                            "name": "away", "description": "", "path": "/../fake/",
+                            "params": {}, "display": ["block"],
+                        },
+                        {
+                            "name": "hidden", "description": "", "path": "/",
+                            "params": {}, "display": ["popup"],
+                        },
+                    ]))
+                }),
+            )
+            // Only `value` has a check: `form` answers 404.
+            .route(
+                "/pkg/showy/ai/v1/ui/value/check",
+                post(|Json(check): Json<Value>| async move {
+                    match check["params"]["name"].as_str() {
+                        Some("gone") => (
+                            StatusCode::BAD_REQUEST,
+                            Json(json!({ "error": "no value gone" })),
+                        )
+                            .into_response(),
+                        Some("broken") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+                        _ => StatusCode::NO_CONTENT.into_response(),
+                    }
                 }),
             )
             .route(
@@ -616,6 +665,19 @@ pub(crate) mod tests {
                         }
                         _ if last.starts_with("sleep ") && !summarizing => end("slept".into()),
                         "list tools" if !summarizing => end(tool_names()),
+                        _ if last.starts_with("say ") && !summarizing => {
+                            end(last["say ".len()..].to_owned())
+                        }
+                        _ if last.starts_with("ui ") && !summarizing && !answered_tools => vec![
+                            Event::ToolUse {
+                                id: format!("call-{}", request.messages.len()),
+                                name: "ui_create".into(),
+                                input: serde_json::from_str(&last["ui ".len()..]).unwrap(),
+                            },
+                            Event::Stop {
+                                reason: StopReason::ToolUse,
+                            },
+                        ],
                         // Whose session the system prompt says it is.
                         "whose" if !summarizing => end(
                             request

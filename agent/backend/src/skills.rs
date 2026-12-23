@@ -359,15 +359,7 @@ fn check_name(name: &str) -> Result<(), String> {
              what it's missing"
         ));
     }
-    let valid = !name.is_empty()
-        && name.len() <= MAX_NAME_LEN
-        && name.split('-').all(|part| {
-            !part.is_empty()
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        });
-    if valid {
+    if valid_name(name) {
         Ok(())
     } else {
         Err(format!(
@@ -375,6 +367,19 @@ fn check_name(name: &str) -> Result<(), String> {
              {MAX_NAME_LEN}"
         ))
     }
+}
+
+/// Lowercase letters, digits and single hyphens, at most [`MAX_NAME_LEN`]. Packages' UIs are named
+/// so too (see `uis.rs`).
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_LEN
+        && name.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        })
 }
 
 /// A path in a skill: relative, and staying in it.

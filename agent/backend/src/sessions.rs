@@ -23,6 +23,7 @@ use crate::{
     patch::Patch,
     providers::ServedBy,
     runs::{self, RunEvent},
+    uis,
     user::User,
 };
 
@@ -41,6 +42,9 @@ const WATCHDOG: &str = "watchdog";
 /// [`add_note`]), with the package's name. The model sees it, introduced as such, with the next
 /// message (see `runs::provider_messages`).
 pub const NOTE: &str = "note";
+/// The field that marks a text block as the user's answer of a UI (see `uis.rs`), with which one: its
+/// id and its name, as `{"id": 5, "ui": "<package>/<name>"}`. The model reads the answer in the text.
+const UI_ANSWER: &str = "ui_answer";
 /// What `last_end` holds while a run goes on.
 const RUNNING: &str = "running";
 
@@ -64,6 +68,8 @@ macro_rules! session_columns {
             "id, folder_id, title, provider, model, effort, approvals, created_at, updated_at, \
              context_used, context_window, parent_id, parent_call, last_end, last_error, \
              last_end_at, saved_at, phase, next_phase, \
+             EXISTS (SELECT 1 FROM uis WHERE uis.session_id = sessions.id AND uis.waiting) \
+             AS ui_waiting, \
              CASE WHEN saved_at IS NULL AND parent_id IS NULL THEN strftime('%Y-%m-%dT%H:%M:%fZ', ",
             last_active!(),
             ", '+' || (SELECT temporary_session_days FROM settings WHERE id = 1) || ' days') \
@@ -92,9 +98,13 @@ pub struct Session {
     /// Whether a reply is on the way.
     #[sqlx(skip)]
     running: bool,
-    /// Whether its run waits for the user to approve a call.
+    /// Whether it waits for the user: its run for them to approve a call, or its last reply for
+    /// them to answer a UI in it.
     #[sqlx(skip)]
     waiting: bool,
+    /// Whether its last reply has a UI the user hasn't answered: part of `waiting`.
+    #[serde(skip)]
+    ui_waiting: bool,
     /// For a subagent: the session that started it, and the id of the `agents_start` call that
     /// did.
     pub parent_id: Option<i64>,
@@ -115,6 +125,21 @@ pub struct Session {
     /// When a temporary session will be deleted if nothing happens in it; null for a saved one and
     /// for a subagent, which goes with its parent.
     expires_at: Option<String>,
+}
+
+impl Session {
+    /// With what only the runs know: whether it has one, and with that whether it waits.
+    fn with_run(mut self, runs: &runs::Runs) -> Self {
+        self.running = runs.is_running(self.id);
+        self.waiting = is_waiting(runs, self.id, self.running, self.ui_waiting);
+        self
+    }
+}
+
+/// Whether a session waits for the user: for an approval while it runs, for the answer of a UI
+/// (`ui_waiting`) while it doesn't.
+fn is_waiting(runs: &runs::Runs, id: i64, running: bool, ui_waiting: bool) -> bool {
+    if running { runs.is_waiting(id) } else { ui_waiting }
 }
 
 #[derive(Serialize, Deserialize, FromRow, Default, Clone, Debug, PartialEq)]
@@ -235,7 +260,7 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn list(user: User, State(state): State<AppState>) -> Result<Json<Vec<Session>>, ApiError> {
-    let mut sessions: Vec<Session> = sqlx::query_as(concat!(
+    let sessions: Vec<Session> = sqlx::query_as(concat!(
         "SELECT ",
         session_columns!(),
         " FROM sessions WHERE user_id = ? ORDER BY updated_at DESC, id DESC"
@@ -243,11 +268,8 @@ async fn list(user: User, State(state): State<AppState>) -> Result<Json<Vec<Sess
     .bind(user.0)
     .fetch_all(&state.db)
     .await?;
-    for session in &mut sessions {
-        session.running = state.runs.is_running(session.id);
-        session.waiting = state.runs.is_waiting(session.id);
-    }
-    Ok(Json(sessions))
+    let sessions = sessions.into_iter().map(|session| session.with_run(&state.runs));
+    Ok(Json(sessions.collect()))
 }
 
 #[derive(Deserialize)]
@@ -358,12 +380,7 @@ pub async fn insert_subagent(
 pub async fn get_owned(state: &AppState, user: User, id: i64) -> Result<Session, ApiError> {
     let mut conn = state.db.acquire().await?;
     ensure_owned(&mut *conn, user, id).await?;
-    let session = fetch(&mut *conn, id).await?;
-    Ok(Session {
-        running: state.runs.is_running(id),
-        waiting: state.runs.is_waiting(id),
-        ..session
-    })
+    Ok(fetch(&mut *conn, id).await?.with_run(&state.runs))
 }
 
 #[derive(Deserialize)]
@@ -450,11 +467,7 @@ async fn update(
     }
     let session = fetch(&mut *tx, id).await?;
     tx.commit().await?;
-    Ok(Json(Session {
-        running: state.runs.is_running(id),
-        waiting: state.runs.is_waiting(id),
-        ..session
-    }))
+    Ok(Json(session.with_run(&state.runs)))
 }
 
 async fn delete(
@@ -686,7 +699,7 @@ async fn send(
     check_message(&body.text, body.files.len())?;
     ensure_owned(&state.db, user, id).await?;
     let files = attachments::resolve(state.tools.api(), &body.files).await?;
-    let events = start_turn(&state, user, id, &body.text, files, body.model, None).await?;
+    let events = start_turn(&state, user, id, &body.text, files, body.model, Sender::User).await?;
     Ok(runs::sse(events).into_response())
 }
 
@@ -701,11 +714,21 @@ pub fn check_message(text: &str, files: usize) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// Who a message that starts a run is from, for how it's marked for the page. The model sees each as
+/// the user's.
+#[derive(Clone, Copy)]
+pub enum Sender<'a> {
+    User,
+    /// A package, by its name, on the user's behalf.
+    Package(&'a str),
+    /// The user, by answering the UI with this id and name (see `uis.rs`).
+    Ui { id: i64, name: &'a str },
+}
+
 /// Stores a message of the user's in their session and starts the run that answers it, with the
 /// model given (which the session keeps). `files` are the blocks of the files attached to it (see
 /// `attachments::resolve`), stored after the text. The run's events, as [`send`] describes them.
-/// `watchdog` names the package that sends it on the user's behalf, which marks the message as
-/// its for the page.
+/// `sender` marks the message for the page.
 pub async fn start_turn(
     state: &AppState,
     user: User,
@@ -713,7 +736,7 @@ pub async fn start_turn(
     text: &str,
     files: Vec<Value>,
     model: ModelChoice,
-    watchdog: Option<&str>,
+    sender: Sender<'_>,
 ) -> Result<impl futures_util::Stream<Item = runs::SseItem> + Send + use<>, ApiError> {
     check_message(text, files.len())?;
     let text = text.trim();
@@ -753,8 +776,10 @@ pub async fn start_turn(
     let mut content = Vec::new();
     if !text.is_empty() {
         let mut block = json!({ "type": "text", "text": text });
-        if let Some(package) = watchdog {
-            block[WATCHDOG] = json!(package);
+        match sender {
+            Sender::User => {}
+            Sender::Package(package) => block[WATCHDOG] = json!(package),
+            Sender::Ui { id, name } => block[UI_ANSWER] = json!({ "id": id, "ui": name }),
         }
         content.push(block);
     }
@@ -763,6 +788,9 @@ pub async fn start_turn(
         content.insert(0, approvals_note(&approvals));
     }
     let sent = insert_message(&mut *tx, id, "user", &Value::Array(content), None, None).await?;
+    // The user said something: what they were asked before can still be answered, but isn't waited
+    // for any more.
+    uis::stop_waiting(&mut *tx, id).await?;
     touch(&mut *tx, id, &sent.created_at).await?;
     tx.commit().await?;
     let messages = [earlier, vec![sent.clone()]].concat();
@@ -837,6 +865,14 @@ pub async fn model_of(db: &sqlx::SqlitePool, user: User, id: i64) -> Result<Mode
     let mut conn = db.acquire().await?;
     ensure_owned(&mut *conn, user, id).await?;
     Ok(fetch(&mut *conn, id).await?.model)
+}
+
+/// Whether the session has a run, and whether it waits for the user (see [`Session`]).
+pub async fn run_state(state: &AppState, id: i64) -> Result<(bool, bool), ApiError> {
+    // First: what a run leaves waiting is kept before it's let go.
+    let running = state.runs.is_running(id);
+    let ui_waiting = uis::is_waiting(&state.db, id).await?;
+    Ok((running, is_waiting(&state.runs, id, running, ui_waiting)))
 }
 
 /// How a session's last run ended: its name (see [`runs::Outcome::name`]) and the error's text. Both

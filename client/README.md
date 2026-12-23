@@ -105,6 +105,60 @@ The shell answers only frames it shows itself (the package page, and modals), wh
 their package, and takes the opener's package from the frame, never from the message. A modal's
 frame is named `brxsys-modal-<n>`, which is how `getModal()` knows it's in one.
 
+## UIs in the agent's chat
+
+A package with the label `"brxsys.ai-ui": "1"` has UIs the agent can show in its replies: pages of
+the package, in the middle of a sentence (`inline`) or on their own (`block`), which can take an
+answer from the user. `agent/tool-api` describes the list the package's backend serves; this is the
+page's side. `demo-app` has one of each kind, to start from.
+
+```ts
+import { getUi } from '@brxsys/client'
+
+const ui = getUi() // null when the page isn't shown in the chat
+if (ui) {
+  const { params, display, answered, answer } = await ui.context()
+  // Draw it, then tell its size, and again when that changes (a ResizeObserver).
+  const { width, height } = content.getBoundingClientRect()
+  ui.resize({ width, height })
+  // When the user is done: small JSON. It becomes their next message, which the agent reads.
+  await ui.answer({ choice: 'a' })
+}
+```
+
+- **Never put a secret in the parameters or the answer** (a password, a token, a key): both are
+  stored with the conversation, and the model reads them. Keep the secret in your package, and
+  answer with e.g. the name it's kept under.
+- The page runs as the signed-in user, like any page of the package: `session.fetch` works as
+  usual. The parameters come from a model, so treat them as a stranger's input: check them in the
+  package, and don't do anything on load that the user should decide.
+- **It shows once it tells its size** with `resize`; until then the link's text stands in its place.
+  A page that asks for its context but never tells a size shows after a moment at a default one, and
+  one that doesn't ask within 20 seconds counts as broken, until it does. A block takes its height
+  (at most 1200 px, then it scrolls) and is as wide as the reply, at most 560 px. An inline one
+  takes its width too, and is at most 48 px high: about 22 px fits the line. Measure the content,
+  not the page, which is as big as the chat made it.
+- `answer(result)` rejects when `result` isn't JSON, is over 10 KB as JSON, or was refused: a UI
+  takes **one answer**, and only when its listing has `answers`. The same page is shown again later
+  (a reload, another tab), so draw it done when `answered` is true, with `answer`. `onAnswered` tells
+  of an answer given while the page is open, its own too.
+- Make the background of `html` and `body` transparent, so the reply shows through, and don't take
+  the focus on load: the user may be writing. Leave a few px around fields for their focus ring,
+  which the frame cuts off.
+- Pages load when they come near the view, and may be loaded again, so keep nothing in them that
+  the user would miss.
+- `openModal` doesn't work in one: the shell answers only the frames it shows itself.
+
+The protocol, in `src/protocol.ts`: messages on the system's origin, posted to `window.parent`,
+which is the agent's page. It answers only the frames it shows, while they show their package. A
+UI's frame is named `brxsys-ui-<n>`, which is how `getUi()` knows it's in one.
+
+| Message | From → to | Answer |
+|---|---|---|
+| `brxsys:ui-context` `{ id }`, with a `MessagePort` | UI page → chat | on the port: `brxsys:ui-context` `{ id, context }`, later `brxsys:ui-answered` `{ answer }` |
+| `brxsys:ui-resize` `{ width?, height }` | UI page → chat | none |
+| `brxsys:ui-answer` `{ id, result }`, with a `MessagePort` | UI page → chat | on the port: `brxsys:ui-answer` `{ id, error? }` |
+
 ## Previewing files
 
 `previewFiles` shows files in the file viewer package (any package whose manifest has the label

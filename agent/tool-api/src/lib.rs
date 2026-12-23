@@ -1,7 +1,7 @@
-//! The brxsys tool API: how packages give the agent tools. It's the agent's interface; tool
-//! packages depend on this crate and implement it. A tool package is a package (or a dev tunnel)
-//! with the label [`LABEL`] set to the API version it speaks, [`VERSION`]. It's called through the
-//! system's proxy with the agent's package token, at `/pkg/<package>/` followed by the paths below.
+//! The brxsys tool API: how packages give the agent tools, skills and UIs. It's the agent's
+//! interface; packages depend on this crate and implement it. A tool package is a package (or a
+//! dev tunnel) with the label [`LABEL`] set to the API version it speaks, [`VERSION`]. It's called
+//! through the system's proxy with the agent's package token, at `/pkg/<package>/` followed by the paths below.
 //!
 //! Version 1:
 //! - `GET` [`TOOLS_PATH`] returns its tools, as [`ToolDefinition`]s.
@@ -36,6 +36,27 @@
 //! The model sees them as `<package>/<name>`, finds them with its skill search and reads them, but
 //! can't change them. Names are like the agent's own skills': lowercase letters, digits and single
 //! hyphens, at most 64.
+//!
+//! **UIs, version 1.** A package with the label [`UI_LABEL`] set to [`VERSION`] has UIs the agent
+//! can show in its replies: small pages of the package, in the middle of a sentence or as a block
+//! of their own, e.g. a value or a form.
+//! - `GET` [`UI_PATH`] returns them, as [`UiDefinition`]s.
+//! - `POST` [`UI_PATH`]`/<name>/`[`CHECK`], optional: a [`UiCheck`] with the parameters the model
+//!   wants to show the UI with, which fit its schema already. For what a schema can't say, e.g.
+//!   that something exists. Any 2xx takes them; an error with `{ "error": "..." }` refuses them,
+//!   and its text goes to the model. A package without it answers 404 (or 405), which takes them
+//!   too: refuse with another status, e.g. 400.
+//!
+//! The model shows one with the agent's tool `ui_create`, which takes it as `<package>/<name>` with
+//! its parameters, and gives back a reference, `brx-ui:<id>`, for a Markdown link in the reply.
+//! Names are like skills': lowercase letters, digits and single hyphens, at most 64. The model isn't told
+//! of the UIs there are: a skill of the package says which it has, and when and how to use them.
+//!
+//! The page gets its parameters, tells its size and gives its answer with `getUi()` of
+//! `@brxsys/client` (see its README), and runs as the user like any page of the package. An answer
+//! becomes the user's next message, which the model reads. The parameters and the answer are part
+//! of the stored conversation: **never put a secret in either**, only e.g. the name it's kept
+//! under. `demo-app` has an example of both kinds.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,6 +69,10 @@ pub const CANCEL: &str = "cancel";
 pub const SKILLS_LABEL: &str = "brxsys.ai-skills";
 pub const SKILLS_PATH: &str = "/ai/v1/skills";
 pub const SKILL_FILE: &str = "SKILL.md";
+pub const UI_LABEL: &str = "brxsys.ai-ui";
+pub const UI_PATH: &str = "/ai/v1/ui";
+/// The last segment of a UI's check path: `UI_PATH/<name>/check`.
+pub const CHECK: &str = "check";
 /// The media types of the images a tool may return.
 pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -63,6 +88,48 @@ pub struct SkillSummary {
     /// Its other files, by path, e.g. `reference/api.md`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct UiDefinition {
+    pub name: String,
+    /// What it shows and when to use it, for the model.
+    pub description: String,
+    /// JSON Schema of its parameters, an object.
+    pub params: Value,
+    /// Its page in the package, e.g. `/ui/value`.
+    pub path: String,
+    /// The ways it can be shown, at least one. Written the other way in a reply, it's shown the way
+    /// it can.
+    pub display: Vec<Display>,
+    /// Whether the user answers it (a form): the session then waits for them. It takes one answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answers: bool,
+}
+
+/// How a UI is shown in a reply.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Display {
+    /// In the middle of a sentence, about as high as its line.
+    Inline,
+    /// On its own, as wide as a reply.
+    Block,
+    /// A way from a newer version of the API.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Parameters for a UI, for its package to check.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct UiCheck {
+    /// As the UI's `params` describes.
+    pub params: Value,
+    /// The caller's id for the conversation, as in a [`ToolCall`].
+    pub session: String,
+    /// The system's id of the user the conversation is with, who will see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -299,6 +366,23 @@ mod tests {
         let output: ToolOutput =
             serde_json::from_value(json!({"content": [{"type": "audio"}]})).unwrap();
         assert_eq!(output.content, [Content::Unknown]);
+    }
+
+    #[test]
+    fn reads_and_writes_uis() {
+        let wire = json!({
+            "name": "form", "description": "d", "params": {"type": "object"},
+            "path": "/ui/form", "display": ["inline", "block"], "answers": true,
+        });
+        let ui: UiDefinition = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(ui.display, [Display::Inline, Display::Block]);
+        assert_eq!(serde_json::to_value(&ui).unwrap(), wire);
+        // It needn't say it takes no answer, and a newer way to show it still reads.
+        let ui: UiDefinition = serde_json::from_value(json!({
+            "name": "value", "description": "d", "params": {}, "path": "/", "display": ["popup"],
+        }))
+        .unwrap();
+        assert_eq!((ui.display, ui.answers), (vec![Display::Unknown], false));
     }
 
     #[test]
