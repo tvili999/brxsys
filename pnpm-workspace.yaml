@@ -8,6 +8,7 @@ packages:
   - agent/frontend
   - provider-claude-code/frontend
   - provider-anthropic/frontend
+  - provider-ollama/frontend
   - sandbox/frontend
   - vault/frontend
   - scripts/frontend
