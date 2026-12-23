@@ -63,7 +63,7 @@ use crate::{
     router::{Routing, Tier},
     sessions::{self, ContextChange, ContextSize, Message},
     tools::{self, Tools, Toolset},
-    user,
+    uis, user,
 };
 
 const SYSTEM_PROMPT: &str = "You are the brxsys agent: an assistant running as a package on the \
@@ -456,9 +456,15 @@ impl Runs {
         tokio::spawn(async move {
             let session = request.session;
             sessions::record_start(&context.db, session).await;
+            let answers = matches!(request.kind, Kind::Reply);
+            let last_ui = uis::newest(&context.db).await;
             let end = run.answer(&context, request).await;
-            // Kept before the run is let go, so whoever sees it isn't running sees how it ended.
+            // Kept before the run is let go, so whoever sees it isn't running sees how it ended,
+            // and whether the session now waits for the user to answer a UI it showed.
             sessions::record_end(&context.db, session, &end).await;
+            if answers && end == Outcome::EndTurn {
+                uis::wait(&context.db, session, last_ui, &run.said()).await;
+            }
             runs.active.lock().unwrap().remove(&session);
             // Subagents work for the run: when it's over, nobody waits for them.
             runs.stop_subagents(session);
@@ -713,6 +719,20 @@ impl Run {
         }
     }
 
+    /// The text of the replies the run stored.
+    fn said(&self) -> String {
+        let progress = self.progress.lock().unwrap();
+        let texts: Vec<_> = progress
+            .stored
+            .iter()
+            .filter(|message| message.role == "assistant")
+            .flat_map(|message| message.content.as_array().into_iter().flatten())
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block["text"].as_str())
+            .collect();
+        texts.join("\n\n")
+    }
+
     async fn stopped(&self) {
         let mut stopped = self.stopped.subscribe();
         let _ = stopped.wait_for(|stopped| *stopped).await;
@@ -757,9 +777,9 @@ impl Run {
 
     async fn answer_rounds(&self, context: &Context, request: Request) -> Outcome {
         // The model that answers: its window, for its replies' context size, and whether it sees
-        // images; asked meanwhile. A subagent can't start subagents of its own.
+        // images; asked meanwhile. A subagent can't start subagents of its own, nor show UIs.
         let (toolset, model) = tokio::join!(
-            context.tools.discover(request.parent.is_none()),
+            context.tools.discover(request.parent.is_some()),
             context.providers.model(&request.provider, &request.model),
         );
         let window = model.as_ref().and_then(|model| model.context_window);

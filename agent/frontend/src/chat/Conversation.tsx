@@ -19,6 +19,7 @@ import {
   type ContextSize,
   type FileBlock,
   type Message,
+  type PackageUi,
   type Provider,
   type Queued,
   type ServedBy,
@@ -46,6 +47,9 @@ import { callState } from './calls'
 import { ToolCall } from './ToolCall'
 import { ToolChain } from './ToolChain'
 import { useTouchOnly } from './touch'
+import { PackageUiFrame } from './PackageUiFrame'
+import { UisContext, unlinkedUis, type UisInfo } from './uis'
+import { messageKey } from './useSessionRun'
 
 export type ConversationProps = {
   /** null while loading; empty for a new session. */
@@ -55,6 +59,8 @@ export type ConversationProps = {
   pending: { text: string; files: FileBlock[] } | null
   /** The reply as it comes, until it's stored; null when there's no run. */
   reply: ContentBlock[] | null
+  /** What the reply's parts are keyed by (see `messageKey`). */
+  replyKey?: string
   /** Why the last run failed. */
   runError: string | null
   /** Whether a reply is on the way: what's sent waits in the queue, and the composer offers Stop
@@ -96,6 +102,8 @@ export type ConversationProps = {
   footer?: ReactNode
   /** The subagents its runs start, shown as cards; their calls show as tool calls without it. */
   subagents?: SubagentsInfo
+  /** The packages' UIs its replies show; their links are just text without it. */
+  uis?: UisInfo | null
   /** The providers there are, for the names of the models that answered. */
   providers?: Provider[]
   /** Scrolls to the call that waits for approval when one does (a subagent opened to answer it). */
@@ -185,6 +193,7 @@ export function Conversation({
   error,
   pending,
   reply,
+  replyKey = 'reply',
   runError,
   running,
   compacting,
@@ -205,6 +214,7 @@ export function Conversation({
   readOnly = false,
   footer,
   subagents,
+  uis = null,
   providers = NO_PROVIDERS,
   revealApproval = false,
   hasMore = false,
@@ -665,21 +675,26 @@ export function Conversation({
 
   // The messages and the reply, with tool calls in a row grouped into chains across them.
   const showReply = reply !== null && !compacting && (reply.length > 0 || !waiting)
+  const unlinked = useMemo(
+    () => unlinkedUis(messages ?? [], uis?.uis ?? null, running),
+    [messages, uis, running],
+  )
   const pieces = useMemo(() => {
     const sources: Source[] = (messages ?? [])
       .filter((message) => !isToolResults(message))
       .map((message) => ({
-        key: `m${message.id}`,
+        key: messageKey(message.id),
         role: message.role,
         blocks: message.content,
         running,
         servedBy: message.served_by,
+        uis: unlinked.get(message.id),
       }))
-    if (showReply && reply) sources.push({ key: 'reply', role: 'assistant', blocks: reply, running: true, writing: true })
+    if (showReply && reply) sources.push({ key: replyKey, role: 'assistant', blocks: reply, running: true, writing: true })
     const card = (block: ToolUseBlock, running: boolean) =>
       subagentsContext !== null && cardKind(block, callState(block, results, running, current, approval), results) !== null
     return buildPieces(sources, card, pending !== null || (running && compacting))
-  }, [messages, reply, showReply, running, compacting, pending, results, current, approval, subagentsContext])
+  }, [messages, unlinked, reply, replyKey, showReply, running, compacting, pending, results, current, approval, subagentsContext])
   const renderPiece = (piece: Piece) =>
     piece.kind === 'chain' ? (
       <ToolChain
@@ -695,6 +710,8 @@ export function Conversation({
       <Bubble key={piece.key} role={piece.role} text="" writing />
     ) : piece.kind === 'files' ? (
       <MessageFiles key={piece.key} files={piece.files} />
+    ) : piece.kind === 'uis' ? (
+      <UnlinkedUis key={piece.key} uis={piece.uis} />
     ) : (
       <BlockView
         key={piece.key}
@@ -709,6 +726,7 @@ export function Conversation({
 
   return (
     <SubagentsContext.Provider value={subagentsContext}>
+    <UisContext.Provider value={uis}>
     <section
       className={cx('chat-main', readOnly && 'chat-main--read-only')}
       onDragEnter={(event) => {
@@ -867,6 +885,7 @@ export function Conversation({
         )}
       </div>
     </section>
+    </UisContext.Provider>
     </SubagentsContext.Provider>
   )
 }
@@ -921,9 +940,18 @@ function BlockView({
       </p>
     )
   }
+  if (block.type === 'text' && block.ui_answer) {
+    return <p className="chat-note">You answered {block.ui_answer.ui}</p>
+  }
   if (block.type === 'text') {
-    const bubble = <Bubble role={role} text={block.text} writing={piece.writing} />
-    return piece.servedBy ? <ServedByLabel bubble={bubble} served={piece.servedBy} providers={providers} /> : bubble
+    // The same with and without what answered it, which comes once it's stored: nothing in the
+    // bubble starts over then.
+    return (
+      <>
+        <Bubble role={role} text={block.text} writing={piece.writing} />
+        <ServedByLabel served={piece.servedBy} providers={providers} />
+      </>
+    )
   }
   if (block.type === 'thinking') return <Bubble role={role} text="" thinking={block.thinking} />
   if (block.type !== 'tool_use') return null
@@ -944,17 +972,30 @@ function BlockView({
   )
 }
 
-/** A reply's text with what answered it under it, when it went through a route (or an auto model's
- * tier): what the session's model doesn't say. */
-function ServedByLabel({ bubble, served, providers }: { bubble: ReactNode; served: ServedBy; providers: Provider[] }) {
-  if (!served.route) return bubble
+/** What answered a reply, under its text, when it went through a route (or an auto model's tier):
+ * what the session's model doesn't say. */
+function ServedByLabel({ served, providers }: { served: ServedBy | undefined; providers: Provider[] }) {
+  if (!served?.route) return null
   return (
-    <>
-      {bubble}
-      <p className="chat-served-by" title={`Route: ${served.route}`}>
-        {servedByLabel(served, providers)}
-      </p>
-    </>
+    <p className="chat-served-by" title={`Route: ${served.route}`}>
+      {servedByLabel(served, providers)}
+    </p>
+  )
+}
+
+/** UIs the agent made and never linked in its reply, below it: as blocks, where they can be. */
+function UnlinkedUis({ uis }: { uis: PackageUi[] }) {
+  return (
+    <div className="chat-bubble chat-bubble--assistant chat-unlinked-uis">
+      {uis.map((ui) => (
+        <PackageUiFrame
+          key={ui.id}
+          ui={ui}
+          display={ui.display.includes('block') ? 'block' : 'inline'}
+          label={`${ui.package}/${ui.name}`}
+        />
+      ))}
+    </div>
   )
 }
 
@@ -1047,7 +1088,7 @@ function Bubble({
           {!text ? (
             <span className="chat-dots" aria-label="Writing" />
           ) : role === 'assistant' ? (
-            <Markdown text={text} writing={writing} />
+            <Markdown text={text} writing={writing} uis />
           ) : (
             text
           )}
@@ -1059,7 +1100,12 @@ function Bubble({
 
 /** A message waiting in the session's queue for the run to end. */
 function QueuedBubble({ item, onSendNow, onRemove }: { item: Queued; onSendNow: () => void; onRemove: () => void }) {
-  const text = item.kind === 'compact' ? `/compact${item.text ? ` ${item.text}` : ''}` : item.text
+  const answer = item.ui_id !== null
+  const text = answer
+    ? 'Your answer'
+    : item.kind === 'compact'
+      ? `/compact${item.text ? ` ${item.text}` : ''}`
+      : item.text
   return (
     <div className="chat-queued">
       {text && <div className="chat-bubble chat-bubble--user chat-bubble--pending chat-bubble--queued">{text}</div>}
@@ -1072,7 +1118,9 @@ function QueuedBubble({ item, onSendNow, onRemove }: { item: Queued; onSendNow: 
         <Button size="sm" variant="ghost" icon={<Send />} onClick={onSendNow}>
           Send it now
         </Button>
-        <IconButton size="sm" variant="ghost" label="Remove from the queue" icon={<X />} onClick={onRemove} />
+        {!answer && (
+          <IconButton size="sm" variant="ghost" label="Remove from the queue" icon={<X />} onClick={onRemove} />
+        )}
       </div>
     </div>
   )

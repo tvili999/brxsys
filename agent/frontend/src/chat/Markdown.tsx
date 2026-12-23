@@ -1,7 +1,7 @@
 import { MermaidBlock, fenceClosed, mermaidSource } from '@brxsys/ui-kit'
 import { ImageOff } from '@brxsys/ui-kit/icons'
 import { Children, createContext, useContext, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
-import ReactMarkdown, { type Components, type Options } from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform, type Components, type Options, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { FileChip, MissingFileChip } from './FileChip'
 import {
@@ -15,7 +15,9 @@ import {
   undecodable,
   type MarkdownNode,
 } from './files'
+import { PackageUiFrame } from './PackageUiFrame'
 import { useFileMeta, useOpenFiles } from './preview'
+import { UisContext, markAloneUis, uiId, withoutHalfLink } from './uis'
 
 /**
  * An image from the system's file store, fetched with the user's token and shown from a blob URL.
@@ -182,9 +184,48 @@ function StoreLink({ id, text }: { id: string; text: string }) {
   return <FileChip id={id} name={name} contentType={meta?.content_type} size={meta?.size} onOpen={open} inline />
 }
 
-/** A link: file store ones open in the file viewer (the bare URL would be refused without the
- * token); others open next to the page, since it's in the shell's iframe. */
-function Link({ node: _node, href, children, ...props }: ComponentProps<'a'> & { node?: unknown }) {
+type LinkProps = ComponentProps<'a'> & {
+  node?: { position?: { end: { offset?: number } } }
+  /** Set by `markAloneUis`. */
+  'data-alone'?: string
+}
+
+/** A link: one to a package's UI shows it, others go where they say. */
+function Link({ 'data-alone': alone, node, ...props }: LinkProps) {
+  const ui = uiId(props.href)
+  if (ui === null) return <PlainLink {...props} />
+  return (
+    <UiLink id={ui} alone={alone !== undefined} end={node?.position?.end.offset ?? 0}>
+      {props.children}
+    </UiLink>
+  )
+}
+
+/**
+ * A link to a package's UI. Only the agent's own replies show it, and only one made in their session:
+ * anywhere else it's its text. As a block when it's `alone` in its paragraph, else in the sentence, or
+ * the way it can when it can't be shown so. `end` is where the link ends in the text.
+ */
+function UiLink({ id, alone, end, children }: { id: number; alone: boolean; end: number; children: ReactNode }) {
+  const info = useContext(UisContext)
+  const { text, writing, uis } = useContext(Source)
+  const ui = uis ? info?.uis?.get(id) : undefined
+  const missing = uis && !!info?.uis && !ui
+  useEffect(() => {
+    if (missing) info?.onMissing(id)
+  }, [missing, info, id])
+  // At the end of a reply that's still coming, a link alone so far may be the start of a sentence:
+  // its page would have to load again.
+  const undecided = writing && alone && end >= text.trimEnd().length
+  if (!ui || undecided) return <>{children}</>
+  const way = alone ? 'block' : 'inline'
+  const display = ui.display.includes(way) ? way : ui.display[0]
+  return <PackageUiFrame key={`${id}:${display}`} ui={ui} display={display} label={children} />
+}
+
+/** File store links open in the file viewer (the bare URL would be refused without the token);
+ * others open next to the page, since it's in the shell's iframe. */
+function PlainLink({ href, children, ...props }: ComponentProps<'a'>) {
   const id = fileId(href)
   const linkText = plainText(children)
   // An autolink (`<https://…/api/files/<id>>`) shows its URL: the chip shows the file's name instead.
@@ -215,8 +256,9 @@ function Link({ node: _node, href, children, ...props }: ComponentProps<'a'> & {
 }
 
 /** The text being rendered, for the code blocks: whether a reply still being written has closed
- * a block's fence. In a context, so the components stay the same and nothing remounts per word. */
-const Source = createContext<{ text: string; writing: boolean }>({ text: '', writing: false })
+ * a block's fence; and whether links to UIs show them (`uis`). In a context, so the components stay
+ * the same and nothing remounts per word. */
+const Source = createContext<{ text: string; writing: boolean; uis: boolean }>({ text: '', writing: false, uis: false })
 
 /** A code block; a ```mermaid one is drawn as a diagram once it's complete. */
 function Pre({ node, ...props }: ComponentProps<'pre'> & { node?: unknown }) {
@@ -226,6 +268,10 @@ function Pre({ node, ...props }: ComponentProps<'pre'> & { node?: unknown }) {
   return <pre {...props} className="bx-code-block" />
 }
 
+/** Links to UIs, besides what react-markdown lets through (it drops schemes it doesn't know). */
+const urlTransform: UrlTransform = (url, key) =>
+  key === 'href' && uiId(url) !== null ? url : defaultUrlTransform(url)
+
 /** Raw HTML in the text isn't rendered (react-markdown's default), so a reply can't inject markup.
  * react-markdown's default `urlTransform` keeps `/api/files/<id>` and same-origin URLs as they are. */
 const components: Components = {
@@ -234,16 +280,21 @@ const components: Components = {
   pre: Pre,
 }
 
+type MarkdownProps = { text: string; writing?: boolean; uis?: boolean }
+
 /** A reply's text, as Markdown with GitHub's extensions (tables, task lists, strikethrough).
- * `writing`: the reply is still coming, so its last code block may be unfinished. */
-export function Markdown({ text, writing = false }: { text: string; writing?: boolean }) {
+ * `writing`: the reply is still coming, so its last code block may be unfinished. `uis`: links to
+ * packages' UIs show them; it's a reply of the agent's. */
+export function Markdown({ text: source, writing = false, uis = false }: MarkdownProps) {
+  const text = writing && uis ? withoutHalfLink(source) : source
   const linked = useMemo<Linked>(() => ({ ids: [] }), [])
-  const remarkPlugins = useMemo<Options['remarkPlugins']>(() => [remarkGfm, [collectLinkedFiles, linked]], [linked])
+  const remarkPlugins = useMemo<Options['remarkPlugins']>(() => [remarkGfm, [collectLinkedFiles, linked], markAloneUis], [linked])
+  const context = useMemo(() => ({ text, writing, uis }), [text, writing, uis])
   return (
     <div className="chat-markdown">
-      <Source.Provider value={{ text, writing }}>
+      <Source.Provider value={context}>
         <LinkedFiles.Provider value={linked}>
-          <ReactMarkdown remarkPlugins={remarkPlugins} components={components}>
+          <ReactMarkdown remarkPlugins={remarkPlugins} components={components} urlTransform={urlTransform}>
             {text}
           </ReactMarkdown>
         </LinkedFiles.Provider>

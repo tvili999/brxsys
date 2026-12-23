@@ -38,8 +38,17 @@ export default defineConfig(({ command }) => ({
     host: '0.0.0.0',
     port: Number(process.env.FRONTEND_PORT ?? 5173),
     strictPort: true,
+    // Requests arrive through the dev tunnel with the host of whoever calls: the system's address
+    // for other packages' backends (e.g. the agent's, for the UIs). The port isn't published, so
+    // the tunnel is the only way in.
+    allowedHosts: true,
     proxy: {
       [`${publicPath}api`]: {
+        target: backendUrl,
+        rewrite: (path) => path.slice(publicPath.length - 1),
+      },
+      // The UIs it has for the agent's chat (see the backend's ui.rs).
+      [`${publicPath}ai/`]: {
         target: backendUrl,
         rewrite: (path) => path.slice(publicPath.length - 1),
       },

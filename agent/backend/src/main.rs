@@ -24,6 +24,7 @@ mod system;
 mod system_api;
 mod tools;
 mod transcripts;
+mod uis;
 mod user;
 
 use std::{env, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
@@ -115,6 +116,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .merge(router::router())
         .merge(automations::router())
         .merge(settings::router())
+        .merge(uis::router())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             user::remember_username,

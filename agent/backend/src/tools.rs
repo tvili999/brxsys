@@ -1,5 +1,5 @@
 //! A run's tools: the agent's own (see `shared.rs`, `skills.rs`, `transcripts.rs`, `brx.rs`,
-//! `files.rs` and `agents.rs`), and those from packages (or dev tunnels) with the `brxsys.ai-tools` label, called
+//! `files.rs`, `uis.rs` and `agents.rs`), and those from packages (or dev tunnels) with the `brxsys.ai-tools` label, called
 //! through the system's proxy (see `brxsys-tool-api`). Skills from packages with the
 //! `brxsys.ai-skills` label come with them. They're looked up at the start of each run, so a run
 //! has the same tools and skills throughout, and a package that doesn't answer is left out of it.
@@ -25,7 +25,7 @@ use crate::{
     shared::{self, Shared},
     skills::{self, Skill, Skills, ViewInput},
     system_api::SystemApi,
-    transcripts,
+    transcripts, uis,
 };
 
 /// How long a package gets to list its tools.
@@ -104,6 +104,7 @@ enum Own {
     Sessions,
     Brx,
     Files,
+    Uis,
     Agents,
 }
 
@@ -115,6 +116,7 @@ impl Own {
             Self::Sessions => transcripts::NAME,
             Self::Brx => brx::NAME,
             Self::Files => files::NAME,
+            Self::Uis => uis::NAME,
             Self::Agents => agents::NAME,
         }
     }
@@ -149,9 +151,14 @@ impl Tools {
         &self.api
     }
 
-    /// The agent's own tools and those the packages have now, and the packages' skills. With
-    /// `agents`, the tools for starting subagents too, which list the models they can use.
-    pub async fn discover(&self, agents: bool) -> Toolset {
+    pub fn db(&self) -> &SqlitePool {
+        &self.db
+    }
+
+    /// The agent's own tools and those the packages have now, and the packages' skills. A session
+    /// that isn't a `subagent` also gets the tools for starting subagents, which list the models
+    /// they can use, and the one for showing UIs, as nobody would see a subagent's.
+    pub async fn discover(&self, subagent: bool) -> Toolset {
         let mut own = vec![
             (Own::Shared, shared::definitions()),
             (Own::Skills, skills::definitions()),
@@ -160,9 +167,9 @@ impl Tools {
             (Own::Files, files::definitions()),
         ];
         let providers = async {
-            match agents {
-                true => Some(self.providers.list().await),
-                false => None,
+            match subagent {
+                true => None,
+                false => Some(self.providers.list().await),
             }
         };
         let (tools, package_skills, providers) = tokio::join!(
@@ -172,6 +179,7 @@ impl Tools {
         );
         if let Some(providers) = providers {
             own.push((Own::Agents, agents::definitions(&providers)));
+            own.push((Own::Uis, uis::definitions()));
         }
         let mut toolset = Toolset::new(own, tools);
         toolset.skills = package_skills
@@ -188,8 +196,8 @@ impl Tools {
         toolset
     }
 
-    /// What each package with the label lists at the path: its tools or its skills.
-    async fn listed<T: DeserializeOwned>(&self, label: &str, path: &str) -> Vec<(String, Vec<T>)> {
+    /// What each package with the label lists at the path: its tools, its skills or its UIs.
+    pub async fn listed<T: DeserializeOwned>(&self, label: &str, path: &str) -> Vec<(String, Vec<T>)> {
         let Ok((url, token)) = self.api.system() else {
             return Vec::new();
         };
@@ -315,6 +323,9 @@ impl Tools {
             }
             Source::Own(Own::Files) => {
                 return files::call(&self.api, &entry.definition.name, input).await;
+            }
+            Source::Own(Own::Uis) => {
+                return uis::call(self, caller, &entry.definition.name, input).await;
             }
             Source::Own(Own::Agents) => {
                 return agents::call(caller, &entry.definition.name, input).await;

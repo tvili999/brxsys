@@ -3,6 +3,9 @@
 //! when a run ends with its turn finished, the next one starts a run of its own (see
 //! [`drain`]). A run that was stopped or failed leaves the queue as it is, waiting for the user,
 //! who can send any of them at once ([`send_now`], which stops the run that goes on) or remove it.
+//!
+//! The answer of a UI goes through the queue too (see `uis.rs`). It can't be removed, as the UI is
+//! answered by then.
 
 use std::time::Duration;
 
@@ -20,7 +23,7 @@ use sqlx::FromRow;
 use crate::{
     AppState, attachments,
     error::ApiError,
-    sessions::{self, MAX_MESSAGE_LEN, ModelChoice},
+    sessions::{self, MAX_MESSAGE_LEN, ModelChoice, Sender},
     user::User,
 };
 
@@ -39,6 +42,8 @@ pub struct Queued {
     /// The blocks of the files attached to a message.
     #[sqlx(try_from = "String")]
     files: Files,
+    /// The UI it's the user's answer of.
+    ui_id: Option<i64>,
     created_at: String,
 }
 
@@ -67,6 +72,9 @@ struct Item {
     #[sqlx(flatten)]
     model: ModelChoice,
     user_id: i64,
+    /// The UI it's the user's answer of, and its name.
+    ui_id: Option<i64>,
+    ui_name: Option<String>,
 }
 
 pub fn router() -> Router<AppState> {
@@ -87,7 +95,7 @@ async fn list(
 
 async fn load(db: &sqlx::SqlitePool, session: i64) -> Result<Vec<Queued>, ApiError> {
     Ok(sqlx::query_as(
-        "SELECT id, kind, text, files, created_at FROM queued_messages WHERE session_id = ?
+        "SELECT id, kind, text, files, ui_id, created_at FROM queued_messages WHERE session_id = ?
          ORDER BY id",
     )
     .bind(session)
@@ -164,7 +172,7 @@ async fn add(
     let item: Option<Queued> = sqlx::query_as(
         "INSERT INTO queued_messages (session_id, kind, text, files, provider, model, effort)
          SELECT id, ?, ?, ?, ?, ?, ? FROM sessions WHERE id = ? AND user_id = ?
-         RETURNING id, kind, text, files, created_at",
+         RETURNING id, kind, text, files, ui_id, created_at",
     )
     .bind(kind)
     .bind(text)
@@ -177,21 +185,51 @@ async fn add(
     .fetch_optional(&mut *tx)
     .await?;
     let item = item.ok_or(ApiError::NotFound)?;
+    check_room(&mut tx, id).await?;
+    tx.commit().await?;
+
+    let sent = send_on(&state, id).await;
+    Ok((StatusCode::CREATED, Json(Added { item, sent })))
+}
+
+/// Refuses what was just queued when the queue is over its limit.
+async fn check_room(conn: &mut sqlx::SqliteConnection, session: i64) -> Result<(), ApiError> {
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM queued_messages WHERE session_id = ?")
-        .bind(id)
-        .fetch_one(&mut *tx)
+        .bind(session)
+        .fetch_one(conn)
         .await?;
     if count > MAX_QUEUED {
         return Err(ApiError::Conflict(format!(
             "the queue is full: it holds at most {MAX_QUEUED} messages"
         )));
     }
-    tx.commit().await?;
+    Ok(())
+}
 
-    // A run that ended before the message was queued didn't see it: send it now. A run that ends
-    // after sees it, and sends it itself.
-    let sent = !state.runs.is_running(id) && drain(&state, id).await.is_some();
-    Ok((StatusCode::CREATED, Json(Added { item, sent })))
+/// Sends the queue on after something was added, if the session has no run; whether it did. A run
+/// that ended before it was queued didn't see it; one that ends after does, and sends it itself.
+pub async fn send_on(state: &AppState, session: i64) -> bool {
+    !state.runs.is_running(session) && drain(state, session).await.is_some()
+}
+
+/// Queues the user's answer of the UI `ui`, as text for the model, with the session's model. The
+/// caller commits, then sends it on ([`send_on`]).
+pub async fn add_answer(
+    conn: &mut sqlx::SqliteConnection,
+    session: i64,
+    ui: i64,
+    text: &str,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "INSERT INTO queued_messages (session_id, kind, text, provider, model, effort, ui_id)
+         SELECT id, 'message', ?, provider, model, effort, ? FROM sessions WHERE id = ?",
+    )
+    .bind(text)
+    .bind(ui)
+    .bind(session)
+    .execute(&mut *conn)
+    .await?;
+    check_room(conn, session).await
 }
 
 async fn remove(
@@ -200,14 +238,19 @@ async fn remove(
     Path((id, item)): Path<(i64, i64)>,
 ) -> Result<StatusCode, ApiError> {
     sessions::ensure_owned(&state.db, user, id).await?;
-    let removed = sqlx::query("DELETE FROM queued_messages WHERE id = ? AND session_id = ?")
-        .bind(item)
-        .bind(id)
-        .execute(&state.db)
-        .await?
-        .rows_affected();
+    let removed = sqlx::query(
+        "DELETE FROM queued_messages WHERE id = ? AND session_id = ? AND ui_id IS NULL",
+    )
+    .bind(item)
+    .bind(id)
+    .execute(&state.db)
+    .await?
+    .rows_affected();
     if removed == 0 {
-        return Err(ApiError::NotFound);
+        return Err(match fetch(&state.db, id, Some(item)).await? {
+            Some(_) => ApiError::Conflict("an answer can't be taken back".into()),
+            None => ApiError::NotFound,
+        });
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -292,8 +335,9 @@ pub fn drain(state: &AppState, session: i64) -> BoxFuture<'_, Option<i64>> {
 async fn fetch(db: &sqlx::SqlitePool, session: i64, item: Option<i64>) -> Result<Option<Item>, ApiError> {
     Ok(sqlx::query_as(
         "SELECT q.id, q.session_id, q.kind, q.text, q.files, q.provider, q.model, q.effort,
-                s.user_id
+                s.user_id, q.ui_id, u.package || '/' || u.name AS ui_name
          FROM queued_messages q JOIN sessions s ON s.id = q.session_id
+              LEFT JOIN uis u ON u.id = q.ui_id
          WHERE q.session_id = ? AND (? IS NULL OR q.id = ?) ORDER BY q.id LIMIT 1",
     )
     .bind(session)
@@ -313,7 +357,11 @@ async fn start(state: &AppState, item: &Item) -> Result<(), ApiError> {
     } else {
         let files = item.files.0.clone();
         let model = item.model.clone();
-        drop(sessions::start_turn(state, user, session, &item.text, files, model, None).await?);
+        let sender = match (item.ui_id, &item.ui_name) {
+            (Some(id), Some(name)) => Sender::Ui { id, name },
+            _ => Sender::User,
+        };
+        drop(sessions::start_turn(state, user, session, &item.text, files, model, sender).await?);
     }
     Ok(())
 }

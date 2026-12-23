@@ -79,7 +79,8 @@ export type Session = {
   updated_at: string
   /** Whether a reply is on the way. */
   running: boolean
-  /** Whether its run waits for the user to approve a tool call. */
+  /** Whether it waits for the user: its run for them to approve a tool call, or, while none goes on,
+   * its last reply for them to answer a UI in it. */
   waiting: boolean
   context: ContextSize
   /** For a subagent: the session that started it, and the id of the `agents_start` call that did. */
@@ -147,6 +148,9 @@ export type TextBlock = {
   /** Set on a note a package (e.g. a script's reminder) added for the user without asking for a
    * reply, with the package's name; empty when the call didn't name one. No run answered it. */
   note?: string
+  /** Set on the user's answer of a UI, with which one: its id and `<package>/<name>`. The text is for
+   * the model. */
+  ui_answer?: { id: number; ui: string }
 }
 export type ThinkingBlock = { type: 'thinking'; thinking: string }
 /** An image a tool gave, in its result: kept in the system's file store (`/api/files/<id>`). */
@@ -242,7 +246,29 @@ export type Queued = {
   text: string
   /** The files attached to a message. */
   files: FileBlock[]
+  /** The UI it's the user's answer of; it can't be removed then. */
+  ui_id: number | null
   created_at: string
+}
+
+/** A UI of a package the agent made for its reply (see `uis.rs`): a link to `brx-ui:<id>` in a reply
+ * shows it. */
+export type PackageUi = {
+  id: number
+  /** The `ui_create` call that made it. */
+  call_id: string
+  package: string
+  name: string
+  params: unknown
+  /** Its page in the package. */
+  path: string
+  /** The ways it can be shown, at least one. */
+  display: ('inline' | 'block')[]
+  /** Whether the user answers it. */
+  answers: boolean
+  /** What they answered, and when; null until they do. */
+  answer: unknown
+  answered_at: string | null
 }
 
 /** The agent's own settings, the same for every user. Each limit is a whole number of at least 1. */
@@ -463,6 +489,13 @@ export const api = {
   /** Sends a queued message at once, stopping the run that goes on; the page follows its run. */
   sendQueuedNow: (sessionId: number, item: number) =>
     request<void>(`sessions/${sessionId}/queue/${item}/send`, { method: 'POST' }),
+
+  /** The packages' UIs the session's replies show. */
+  uis: (sessionId: number) => request<PackageUi[]>(`sessions/${sessionId}/uis`),
+  /** Gives the user's answer of a UI, which is sent as their message; `sent` says the session had no
+   * run, so it was sent at once: the page follows its run. Otherwise it waits in the queue. */
+  answerUi: (sessionId: number, ui: number, result: unknown) =>
+    request<{ sent: boolean }>(`sessions/${sessionId}/uis/${ui}/answer`, { method: 'POST', json: { result } }),
 
   /** What the user was writing in the session (or, with null, for a new one), kept for any device. */
   draft: (sessionId: number | null) =>

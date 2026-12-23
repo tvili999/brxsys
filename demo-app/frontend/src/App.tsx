@@ -3,6 +3,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ModalPage } from './ModalPage'
 import { ModalsDemo } from './ModalsDemo'
 import { session } from './session'
+import { FormUi } from './ui/FormUi'
+import { ValueUi } from './ui/ValueUi'
 
 type Me = { user: { id: number; username: string } | null }
 
@@ -12,8 +14,13 @@ const isSettings = () => /\/settings\/?$/.test(window.location.pathname)
 /** The modals demo (`/modals`), and the page it opens in a modal (`/modal`). */
 const isModals = () => /\/modals\/?$/.test(window.location.pathname)
 const isModal = () => /\/modal\/?$/.test(window.location.pathname)
+/** The pages shown as UIs in the agent's chat (`/ui/value`, `/ui/form`). */
+const isValueUi = () => /\/ui\/value\/?$/.test(window.location.pathname)
+const isFormUi = () => /\/ui\/form\/?$/.test(window.location.pathname)
 
 export default function App() {
+  if (isValueUi()) return <ValueUi />
+  if (isFormUi()) return <FormUi />
   if (isModals()) return <ModalsDemo />
   if (isModal()) return <ModalPage />
   return <Home />

@@ -86,13 +86,23 @@ name = "brxsys-demo-app"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "brxsys-tool-api",
  "reqwest",
  "serde",
+ "serde_json",
  "tokio",
  "tower",
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "brxsys-tool-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

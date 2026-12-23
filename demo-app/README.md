@@ -5,6 +5,24 @@ registers the app's pages with the system and serves the frontend, and a React f
 (`frontend/`) built on `@brxsys/ui-kit`. It has a page (`/`, which can be pinned in the shell) and a
 settings page (`/settings`, shown in the system's settings).
 
+## UIs in the agent's chat
+
+The app has two UIs the agent can show in its replies, one of each kind:
+
+- `value`: a value of the app (its version, how long it's been up, who is signed in), in the middle
+  of a sentence.
+- `form`: a question with a field and a button, as a block. What the user sends is their answer,
+  and the agent goes on from it.
+
+To try them, ask the agent for them by name, e.g. "show me the uptime with the UI `demo_app/value`".
+A package of your own would say in a skill which UIs it has and when to use them. The parts:
+
+- `manifest.json` has the label `brxsys.ai-ui`, which is how the agent finds them.
+- `backend/src/ui.rs` lists them (`/ai/v1/ui`), and checks the parameters of `value`.
+- `frontend/src/ui/` has their pages, with `getUi()` of `@brxsys/client`: see
+  [its README](../client/README.md#uis-in-the-agents-chat). The list is described in
+  `agent/tool-api`.
+
 ## Running it
 
 `docker-compose.yml` runs it in development, with hot reload, and tunnels it into a running system

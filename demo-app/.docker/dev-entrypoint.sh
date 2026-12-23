@@ -18,6 +18,6 @@ if [[ ! -f node_modules/.demo-app-lock-hash || "$(cat node_modules/.demo-app-loc
 fi
 
 (cd /app/demo-app/frontend && exec pnpm dev) &
-(cd /app/demo-app/backend && exec watchexec --restart --watch src --watch Cargo.toml --watch Cargo.lock -- cargo run) &
+(cd /app/demo-app/backend && exec watchexec --restart --watch src --watch Cargo.toml --watch Cargo.lock --watch ../../agent/tool-api/src -- cargo run) &
 
 wait -n

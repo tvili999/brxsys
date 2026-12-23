@@ -58,3 +58,47 @@
   border-radius: var(--bx-radius-control);
   background: var(--bx-surface-2);
 }
+
+/* The UIs in the agent's chat (`/ui/value`, `/ui/form`). The reply around them shows through. */
+.chat-ui-page,
+.chat-ui-page body {
+  background: transparent;
+}
+
+/* As wide as its text, for the middle of a sentence. */
+.value-ui {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--bx-surface);
+  font-weight: 500;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+/* The margin at the edges is for the focus ring, which the iframe would cut off. */
+.form-ui {
+  display: flow-root;
+  padding: 4px;
+}
+
+.form-ui form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.form-ui .bx-field {
+  width: 100%;
+}
+
+.form-ui-question {
+  display: block;
+  color: var(--bx-text-2);
+  overflow-wrap: anywhere;
+}
+
+.form-ui [data-testid='answer'] {
+  overflow-wrap: anywhere;
+}

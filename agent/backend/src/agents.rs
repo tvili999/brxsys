@@ -257,7 +257,8 @@ async fn start(caller: &Caller<'_>, input: StartInput) -> Result<Value, String> 
     .map_err(api_error)?;
     let prompt = &input.prompt;
     let events =
-        sessions::start_turn(&state, user, session.id, prompt, Vec::new(), model.clone(), None).await;
+        sessions::start_turn(&state, user, session.id, prompt, Vec::new(), model.clone(), sessions::Sender::User)
+            .await;
     let events = match events {
         Ok(events) => events,
         Err(err) => {
