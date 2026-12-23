@@ -3,12 +3,21 @@
 //! checks the input, sends the call to the environment's provider, and formats its answer, so
 //! every environment answers the same; the provider keeps the shells, per caller and session.
 //! The parameters and limits are the sandbox's tools', with the environment instead of the VM.
+//!
+//! When the user stops a run that waited for a shell call, the agent cancels the call (see
+//! [`cancel`]): its command gets Ctrl-C, and the shell stays open. A dropped connection alone
+//! interrupts nothing, as the agent restarting drops them too.
 
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
+    http::StatusCode,
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -18,7 +27,9 @@ use brxsys_environment_provider_api::{
     SHELL_WAIT_PATH, ShellClose, ShellInfo, ShellList, ShellReport, ShellRun, ShellSend,
     ShellStatus, ShellTarget, ShellWait, Status, valid_name, valid_shell_name,
 };
-use brxsys_tool_api::{Content, TOOLS_PATH, ToolCall, ToolDefinition, ToolOutput, image_info};
+use brxsys_tool_api::{
+    CANCEL, Content, TOOLS_PATH, ToolCall, ToolDefinition, ToolOutput, image_info,
+};
 use futures_util::future::join_all;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -47,15 +58,57 @@ const SHELL_SLACK: Duration = Duration::from_secs(30);
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long listing a session's shells may take, per environment.
 const SHELL_LIST_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long interrupting a cancelled call's command waits for it to end.
+const INTERRUPT_WAIT: u64 = 2;
+/// How long what an interrupted command wrote is kept for the session's next call of its shell:
+/// as long as a provider keeps a shell without use.
+const KEEP_INTERRUPTED: Duration = Duration::from_secs(30 * 60);
 /// The biggest tool call the core takes: a file of `MAX_FILE_BYTES` as a JSON string, whose escapes
 /// can make it several times longer, and `edit_file` carries two texts (axum's default is 2 MB).
 const MAX_CALL_BYTES: usize = 64 * 1024 * 1024;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route(TOOLS_PATH, get(list)).route(
-        &format!("{TOOLS_PATH}/{{name}}"),
-        post(call).layer(DefaultBodyLimit::max(MAX_CALL_BYTES)),
-    )
+    Router::new()
+        .route(TOOLS_PATH, get(list))
+        .route(
+            &format!("{TOOLS_PATH}/{{name}}"),
+            post(call).layer(DefaultBodyLimit::max(MAX_CALL_BYTES)),
+        )
+        .route(
+            &format!("{TOOLS_PATH}/{{name}}/{CANCEL}"),
+            post(cancel).layer(DefaultBodyLimit::max(MAX_CALL_BYTES)),
+        )
+}
+
+/// What the commands that cancels interrupted wrote until then (see [`cancel`]), by session,
+/// environment and shell: the interrupt took it from the provider, so the session's next call of
+/// the shell shows it first.
+#[derive(Default)]
+pub struct Interrupted(Mutex<HashMap<ShellKey, (Instant, String)>>);
+
+/// A shell: its session, environment and name.
+type ShellKey = (String, String, String);
+
+impl Interrupted {
+    fn key(target: &ShellTarget) -> ShellKey {
+        (
+            target.session.clone(),
+            target.environment.clone(),
+            target.shell.clone(),
+        )
+    }
+
+    fn keep(&self, target: &ShellTarget, text: String) {
+        let mut kept = self.0.lock().unwrap();
+        kept.retain(|_, (at, _)| at.elapsed() < KEEP_INTERRUPTED);
+        kept.insert(Self::key(target), (Instant::now(), text));
+    }
+
+    fn take(&self, target: &ShellTarget) -> Option<String> {
+        let kept = self.0.lock().unwrap().remove(&Self::key(target));
+        kept.filter(|(at, _)| at.elapsed() < KEEP_INTERRUPTED)
+            .map(|(_, text)| text)
+    }
 }
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> ToolDefinition {
@@ -293,6 +346,68 @@ async fn call(
     Ok(Json(output.unwrap_or_else(ToolOutput::error)))
 }
 
+/// A call the agent gave up because its run was stopped (see `brxsys-tool-api`): the command a
+/// shell call waited for gets Ctrl-C, in that session's shell only, if it still runs. Other
+/// tools have nothing to cancel. What goes wrong is only logged: the run is over.
+async fn cancel(
+    Caller(caller): Caller,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(call): Json<ToolCall>,
+) -> Result<StatusCode, ApiError> {
+    if !definitions().iter().any(|tool| tool.name == name) {
+        return Err(ApiError::NotFound(format!("there's no tool {name}")));
+    }
+    let session = format!("{caller}/{}", call.session);
+    if let Err(err) = interrupt(&state, &session, &name, call.input).await {
+        tracing::info!(tool = name, %err, "couldn't interrupt a cancelled call's command");
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn interrupt(state: &AppState, session: &str, name: &str, value: Value) -> Result<(), String> {
+    let (environment, shell) = match name {
+        "shell" => {
+            let input: ShellInput = input(value)?;
+            (input.environment, input.shell)
+        }
+        "shell_wait" => {
+            let input: ShellWaitInput = input(value)?;
+            (input.environment, input.shell)
+        }
+        "shell_send" => {
+            let input: ShellSendInput = input(value)?;
+            (input.environment, input.shell)
+        }
+        _ => return Ok(()),
+    };
+    let shells = Shells { state, session };
+    let (provider, target) = shells.target(environment, shell).await?;
+    // A command that ended meanwhile is left alone, and so is its shell.
+    let list = ShellList {
+        environment: target.environment.clone(),
+        session: session.to_owned(),
+    };
+    let open: Vec<ShellInfo> = state
+        .registry
+        .post(&provider, SHELL_LIST_PATH, &list, SHELL_LIST_TIMEOUT)
+        .await?;
+    if !open.iter().any(|info| info.name == target.shell && info.running) {
+        return Ok(());
+    }
+    let send = ShellSend {
+        target: target.clone(),
+        text: String::new(),
+        interrupt: true,
+        timeout_secs: INTERRUPT_WAIT,
+    };
+    let text = shells
+        .report(&provider, SHELL_SEND_PATH, &send, INTERRUPT_WAIT)
+        .await?;
+    state.interrupted.keep(&target, text);
+    Ok(())
+}
+
 /// `read_file`, which may answer with an image.
 async fn read_tool(state: &AppState, value: Value) -> Result<ToolOutput, String> {
     let input: ReadInput = input(value)?;
@@ -347,6 +462,18 @@ impl Shells<'_> {
             .await?;
         Ok(text(&report, timeout))
     }
+
+    /// The report of a call of the shell, after what its command wrote until a stop interrupted
+    /// it, if one did since the session's last call of it.
+    fn after_interrupt(&self, target: &ShellTarget, text: String) -> String {
+        match self.state.interrupted.take(target) {
+            Some(earlier) => format!(
+                "[the command in this shell was interrupted when the last run was stopped; \
+                 until then it wrote:]\n{earlier}\n\n{text}"
+            ),
+            None => text,
+        }
+    }
 }
 
 async fn run(state: &AppState, session: &str, name: &str, value: Value) -> Result<String, String> {
@@ -373,9 +500,10 @@ async fn run(state: &AppState, session: &str, name: &str, value: Value) -> Resul
                 command: input.command,
                 timeout_secs: timeout,
             };
-            shells
+            let text = shells
                 .report(&view.provider, SHELL_RUN_PATH, &call, timeout)
-                .await
+                .await?;
+            Ok(shells.after_interrupt(&call.target, text))
         }
         "shell_wait" => {
             let input: ShellWaitInput = input(value)?;
@@ -385,9 +513,10 @@ async fn run(state: &AppState, session: &str, name: &str, value: Value) -> Resul
                 target,
                 timeout_secs: timeout,
             };
-            shells
+            let text = shells
                 .report(&provider, SHELL_WAIT_PATH, &call, timeout)
-                .await
+                .await?;
+            Ok(shells.after_interrupt(&call.target, text))
         }
         "shell_send" => {
             let input: ShellSendInput = input(value)?;
@@ -402,14 +531,16 @@ async fn run(state: &AppState, session: &str, name: &str, value: Value) -> Resul
                 interrupt: input.interrupt,
                 timeout_secs: timeout,
             };
-            shells
+            let text = shells
                 .report(&provider, SHELL_SEND_PATH, &call, timeout)
-                .await
+                .await?;
+            Ok(shells.after_interrupt(&call.target, text))
         }
         "shell_close" => {
             let input: ShellCloseInput = input(value)?;
             let (provider, target) = shells.target(input.environment, input.shell).await?;
             let name = target.shell.clone();
+            state.interrupted.take(&target);
             state
                 .registry
                 .post_empty(

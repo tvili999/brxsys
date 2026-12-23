@@ -86,6 +86,7 @@ async fn setup(providers: &[(&str, &TestProvider)]) -> (Router, Arc<Registry>, P
     let registry = Arc::new(Registry::new(SystemApi::at(&url, "token")));
     let state = AppState {
         registry: Arc::clone(&registry),
+        interrupted: Arc::default(),
     };
     (app(state, None), registry, packages)
 }
@@ -120,9 +121,14 @@ async fn request(
 
 /// Calls a tool as the agent, in session `s1`; its whole output.
 async fn output(app: &Router, name: &str, input: Value) -> ToolOutput {
+    output_in(app, "s1", name, input).await
+}
+
+/// Calls a tool as the agent, in the session; its whole output.
+async fn output_in(app: &Router, session: &str, name: &str, input: Value) -> ToolOutput {
     let call = ToolCall {
         input,
-        session: "s1".into(),
+        session: session.into(),
         user: Some(1),
     };
     let (status, body) = request(
@@ -135,6 +141,25 @@ async fn output(app: &Router, name: &str, input: Value) -> ToolOutput {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     serde_json::from_value(body).unwrap()
+}
+
+/// Cancels a call as the agent does when it stops the run that waited for it, in the session.
+async fn cancel(app: &Router, session: &str, name: &str, input: Value) -> StatusCode {
+    let call = ToolCall {
+        input,
+        session: session.into(),
+        user: Some(1),
+    };
+    let (status, body) = request(
+        app,
+        "POST",
+        &format!("/ai/v1/tools/{name}/cancel"),
+        &[("x-brxsys-source-pkg", "agent")],
+        Some(serde_json::to_value(call).unwrap()),
+    )
+    .await;
+    assert!(status != StatusCode::NO_CONTENT || body.is_null(), "{body}");
+    status
 }
 
 /// Calls a tool as the agent, in session `s1`; the text, and whether it's an error.
@@ -320,6 +345,91 @@ async fn runs_shells_in_the_providers_environments() {
     incus.set_running("dev", false);
     let stopped = fails(&app, "shell", run("echo hi")).await;
     assert_eq!(stopped, "dev isn't running (stopped)");
+}
+
+#[tokio::test]
+async fn a_cancelled_call_interrupts_its_command() {
+    let incus = TestProvider::new("Incus", &["dev"]);
+    let (app, _, _) = setup(&[("environment-incus", &incus)]).await;
+    let run = |command: &str, shell: &str| {
+        json!({ "environment": "dev", "command": command, "shell": shell, "timeout": 1 })
+    };
+    let text_in = |session: &'static str, name: &'static str, input: Value| {
+        let app = app.clone();
+        async move {
+            let output = output_in(&app, session, name, input).await;
+            let Content::Text { text } = &output.content[0] else {
+                panic!("not text");
+            };
+            text.clone()
+        }
+    };
+    let interrupted = "[the command in this shell was interrupted when the last run was stopped; \
+                       until then it wrote:]\n";
+    let idle = "[nothing is running in this shell]";
+
+    // A command of several lines: the rest doesn't run. A command in another shell, and one in
+    // another session's shell of the same name, go on.
+    let long = run("echo started\nsleep 100\necho rest", "main");
+    assert!(ok(&app, "shell", long.clone()).await.starts_with("started\n[still running"));
+    ok(&app, "shell", run("sleep 100", "server")).await;
+    text_in("s2", "shell", run("sleep 100", "main")).await;
+    assert_eq!(cancel(&app, "s1", "shell", long).await, StatusCode::NO_CONTENT);
+    let list = ok(&app, "list", json!({})).await;
+    assert!(list.contains("shells: main (idle), server (running)"), "{list}");
+    let list = text_in("s2", "list", json!({})).await;
+    assert!(list.contains("shells: main (running)"), "{list}");
+
+    // What it wrote until then comes with the session's next call of the shell, once.
+    let wait = json!({ "environment": "dev" });
+    assert_eq!(
+        ok(&app, "shell_wait", wait.clone()).await,
+        format!("{interrupted}^C\n[exit code 130]\n\n{idle}")
+    );
+    assert_eq!(ok(&app, "shell_wait", wait.clone()).await, idle);
+
+    // The same for waits and sends, and with a new command next.
+    ok(&app, "shell", run("sleep 100", "main")).await;
+    assert_eq!(cancel(&app, "s1", "shell_wait", wait.clone()).await, StatusCode::NO_CONTENT);
+    assert_eq!(
+        ok(&app, "shell", run("echo next", "main")).await,
+        format!("{interrupted}^C\n[exit code 130]\n\nnext\n[exit code 0]")
+    );
+    ok(&app, "shell", run("read", "main")).await;
+    let send = json!({ "environment": "dev", "text": "y" });
+    assert_eq!(cancel(&app, "s1", "shell_send", send.clone()).await, StatusCode::NO_CONTENT);
+    assert!(ok(&app, "shell_send", send).await.starts_with(interrupted));
+
+    // A command that ended already is left alone; so is a closed shell.
+    ok(&app, "shell", run("echo done", "main")).await;
+    assert_eq!(cancel(&app, "s1", "shell", run("echo done", "main")).await, StatusCode::NO_CONTENT);
+    assert_eq!(ok(&app, "shell_wait", wait.clone()).await, idle);
+    ok(&app, "shell", run("sleep 100", "main")).await;
+    assert_eq!(cancel(&app, "s1", "shell_wait", wait.clone()).await, StatusCode::NO_CONTENT);
+    ok(&app, "shell_close", wait.clone()).await;
+    assert_eq!(ok(&app, "shell", run("echo new", "main")).await, "new\n[exit code 0]");
+    let gone = json!({ "environment": "dev", "shell": "gone" });
+    assert_eq!(cancel(&app, "s1", "shell_wait", gone).await, StatusCode::NO_CONTENT);
+
+    // Other tools have nothing to cancel, bad input is only logged, unknown tools are 404s.
+    assert_eq!(cancel(&app, "s1", "list", json!({})).await, StatusCode::NO_CONTENT);
+    let bad = json!({ "vm": "dev", "command": "ls" });
+    assert_eq!(cancel(&app, "s1", "shell", bad).await, StatusCode::NO_CONTENT);
+    assert_eq!(cancel(&app, "s1", "nope", json!({})).await, StatusCode::NOT_FOUND);
+    let (status, _) = request(
+        &app,
+        "POST",
+        "/ai/v1/tools/shell/cancel",
+        &[],
+        Some(json!({ "input": {}, "session": "s1" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // The background command and the other session's are still running.
+    let list = ok(&app, "list", json!({})).await;
+    assert!(list.contains("server (running)"), "{list}");
+    let list = text_in("s2", "list", json!({})).await;
+    assert!(list.contains("shells: main (running)"), "{list}");
 }
 
 #[tokio::test]
