@@ -130,6 +130,7 @@ export function RequestField({
                 event.target.value = ''
                 if (!file) return
                 if (file.size > MAX_FILE) onError(`${file.name} is larger than 1 MB`)
+                else if (file.size === 0) onError(`${file.name} is empty`)
                 else onChange({ file })
               }}
             />

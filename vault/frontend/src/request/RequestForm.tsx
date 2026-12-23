@@ -1,5 +1,5 @@
 import { Banner, Button, Input, Select } from '@brxsys/ui-kit'
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, errorMessage, readBase64, type SavedRequest } from '../api'
 import { IGNORED, LITERAL } from '../inputs'
 import type { AskedField, Params } from './params'
@@ -14,6 +14,16 @@ const DURATIONS = [
 
 /** The key of the entry's name among the errors: no field can have it. */
 const NAME = ' name'
+
+/** What's wrong with a permanent entry's name, as the vault checks it. */
+function nameProblem(name: string) {
+  if (!name) return 'Give it a name'
+  if (name.startsWith('tmp-')) return 'Names starting with tmp- are for temporary entries'
+  if (name.length > 64) return 'Use at most 64 characters'
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) {
+    return 'Use only lowercase letters and digits, with single dashes between them'
+  }
+}
 
 const isEmpty = ({ value, file }: Entered) => !file && !value.trim()
 
@@ -40,6 +50,14 @@ export function RequestForm({
   /** Set at once, unlike the state: a double click comes before the next render. */
   const running = useRef(false)
   const form = useRef<HTMLFormElement>(null)
+  const toFirstError = useRef(false)
+
+  // Once the errors are rendered: before, nothing is marked as invalid yet.
+  useEffect(() => {
+    if (!toFirstError.current) return
+    toFirstError.current = false
+    form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+  }, [errors])
 
   const clearError = (key: string) =>
     setErrors((errors) => Object.fromEntries(Object.entries(errors).filter(([other]) => other !== key)))
@@ -50,9 +68,8 @@ export function RequestForm({
   }
 
   const showErrors = (errors: Record<string, string>) => {
+    toFirstError.current = true
     setErrors(errors)
-    // To the first one, once it's marked.
-    window.setTimeout(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
   }
 
   const run = async (what: 'save' | 'decline', title: string, action: () => Promise<void>) => {
@@ -75,14 +92,15 @@ export function RequestForm({
 
   const save = (event: FormEvent) => {
     event.preventDefault()
-    const missing: Record<string, string> = {}
+    const wrong: Record<string, string> = {}
     for (const field of params.fields) {
       if (field.required !== false && isEmpty(entered[field.name])) {
-        missing[field.name] = field.type === 'file' ? 'Choose a file' : 'Fill this in'
+        wrong[field.name] = field.type === 'file' ? 'Choose a file' : 'Fill this in'
       }
     }
-    if (keep === 'permanent' && !name.trim()) missing[NAME] = 'Give it a name'
-    if (Object.keys(missing).length > 0) return showErrors(missing)
+    const problem = keep === 'permanent' && nameProblem(name.trim())
+    if (problem) wrong[NAME] = problem
+    if (Object.keys(wrong).length > 0) return showErrors(wrong)
     setErrors({})
     void run('save', 'Couldn’t save it', async () => {
       const values = await Promise.all(

@@ -284,6 +284,9 @@ impl Asked {
                 Ok(None)
             };
         }
+        if file.as_ref().is_some_and(FileInput::is_empty) {
+            return Err(bad(format!("{name}'s file is empty")));
+        }
         if self.kind == AskedKind::Choice && value.as_ref().is_some_and(|value| !self.offers(value))
         {
             return Err(bad(format!("{name} must be one of its options")));
@@ -811,6 +814,13 @@ mod tests {
             (
                 value(3, json!({ "name": "cert", "value": "hunter2" })),
                 "cert is a file",
+            ),
+            (
+                value(
+                    3,
+                    json!({ "name": "cert", "file": { "name": "my.pem", "content": "" } }),
+                ),
+                "cert's file is empty",
             ),
             (
                 value(4, json!({ "name": "region", "value": "hunter2" })),

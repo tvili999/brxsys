@@ -355,6 +355,10 @@ pub fn check_content(
 }
 
 impl FileInput {
+    pub fn is_empty(&self) -> bool {
+        self.content.is_empty()
+    }
+
     fn check(self, field: &str) -> Result<NewFile, ApiError> {
         let name = self.name.trim().to_owned();
         if name.is_empty() || name.len() > MAX_FILE_NAME || name.contains(['/', '\\']) {
