@@ -363,3 +363,80 @@ async fn starts_at_the_same_time_make_one_session() {
     let (status, _) = call(&app, "POST", "/api/environments/desk/sessions", ALICE).await;
     assert_eq!(status, StatusCode::CREATED);
 }
+
+/// The setup command's archive unpacks with `tar` into the skill's scripts, executable, and the
+/// skill lists them as its files.
+#[tokio::test]
+async fn serves_the_scripts_as_the_skill_files_and_one_archive() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (app, _fake, dir) = setup().await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/api/scripts.tar")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "application/x-tar");
+    let archive = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let out = dir.path().join("scripts");
+    std::fs::create_dir(&out).unwrap();
+    std::fs::write(dir.path().join("scripts.tar"), &archive).unwrap();
+    let tar = std::process::Command::new("tar")
+        .arg("xf")
+        .arg(dir.path().join("scripts.tar"))
+        .arg("-C")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        tar.status.success(),
+        "{}",
+        String::from_utf8_lossy(&tar.stderr)
+    );
+
+    let (status, listing) = call(&app, "GET", "/ai/v1/skills", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let files = &listing[0]["files"];
+    assert_eq!(
+        *files,
+        json!(["scripts/setup.sh", "scripts/desk", "scripts/web"])
+    );
+    let mut unpacked: Vec<String> = std::fs::read_dir(&out)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    unpacked.sort();
+    assert_eq!(unpacked, ["desk", "setup.sh", "web"]);
+    for file in files.as_array().unwrap() {
+        let path = file.as_str().unwrap();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/ai/v1/skills/computer-use/{path}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let served = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let name = path.trim_start_matches("scripts/");
+        let unpacked = std::fs::read(out.join(name)).unwrap();
+        assert!(!served.is_empty());
+        assert_eq!(unpacked, served, "{name}");
+        let mode = std::fs::metadata(out.join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o111, 0o111, "{name} isn't executable");
+    }
+}

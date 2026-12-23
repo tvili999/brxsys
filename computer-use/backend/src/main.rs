@@ -77,7 +77,8 @@ async fn index(page: Arc<String>, headers: HeaderMap) -> impl IntoResponse {
 fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
-        .merge(sessions::router());
+        .merge(sessions::router())
+        .merge(skills::api());
     // The app's own API under /api; the skills API (for the agent) at its own paths.
     let router = Router::new()
         .nest("/api", api)
