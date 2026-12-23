@@ -1,0 +1,70 @@
+# syntax=docker/dockerfile:1
+
+# The Rust toolchain, pinned: a new rustc invalidates the whole cached target dir (a cold build of
+# every crate), so it changes only when bumped here, in every release Dockerfile at once.
+ARG RUST_VERSION=1.100
+
+# Release image: static musl binary + prebuilt frontend on a minimal Alpine base. This is the image
+# in the .brx package (scripts/build-brx.sh).
+#
+# Multi-platform without emulation: every stage that runs commands runs on the build platform, the
+# backend is cross-compiled, and the target-platform stage only copies files in.
+
+# Build context is the repo root: the frontend is a pnpm workspace member that uses ui-kit/.
+# The output is the same for every platform, so it's built once.
+FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend
+ARG PNPM_VERSION=10.30.3
+RUN npm install -g pnpm@${PNPM_VERSION}
+WORKDIR /src
+# Fetch from the lockfile alone, so the download layer survives source changes.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN --mount=type=cache,target=/pnpm-store pnpm fetch --store-dir /pnpm-store
+COPY ui-kit/ ui-kit/
+COPY client/ client/
+COPY computer-use/frontend/ computer-use/frontend/
+RUN --mount=type=cache,target=/pnpm-store \
+    pnpm install --offline --frozen-lockfile --store-dir /pnpm-store --filter brxsys-computer-use-frontend... \
+ && pnpm --filter brxsys-computer-use-frontend build
+
+FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-alpine AS backend
+ARG TARGETARCH
+RUN apk add --no-cache musl-dev zig cargo-zigbuild
+RUN case "${TARGETARCH}" in \
+        amd64) arch=x86_64 ;; \
+        arm64) arch=aarch64 ;; \
+        *) echo "unsupported platform: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+ && echo "${arch}-unknown-linux-musl" > /rust-target \
+ && rustup target add "$(cat /rust-target)"
+# The backend implements the agent's skills API, a crate it uses by path from the agent's folder,
+# so both keep their places in the repo.
+COPY agent/tool-api/ /src/agent/tool-api/
+COPY computer-use/backend/ /src/computer-use/backend/
+WORKDIR /src/computer-use/backend
+# The caches are per arch, as both platforms may build at once. Cargo's own lock is outside the
+# registry mount, so it's locked here, or parallel builds race unpacking the same crates.
+RUN --mount=type=cache,id=cargo-registry-${TARGETARCH},target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=computer-use-target-${TARGETARCH},target=/src/computer-use/backend/target \
+    --mount=type=cache,id=zig-${TARGETARCH},target=/root/.cache \
+    cargo zigbuild --release --locked --target "$(cat /rust-target)" \
+ && cp "target/$(cat /rust-target)/release/brxsys-computer-use" /brxsys-computer-use
+
+# The runtime's additions to the base image, prepared as files to copy in: the app user and its
+# /data (the system mounts over it; it's for running the image elsewhere).
+FROM --platform=$BUILDPLATFORM alpine:3 AS runtime
+RUN addgroup -g 1000 app \
+ && adduser -D -H -u 1000 -G app app \
+ && mkdir -p /out/etc /out/data \
+ && cp /etc/passwd /etc/group /out/etc/ \
+ && chown app:app /out/data
+
+FROM alpine:3
+COPY --from=runtime /out/ /
+COPY --from=backend /brxsys-computer-use /usr/local/bin/brxsys-computer-use
+COPY --from=frontend /src/computer-use/frontend/dist /srv/www
+ENV LISTEN_ADDR=0.0.0.0:8080 \
+    STATIC_DIR=/srv/www
+# The uid the system's data dirs belong to (its default).
+USER app
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/brxsys-computer-use"]
