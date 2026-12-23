@@ -56,6 +56,25 @@
   padding-bottom: 24px;
 }
 
+/* Only the screen (`/environments/<name>/screen-only`), in another package's page: it fills the
+   frame, edge to edge. Why there's no screen yet is in the middle. */
+.screen-only {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.screen-only > .screen {
+  border-radius: 0;
+}
+
+.screen-only .bx-empty-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* A name can be 63 characters without a break: the not-found page wraps it anywhere instead of
    widening the page, and the breadcrumbs cut it short. Names that fit look the same. */
 .vm-page .not-found .bx-empty-title {

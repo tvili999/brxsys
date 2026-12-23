@@ -1,7 +1,8 @@
 //! A provider for tests: environments that live in memory, with a pretend shell and file system.
-//! It implements the whole provider API (see `brxsys-environment-provider-api`) and the two
-//! iframes, so the core's tools and pages can be tried against it end to end. The core's unit tests
-//! use it in-process; `cargo run --example test-provider` serves it (see `main.rs`). Never shipped.
+//! It implements the whole provider API (see `brxsys-environment-provider-api`), the two iframes
+//! and a pretend screen page for environments with a desktop (`set_desktop`), so the core's tools
+//! and pages can be tried against it end to end. The core's unit tests use it in-process;
+//! `cargo run --example test-provider` serves it (see `main.rs`). Never shipped.
 //!
 //! The shell understands a few commands, one per line: `echo <text>`, `pwd`, `cd <dir>`,
 //! `cat <file>`, `exit <code>`, `true`, `false`, `sleep <secs>` (runs until interrupted), `read`
@@ -46,6 +47,8 @@ struct Inner {
 
 struct Env {
     running: bool,
+    /// Whether it has a (pretend) screen, with its screen page.
+    desktop: bool,
     /// Files by absolute path; directories are the paths' parents, plus those in `dirs`.
     files: BTreeMap<String, Vec<u8>>,
     dirs: BTreeSet<String>,
@@ -57,6 +60,7 @@ impl Env {
         files.insert("/etc/hostname".into(), b"test\n".to_vec());
         Self {
             running: true,
+            desktop: false,
             files,
             dirs: ["/root".to_owned(), "/tmp".to_owned()].into(),
         }
@@ -158,6 +162,13 @@ impl TestProvider {
         }
     }
 
+    /// Gives it a screen (`capabilities.desktop`, with its `screen_url`), or takes it away.
+    pub fn set_desktop(&self, name: &str, desktop: bool) {
+        if let Some(env) = self.inner.lock().unwrap().environments.get_mut(name) {
+            env.desktop = desktop;
+        }
+    }
+
     pub fn file(&self, environment: &str, path: &str) -> Option<Vec<u8>> {
         let inner = self.inner.lock().unwrap();
         inner
@@ -191,6 +202,7 @@ impl TestProvider {
             .route("/create", get(create_page))
             .route("/tokens.js", get(tokens_js))
             .route("/environments/{name}", get(detail_page))
+            .route("/environments/{name}/screen-only", get(screen_page))
             .route("/api/environments", post(create))
             .route("/api/environments/{name}", delete(remove))
             .route("/api/environments/{name}/state", post(set_state))
@@ -253,11 +265,15 @@ async fn list(State(provider): State<TestProvider>, headers: HeaderMap) -> Answe
             ready: env.running,
             details: vec!["test".into(), format!("{} files", env.files.len())],
             capabilities: Capabilities {
+                desktop: env.desktop,
                 create_delete: true,
                 start_stop: true,
                 ..Capabilities::default()
             },
             detail_url: format!("/environments/{name}"),
+            screen_url: env
+                .desktop
+                .then(|| format!("/environments/{name}/screen-only")),
         })
         .collect();
     Ok(Json(EnvironmentList {
@@ -627,6 +643,10 @@ async fn create_page() -> Html<&'static str> {
 
 async fn detail_page() -> Html<&'static str> {
     Html(include_str!("detail.html"))
+}
+
+async fn screen_page() -> Html<&'static str> {
+    Html(include_str!("screen.html"))
 }
 
 async fn tokens_js() -> impl IntoResponse {

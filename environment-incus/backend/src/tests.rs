@@ -520,6 +520,10 @@ async fn lists_the_vms_for_the_core() {
     );
     assert_eq!(dev.detail_url, "/environments/dev");
     assert_eq!(
+        dev.screen_url.as_deref(),
+        Some("/environments/dev/screen-only")
+    );
+    assert_eq!(
         dev.capabilities,
         Capabilities {
             terminal: true,
@@ -560,6 +564,8 @@ async fn lists_the_vms_for_the_core() {
             ..dev.capabilities
         }
     );
+    // Without a screen, no screen page.
+    assert_eq!(container.screen_url, None);
 }
 
 #[tokio::test]
@@ -982,6 +988,11 @@ async fn desktop_containers_are_made_with_a_screen() {
     let desk = listed(&test.app, "desk").await;
     assert_eq!(desk.status, Status::Creating);
     assert!(desk.capabilities.desktop);
+    // Its screen page says it's still being made until it's done.
+    assert_eq!(
+        desk.screen_url.as_deref(),
+        Some("/environments/desk/screen-only")
+    );
     assert!(!listed(&test.app, "box").await.capabilities.desktop);
 }
 
