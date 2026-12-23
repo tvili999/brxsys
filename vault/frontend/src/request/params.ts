@@ -5,7 +5,7 @@ export type Params = {
   fields: AskedField[]
   /** A suggestion for a permanent entry. */
   name?: string
-  /** What's selected at first. */
+  /** Which button is the primary one: `Save…` when it's permanent. */
   keep?: 'temporary' | 'permanent'
 }
 

@@ -28,7 +28,10 @@ export type OpenModalOptions = {
 }
 
 export type ModalContext = {
-  /** The package whose page opened the modal, as the shell knows it. */
+  /**
+   * The package whose page opened the modal, as the shell knows it. For a UI in the agent's chat
+   * that's the agent, which passes its request on, not the UI's package.
+   */
   opener: string
   data: unknown
 }
@@ -54,7 +57,8 @@ const ANSWER_TIMEOUT_MS = 10_000
  * Asks the shell to open `url` (a page of any package on this origin; relative URLs are resolved
  * against this page's) in a modal. Resolves when the modal closes, with the modal page's result
  * (`undefined` when the user dismissed it). Rejects when the shell refuses, or when there's no shell
- * to ask (the page isn't embedded): then open the URL some other way, e.g. in a new tab.
+ * to ask (the page isn't embedded): then open the URL some other way, e.g. in a new tab. A UI in the
+ * agent's chat can use it too.
  */
 export function openModal(url: string, { size, data }: OpenModalOptions = {}): Promise<{ result?: unknown }> {
   if (window.parent === window) return Promise.reject(new Error('the page is not shown in the shell'))

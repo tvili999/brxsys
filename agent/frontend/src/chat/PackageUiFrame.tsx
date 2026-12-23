@@ -1,4 +1,6 @@
 import {
+  MODAL_ERROR,
+  MODAL_OPEN,
   UI_ANSWER,
   UI_ANSWERED,
   UI_CONTEXT,
@@ -6,6 +8,8 @@ import {
   UI_RESIZE,
   packageUrl,
   showsPackage,
+  type ModalOpenAnswer,
+  type ModalOpenRequest,
   type UiAnswerAnswer,
   type UiAnswerRequest,
   type UiAnsweredMessage,
@@ -128,15 +132,25 @@ export function PackageUiFrame({ ui, display, label }: { ui: PackageUi; display:
         (err: unknown) => reply(err instanceof Error ? err.message : String(err)),
       )
     }
+    // The shell answers only the frames it shows itself, so a UI's `openModal` goes through here. The
+    // port goes along: the shell's answers go straight to the page. It checks the request.
+    const onModalOpen = (request: ModalOpenRequest, to: MessagePort) => {
+      if (window.parent !== window) return window.parent.postMessage(request, window.location.origin, [to])
+      const error = 'the chat is not shown in the shell'
+      to.postMessage({ type: MODAL_ERROR, id: request.id, error } satisfies ModalOpenAnswer)
+      to.close()
+    }
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frame.contentWindow || event.origin !== window.location.origin) return
       // A frame that went to another package's page gets nothing of this one's.
       if (!frame.contentWindow || !showsPackage(frame.contentWindow, pkg)) return
-      const message = event.data as UiContextRequest | UiResizeMessage | UiAnswerRequest | null
+      const message = event.data as UiContextRequest | UiResizeMessage | UiAnswerRequest | ModalOpenRequest | null
       const [to] = event.ports
       if (message?.type === UI_CONTEXT && to) onContext(message, to)
       else if (message?.type === UI_RESIZE) onResize(message)
       else if (message?.type === UI_ANSWER && to) onAnswer(message, to)
+      // Only this one of the modal messages: the others are a modal's page's, about its own modal.
+      else if (message?.type === MODAL_OPEN && to) onModalOpen(message, to)
     }
     // The system or the package answered an error instead of the page.
     const onLoad = () => {
