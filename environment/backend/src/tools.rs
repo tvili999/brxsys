@@ -11,13 +11,14 @@ use axum::{
     extract::{DefaultBodyLimit, Path, State},
     routing::{get, post},
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use brxsys_environment_provider_api::{
     Entry, FILE_READ_PATH, FILE_WRITE_PATH, FileRead, FileWrite, MAX_FILE_BYTES,
     MAX_SHELL_TIMEOUT_SECS, SHELL_CLOSE_PATH, SHELL_LIST_PATH, SHELL_RUN_PATH, SHELL_SEND_PATH,
     SHELL_WAIT_PATH, ShellClose, ShellInfo, ShellList, ShellReport, ShellRun, ShellSend,
     ShellStatus, ShellTarget, ShellWait, Status, valid_name, valid_shell_name,
 };
-use brxsys_tool_api::{TOOLS_PATH, ToolCall, ToolDefinition, ToolOutput};
+use brxsys_tool_api::{Content, TOOLS_PATH, ToolCall, ToolDefinition, ToolOutput, image_info};
 use futures_util::future::join_all;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -154,7 +155,8 @@ fn definitions() -> Vec<ToolDefinition> {
             "read_file",
             "Read a text file in an environment. Returns its lines numbered, like `cat -n`; a \
              long file is read in parts with offset and limit. For a directory, returns its \
-             entries.",
+             entries. A PNG, JPEG, GIF or WebP image comes back as an image you can see (e.g. a \
+             screenshot, to check how a page looks), with its size.",
             json!({
                 "environment": environment,
                 "path": path,
@@ -282,11 +284,20 @@ async fn call(
     }
     // Shells are kept per calling package (or user) and its session.
     let session = format!("{caller}/{}", call.session);
-    let output = run(&state, &session, &name, call.input).await;
-    Ok(Json(match output {
-        Ok(text) => ToolOutput::text(text),
-        Err(error) => ToolOutput::error(error),
-    }))
+    let output = match name.as_str() {
+        "read_file" => read_tool(&state, call.input).await,
+        _ => run(&state, &session, &name, call.input)
+            .await
+            .map(ToolOutput::text),
+    };
+    Ok(Json(output.unwrap_or_else(ToolOutput::error)))
+}
+
+/// `read_file`, which may answer with an image.
+async fn read_tool(state: &AppState, value: Value) -> Result<ToolOutput, String> {
+    let input: ReadInput = input(value)?;
+    let view = usable(state, &input.environment).await?;
+    read_file(state, &view, &input).await
 }
 
 fn input<T: for<'de> Deserialize<'de>>(input: Value) -> Result<T, String> {
@@ -409,11 +420,6 @@ async fn run(state: &AppState, session: &str, name: &str, value: Value) -> Resul
                 )
                 .await?;
             Ok(format!("closed the shell {name:?}"))
-        }
-        "read_file" => {
-            let input: ReadInput = input(value)?;
-            let view = usable(state, &input.environment).await?;
-            read_file(state, &view, &input).await
         }
         "write_file" => {
             let input: WriteInput = input(value)?;
@@ -646,11 +652,11 @@ async fn read_file(
     state: &AppState,
     view: &EnvironmentView,
     input: &ReadInput,
-) -> Result<String, String> {
+) -> Result<ToolOutput, String> {
     let text = match read(state, view, &input.path).await? {
         Entry::Directory { mut entries } => {
             entries.sort();
-            return Ok(format!(
+            return Ok(ToolOutput::text(format!(
                 "{} is a directory: {}",
                 input.path,
                 if entries.is_empty() {
@@ -658,15 +664,51 @@ async fn read_file(
                 } else {
                     entries.join(", ")
                 }
-            ));
+            )));
         }
+        // Images by their content, whatever their name; offset and limit don't apply.
+        Entry::File { content } => match image(&input.path, &content) {
+            Some(image) => return Ok(image),
+            None => text_file(&input.path, Entry::File { content })?,
+        },
         entry => text_file(&input.path, entry)?,
     };
-    Ok(numbered(
+    Ok(ToolOutput::text(numbered(
         &text,
         input.offset.unwrap_or(1),
         input.limit.unwrap_or(DEFAULT_LINES),
-    ))
+    )))
+}
+
+/// A PNG, JPEG, GIF or WebP file (by its content) as an image for the model, after a line on
+/// what it is, as the sandbox has it; `None` for other files.
+fn image(path: &str, content: &[u8]) -> Option<ToolOutput> {
+    let info = image_info(content)?;
+    let kind = info
+        .mime_type
+        .trim_start_matches("image/")
+        .to_ascii_uppercase();
+    let text = format!(
+        "{path}: {kind} image, {}x{} pixels, {}",
+        info.width,
+        info.height,
+        file_size(content.len())
+    );
+    Some(ToolOutput {
+        content: vec![
+            Content::Text { text },
+            Content::image(info.mime_type, STANDARD.encode(content)),
+        ],
+        is_error: false,
+    })
+}
+
+fn file_size(bytes: usize) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1024.0),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
 }
 
 /// Lines from `offset` (1-based), numbered, as many as fit.

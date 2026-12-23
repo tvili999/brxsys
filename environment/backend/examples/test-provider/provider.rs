@@ -168,6 +168,15 @@ impl TestProvider {
             .cloned()
     }
 
+    /// Puts a file with any bytes in an environment, e.g. an image, which `write_file`'s text
+    /// can't carry.
+    pub fn put_file(&self, environment: &str, path: &str, content: &[u8]) {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(env) = inner.environments.get_mut(environment) {
+            env.files.insert(path.into(), content.to_vec());
+        }
+    }
+
     /// The provider API, and the iframes with the API they use (`api/`, for the signed-in user).
     pub fn router(self) -> Router {
         Router::new()
