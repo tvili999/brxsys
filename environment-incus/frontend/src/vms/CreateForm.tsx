@@ -11,7 +11,7 @@ const NAME = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 
 const TYPE_HINTS: Record<InstanceType, string> = {
   'virtual-machine': 'A machine of its own, with a desktop.',
-  container: 'Starts in seconds and runs Docker; no desktop.',
+  container: 'Starts in seconds and runs Docker; with a desktop from the desktop image.',
 }
 
 /**
@@ -42,6 +42,7 @@ export function CreateForm() {
   // The images of the type; the one picked stays if there's a build of it for this type too.
   const typeImages = images?.filter((image) => image.types.includes(type))
   const imageId = typeImages?.some(({ id }) => id === image) ? image : typeImages?.[0]?.id
+  const imageNote = typeImages?.find(({ id }) => id === imageId)?.note ?? undefined
   const withDisk = typeInfo?.disk_size ?? true
 
   const trimmed = name.trim()
@@ -103,7 +104,7 @@ export function CreateForm() {
           ))}
         </Select>
       </Field>
-      <Field label="Image">
+      <Field label="Image" hint={imageNote}>
         <Select
           value={imageId ?? ''}
           onChange={(event) => setImage(event.target.value)}

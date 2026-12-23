@@ -48,7 +48,7 @@ type Action = 'start' | 'stop' | 'restart'
 
 /** A VM's or container's page (`/environments/<name>[/<tab>]`): the detail iframe of the environment
  * core's page for it, under the core's breadcrumbs. What it is, controlling it, its terminal, screen
- * (VMs only: containers have none) and snapshots. What changes it is told to the core's page, which
+ * (VMs, and containers of a desktop image) and snapshots. What changes it is told to the core's page, which
  * lists it. */
 export function VmPage({ name, tab }: { name: string; tab: VmTab }) {
   const load = useCallback(() => api<Vm>(`vms/${name}`), [name])
@@ -104,7 +104,7 @@ export function VmPage({ name, tab }: { name: string; tab: VmTab }) {
   const changing = status === 'starting' || status === 'stopping'
   const container = vm?.type === 'container'
   // Until it's loaded, the screen's tab is left out rather than shown and taken away again.
-  const tabs = TABS.filter(({ id }) => id !== 'screen' || (vm !== null && !container))
+  const tabs = TABS.filter(({ id }) => id !== 'screen' || (vm?.desktop ?? false))
 
   return (
     // The terminal and the screen want the room: on short screens (a phone in landscape, or with
@@ -200,16 +200,24 @@ export function VmPage({ name, tab }: { name: string; tab: VmTab }) {
             <Terminal name={name} />
           </Live>
         )}
-        {vm && tab === 'screen' && !container && (
+        {vm && tab === 'screen' && vm.desktop && (
           <Live vm={vm} what="screen" icon={<Monitor />}>
-            <Screen name={name} />
+            <Screen
+              name={name}
+              // A container's proxy is up even when its desktop isn't, which then ends at once.
+              unreachable={
+                container
+                  ? "Its desktop isn't running. It starts again by itself: reconnect in a moment."
+                  : "Couldn't reach the screen."
+              }
+            />
           </Live>
         )}
-        {vm && tab === 'screen' && container && (
+        {vm && tab === 'screen' && !vm.desktop && (
           <EmptyState
             icon={<MonitorOff />}
-            title="Containers have no screen"
-            description="Use its terminal, or make a VM for a desktop."
+            title="This container has no screen"
+            description="Only containers made from a desktop image have one. Use its terminal, or make one from Debian 13 desktop."
           />
         )}
         {vm && tab === 'snapshots' && made && <Snapshots vm={vm} onChanged={reload} />}

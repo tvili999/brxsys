@@ -42,12 +42,12 @@ const NAMED_KEYS: Record<string, KeySym> = {
   ArrowDown: screenKey('ArrowDown'),
 }
 
-/** The VM's screen: QEMU's display as VNC, which the backend relays on a websocket to noVNC. It's
+/** The VM's screen: QEMU's display (or a desktop container's desktop) as VNC, which the backend relays on a websocket to noVNC. It's
  * scaled to fit, and takes the keyboard and mouse when clicked.
  *
  * On phones and touch screens it zooms (pinch, or the buttons) and pans (two fingers) inside its
  * box, and a Keyboard button opens the on-screen keyboard, whose typing goes to the VM. */
-export function Screen({ name }: { name: string }) {
+export function Screen({ name, unreachable }: { name: string; unreachable: string }) {
   const box = useRef<HTMLDivElement>(null)
   const view = useRef<HTMLDivElement>(null)
   const target = useRef<HTMLDivElement>(null)
@@ -67,6 +67,7 @@ export function Screen({ name }: { name: string }) {
 
   useEffect(() => {
     let closed = false
+    let connected = false
     socketUrl(`vms/${name}/screen`).then(
       (url) => {
         if (closed) return
@@ -75,13 +76,16 @@ export function Screen({ name }: { name: string }) {
         client.background = 'transparent'
         // On touch screens a tap on the screen keeps the keyboard field focused, so typing goes on.
         client.focusOnClick = !window.matchMedia(TOUCH_MEDIA).matches
-        client.addEventListener('connect', () => setState({ state: 'connected' }))
+        client.addEventListener('connect', () => {
+          connected = true
+          setState({ state: 'connected' })
+        })
         client.addEventListener('disconnect', (event) => {
           if (closed) return
           const { clean } = (event as CustomEvent<{ clean: boolean }>).detail
           setState({
             state: 'ended',
-            reason: clean ? 'Disconnected.' : "Couldn't reach the screen.",
+            reason: !connected ? unreachable : clean ? 'Disconnected.' : "Couldn't reach the screen.",
           })
         })
         rfb.current = client
@@ -93,7 +97,7 @@ export function Screen({ name }: { name: string }) {
       rfb.current?.disconnect()
       rfb.current = null
     }
-  }, [name, attempt])
+  }, [name, attempt, unreachable])
 
   /** Sizes the stage noVNC scales the screen into: the view at 1×, and zoom times the fitted
    * screen beyond that (never smaller than the view, so it stays centred while it fits). */

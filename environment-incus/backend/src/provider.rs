@@ -49,7 +49,8 @@ const VM_CAPABILITIES: Capabilities = Capabilities {
     resources: true,
 };
 
-/// What every container can do here: all a VM can but show a desktop.
+/// What a container without a desktop can do here: all a VM can but show a screen. Those of a
+/// desktop image have one too (`VmView::desktop`).
 const CONTAINER_CAPABILITIES: Capabilities = Capabilities {
     desktop: false,
     ..VM_CAPABILITIES
@@ -132,7 +133,10 @@ pub fn environment(vm: &VmView) -> Environment {
         details,
         capabilities: match vm.kind {
             InstanceType::VirtualMachine => VM_CAPABILITIES,
-            InstanceType::Container => CONTAINER_CAPABILITIES,
+            InstanceType::Container => Capabilities {
+                desktop: vm.desktop,
+                ..CONTAINER_CAPABILITIES
+            },
         },
         detail_url: detail_url(&vm.name),
     }
