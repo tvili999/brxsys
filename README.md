@@ -176,7 +176,7 @@ Checks: `cargo test` and `cargo clippy --all-targets` in `backend/`; `npx tsc -b
 | `brxsys.ai-provider` | Models for the agent: `GET` models, `POST` messages as SSE. See `agent/provider-api`. | `provider-claude-code`, `provider-anthropic` |
 | `brxsys.ai-tools` | Tools for the agent, seen as `<package>_<tool>`. See `agent/tool-api`. | `environment`, `sandbox` |
 | `brxsys.ai-skills` | Skills (`SKILL.md`) for the agent, seen as `<package>/<skill>`. See `agent/tool-api`. | `agent`, `kanban`, `scripts`, `vault` |
-| `brxsys.ai-ui` | UIs the agent shows in its replies: a page inline or as a block, which can take an answer. See `agent/tool-api`, and [`client`](client/README.md#uis-in-the-agents-chat) for the page. | `demo-app` |
+| `brxsys.ai-ui` | UIs the agent shows in its replies: a page inline or as a block, which can take an answer. See `agent/tool-api`, and [`client`](client/README.md#uis-in-the-agents-chat) for the page. | `demo-app`, `vault` |
 | `brxsys.environment-provider` | Environments for the environment core. See [`environment/provider-api`](environment/provider-api/README.md). | `environment-incus`, `environment-remote` |
 | `brxsys.file-viewer` | A `/view` page that previews files in a shell modal. See [`client`](client/README.md#previewing-files). | `file-viewer` |
 

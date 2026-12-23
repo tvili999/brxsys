@@ -62,8 +62,27 @@ password=$(curl -sf -H "$auth" "$api/entries/$name/password")
   `"kind": "file"` and `"file": {"name": "...", "content": "<base64>"}`.
 - Whoever has the name can read the entry, and no list has it: note it down while you need it, and
   don't put it in files others see, commits or logs.
-- To delete it early, or to keep it for good under a name of its own, the user goes to the vault's
-  page (Settings → Packages → {{package}} → Secrets → Temporary).
+- To delete it early, or to keep it for good under a name of its own, the user has buttons where you
+  show it as a block (below), and in the vault's page (Settings → Packages → {{package}} → Secrets →
+  Temporary).
+
+## Showing the user a secret
+
+To give the user a secret, generated or stored, show it with the UI `{{package}}/show`: they reveal
+and copy it in your reply, and its value never goes through you. Never write the value itself.
+
+1. A generated one: store it as a temporary entry from a command that doesn't print it (above), and
+   print only the entry's name (`echo "$name"`). One that's in the vault already has its name.
+2. Call `ui_create` with `{"ui": "{{package}}/show", "params": {"entry": "<name>", "field":
+   "password"}}`. It gives a reference, e.g. `brx-ui:255`, or says what's wrong with the name.
+3. Link it in your reply:
+   - In a sentence, for one field: `Sign in as admin with [the password](brx-ui:255).` Give `field`
+     for this one, unless the entry has only one.
+   - Alone on its line, as a block: the description and all the fields (or just `field`). For a
+     temporary entry also when it expires, with buttons to keep it or delete it.
+
+It works for the user's personal entries too, if they tell you the name. A temporary one is gone
+from your reply when it expires, so say so when the user will need it for longer: they can keep it.
 
 ## Using them without leaking
 
