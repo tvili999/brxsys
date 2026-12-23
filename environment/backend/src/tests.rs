@@ -15,6 +15,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{any, get},
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use brxsys_environment_provider_api::MAX_FILE_BYTES;
 use brxsys_tool_api::{Content, ToolCall, ToolOutput};
 use serde_json::{Value, json};
@@ -117,8 +118,8 @@ async fn request(
     )
 }
 
-/// Calls a tool as the agent, in session `s1`; the text, and whether it's an error.
-async fn tool(app: &Router, name: &str, input: Value) -> (String, bool) {
+/// Calls a tool as the agent, in session `s1`; its whole output.
+async fn output(app: &Router, name: &str, input: Value) -> ToolOutput {
     let call = ToolCall {
         input,
         session: "s1".into(),
@@ -133,7 +134,12 @@ async fn tool(app: &Router, name: &str, input: Value) -> (String, bool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let output: ToolOutput = serde_json::from_value(body).unwrap();
+    serde_json::from_value(body).unwrap()
+}
+
+/// Calls a tool as the agent, in session `s1`; the text, and whether it's an error.
+async fn tool(app: &Router, name: &str, input: Value) -> (String, bool) {
+    let output = output(app, name, input).await;
     let Content::Text { text } = &output.content[0] else {
         panic!("not text");
     };
@@ -390,6 +396,90 @@ async fn reads_writes_and_edits_files() {
     let over_dir = json!({ "environment": "dev", "path": "/root", "content": "x" });
     let error = fails(&app, "write_file", over_dir).await;
     assert_eq!(error, "couldn't write /root: /root is a directory");
+}
+
+#[tokio::test]
+async fn reads_images_as_images() {
+    let incus = TestProvider::new("Incus", &["dev"]);
+    let (app, _, _) = setup(&[("environment-incus", &incus)]).await;
+    let at = |path: &str| json!({ "environment": "dev", "path": path });
+
+    let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x03\x20\0\0\x02\x58\x08\x06\0\0\0";
+    let jpeg: &[u8] = b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0\
+                        \xff\xff\xc0\0\x11\x08\x02\x80\x01\xe0\x03\x01\x22\0";
+    let gif: &[u8] = b"GIF89a\x10\0\x20\0\xf7\0\0";
+    let webp: &[u8] = b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0\x30\x01\0\x9d\x01\x2a\x40\x01\xf0\0";
+    // By the content, not the name: the GIF is called .txt.
+    let images = [
+        (
+            "/root/shot.png",
+            png,
+            "image/png",
+            "PNG image, 800x600 pixels, 29 B",
+        ),
+        (
+            "/root/photo.jpg",
+            jpeg,
+            "image/jpeg",
+            "JPEG image, 480x640 pixels, 34 B",
+        ),
+        (
+            "/root/notes.txt",
+            gif,
+            "image/gif",
+            "GIF image, 16x32 pixels, 13 B",
+        ),
+        (
+            "/root/pic.webp",
+            webp,
+            "image/webp",
+            "WEBP image, 320x240 pixels, 30 B",
+        ),
+    ];
+    for (path, bytes, mime_type, what) in images {
+        incus.put_file("dev", path, bytes);
+        // Offset and limit don't apply to an image.
+        let input = json!({ "environment": "dev", "path": path, "offset": 5, "limit": 1 });
+        for input in [at(path), input] {
+            let output = output(&app, "read_file", input).await;
+            assert!(!output.is_error, "{path}");
+            assert_eq!(
+                output.content,
+                [
+                    Content::Text {
+                        text: format!("{path}: {what}")
+                    },
+                    Content::image(mime_type, STANDARD.encode(bytes)),
+                ]
+            );
+        }
+    }
+
+    // Named like an image, but text: read as text.
+    incus.put_file("dev", "/root/fake.png", b"not a png\n");
+    assert_eq!(
+        ok(&app, "read_file", at("/root/fake.png")).await,
+        "     1\tnot a png\n"
+    );
+    // Other binary files are refused, as are images over the limit.
+    incus.put_file("dev", "/root/a.bin", b"\0\x01\x02");
+    assert_eq!(
+        fails(&app, "read_file", at("/root/a.bin")).await,
+        "/root/a.bin is a binary file (3 bytes)"
+    );
+    let mut big = png.to_vec();
+    big.resize(MAX_FILE_BYTES as usize + 1, 0);
+    incus.put_file("dev", "/root/big.png", &big);
+    assert!(
+        fails(&app, "read_file", at("/root/big.png"))
+            .await
+            .contains("is too big")
+    );
+    // edit_file still refuses an image.
+    let edit = json!({ "environment": "dev", "path": "/root/notes.txt", "old_text": "GIF", "new_text": "PNG" });
+    let error = fails(&app, "edit_file", edit).await;
+    assert!(error.contains("binary file"), "{error}");
+    assert_eq!(incus.file("dev", "/root/notes.txt").unwrap(), gif);
 }
 
 #[tokio::test]
