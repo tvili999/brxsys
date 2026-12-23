@@ -2,7 +2,6 @@
 //! reply, which the user reveals and copies there without its value going through the model. The
 //! page is in the frontend's `src/show/`.
 //!
-//! - `GET /ai/v1/ui`: the UI, with the parameters it takes. Not secret: anyone may read it.
 //! - `POST /ai/v1/ui/show/check`: whether there's such an entry and field for the user.
 //! - `POST /api/show`: what the page shows, as the user: the entry without secret values, which it
 //!   fetches one at a time by id, like the vault's own page. The entry's name is in the body, not
@@ -12,9 +11,9 @@ use axum::{
     Json, Router,
     extract::{State, rejection::JsonRejection},
     http::StatusCode,
-    routing::{get, post},
+    routing::post,
 };
-use brxsys_tool_api::{Display, UI_PATH, UiCheck, UiDefinition};
+use brxsys_tool_api::{Display, UiCheck, UiDefinition};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -26,11 +25,9 @@ use crate::{
     v1::{Found, find},
 };
 
-/// The paths the agent calls.
+/// The path the agent calls.
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route(UI_PATH, get(list))
-        .route("/ai/v1/ui/show/check", post(check))
+    Router::new().route("/ai/v1/ui/show/check", post(check))
 }
 
 /// The page's own, under `/api`.
@@ -47,8 +44,8 @@ struct Params {
     field: Option<String>,
 }
 
-async fn list() -> Json<Vec<UiDefinition>> {
-    Json(vec![UiDefinition {
+pub fn definition() -> UiDefinition {
+    UiDefinition {
         name: "show".into(),
         description: "Shows the user a secret of the vault, which they reveal and copy without \
                       its value going through you: one field in the middle of a sentence, or an \
@@ -78,7 +75,7 @@ async fn list() -> Json<Vec<UiDefinition>> {
         path: "/show".into(),
         display: vec![Display::Inline, Display::Block],
         answers: false,
-    }])
+    }
 }
 
 /// Refuses an entry or a field the user can't see. The agent names the user the conversation is
@@ -166,6 +163,7 @@ mod tests {
         body::{Body, to_bytes},
         http::Request,
     };
+    use brxsys_tool_api::UI_PATH;
     use serde_json::Value;
     use tower::ServiceExt;
 
@@ -288,7 +286,6 @@ mod tests {
         let (status, body) = api.call(AGENT, "GET", UI_PATH, Value::Null).await;
         assert_eq!(status, 200);
         let uis: Vec<UiDefinition> = serde_json::from_str(&body).unwrap();
-        assert_eq!(uis.len(), 1);
         assert_eq!((uis[0].name.as_str(), uis[0].answers), ("show", false));
         assert_eq!(uis[0].display, [Display::Inline, Display::Block]);
     }

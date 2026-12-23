@@ -4,16 +4,17 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ToastProvider } from '@brxsys/ui-kit'
 import App from './App.tsx'
+import { RequestUi } from './request/RequestUi.tsx'
 import { ShowUi } from './show/ShowUi.tsx'
 
-/** The page of the UI `show` in the agent's chat; the reply around it shows through. */
-const isShow = /\/show\/?$/.test(window.location.pathname)
-if (isShow) document.documentElement.classList.add('show-page')
+/** The pages of the UIs in the agent's chat; the reply around them shows through. */
+const ui = /\/(show|request)\/?$/.exec(window.location.pathname)?.[1]
+if (ui) document.documentElement.classList.add('chat-page')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ToastProvider>
-      {isShow ? <ShowUi /> : <App />}
+      {ui === 'show' ? <ShowUi /> : ui === 'request' ? <RequestUi /> : <App />}
     </ToastProvider>
   </StrictMode>,
 )

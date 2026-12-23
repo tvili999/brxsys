@@ -10,7 +10,10 @@ export function useUiContext(ui: Ui | null): { context: UiContext | null; error:
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    ui?.context().then(setContext, (err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+    if (!ui) return
+    ui.context().then(setContext, (err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+    // The user may answer on another page, e.g. in a second tab.
+    return ui.onAnswered((answer) => setContext((context) => context && { ...context, answered: true, answer }))
   }, [ui])
 
   return { context, error }
