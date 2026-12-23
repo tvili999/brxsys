@@ -4,7 +4,11 @@
 use std::{
     collections::BTreeMap,
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
 use axum::{
@@ -47,13 +51,18 @@ fn file(content: &[u8], uid: u32, mode: u32) -> Node {
     }
 }
 
-/// What the fake Incus has: its instances, and the files of `dev`; and what it was asked to make
-/// and change.
+/// What the fake Incus has: its instances, and the files of `dev` (shared by all of them); and what
+/// it was asked to make, change and run.
 struct Fake {
-    instances: Vec<Value>,
+    instances: Mutex<Vec<Value>>,
     files: Mutex<BTreeMap<String, Node>>,
     made: Mutex<Vec<Value>>,
     patched: Mutex<Vec<(String, Value)>>,
+    /// Whether making an instance is done: then it's there, running, as asked for.
+    make_done: AtomicBool,
+    /// What the commands run in instances exit with; they go on while it's none.
+    exec_return: Mutex<Option<i64>>,
+    execs: Mutex<Vec<(String, Value)>>,
 }
 
 fn vm(name: &str, status: &str, processes: i64) -> Value {
@@ -94,15 +103,41 @@ impl Fake {
             ("/etc/dangling".to_owned(), Node::Link("/nope".into())),
         ]);
         Self {
-            instances: vec![
+            instances: Mutex::new(vec![
                 vm("dev", "Running", 12),
                 vm("boot", "Running", -1),
                 vm("off", "Stopped", -1),
                 container,
-            ],
+            ]),
             files: Mutex::new(files),
             made: Mutex::default(),
             patched: Mutex::default(),
+            make_done: AtomicBool::new(false),
+            exec_return: Mutex::default(),
+            execs: Mutex::default(),
+        }
+    }
+
+    fn instance(&self, name: &str) -> Option<Value> {
+        let instances = self.instances.lock().unwrap();
+        instances.iter().find(|i| i["name"] == name).cloned()
+    }
+
+    /// Adds a desktop container whose desktop isn't set up, and the directories the setup writes to.
+    fn add_unfinished_desktop(&self, name: &str) {
+        let mut container = vm(name, "Running", 3);
+        container["type"] = json!("container");
+        container["expanded_devices"] = json!({ "root": {} });
+        container["config"]["user.environment.image"] = json!("debian-13-desktop");
+        container["config"]["user.environment.desktop"] = json!("setup");
+        self.instances.lock().unwrap().push(container);
+        self.add_setup_dirs();
+    }
+
+    fn add_setup_dirs(&self) {
+        let mut files = self.files.lock().unwrap();
+        for dir in ["/usr", "/usr/local", "/usr/local/sbin", "/var", "/var/log"] {
+            files.insert(dir.to_owned(), Node::Dir);
         }
     }
 
@@ -148,43 +183,84 @@ async fn incus_api(
     body: Bytes,
 ) -> Response {
     let parts: Vec<&str> = uri.path().trim_start_matches('/').split('/').collect();
-    let instance = |name: &str| fake.instances.iter().find(|i| i["name"] == name).cloned();
+    let instance = |name: &str| fake.instance(name);
     match (method, parts.as_slice()) {
-        (Method::GET, ["1.0", "instances"]) => sync(json!(fake.instances)),
+        (Method::GET, ["1.0", "instances"]) => sync(json!(*fake.instances.lock().unwrap())),
         (Method::GET, ["1.0", "instances", name]) => match instance(name) {
             Some(instance) => sync(instance),
             None => error(404, "Instance not found"),
         },
-        // Making a VM goes on until the test ends.
+        (Method::GET, ["1.0", "instances", name, "state"]) => match instance(name) {
+            Some(instance) => sync(instance["state"].clone()),
+            None => error(404, "Instance not found"),
+        },
+        // Making a VM goes on until the test ends, unless `make_done`.
         (Method::POST, ["1.0", "instances"]) => {
-            fake.made
-                .lock()
-                .unwrap()
-                .push(serde_json::from_slice(&body).unwrap());
+            let made: Value = serde_json::from_slice(&body).unwrap();
+            fake.made.lock().unwrap().push(made.clone());
+            if fake.make_done.load(Ordering::SeqCst) {
+                let mut instance = vm(made["name"].as_str().unwrap(), "Running", 3);
+                instance["type"] = made["type"].clone();
+                instance["config"] = made["config"].clone();
+                instance["expanded_devices"] = made["devices"].clone();
+                fake.instances.lock().unwrap().push(instance);
+            }
             axum::Json(json!({
                 "type": "async", "operation": "/1.0/operations/make", "metadata": {},
             }))
             .into_response()
         }
+        (Method::DELETE, ["1.0", "instances", name]) if instance(name).is_some() => {
+            fake.instances
+                .lock()
+                .unwrap()
+                .retain(|i| i["name"] != *name);
+            sync(json!({}))
+        }
         (Method::PATCH, ["1.0", "instances", name]) if instance(name).is_some() => {
-            let body = serde_json::from_slice(&body).unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap();
             fake.patched
                 .lock()
                 .unwrap()
-                .push(((*name).to_owned(), body));
+                .push(((*name).to_owned(), body.clone()));
+            let mut instances = fake.instances.lock().unwrap();
+            let instance = instances.iter_mut().find(|i| i["name"] == *name).unwrap();
+            for (key, value) in body["config"].as_object().into_iter().flatten() {
+                instance["config"][key] = value.clone();
+            }
             sync(json!({}))
         }
+        (Method::POST, ["1.0", "instances", name, "exec"]) if instance(name).is_some() => {
+            let body = serde_json::from_slice(&body).unwrap();
+            fake.execs.lock().unwrap().push(((*name).to_owned(), body));
+            axum::Json(json!({
+                "type": "async", "operation": "/1.0/operations/exec", "metadata": {},
+            }))
+            .into_response()
+        }
+        (Method::GET, ["1.0", "operations", "exec", "wait"]) => loop {
+            if let Some(code) = *fake.exec_return.lock().unwrap() {
+                break sync(json!({ "status": "Success", "metadata": { "return": code } }));
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        },
         // As this package sets it up.
         (Method::GET, ["1.0", "storage-pools", "default"]) => {
             sync(json!({ "name": "default", "driver": "dir" }))
         }
-        (Method::GET, ["1.0", "operations", "make"]) => sync(json!({ "status": "Running" })),
+        (Method::GET, ["1.0", "operations", "make"]) => {
+            if fake.make_done.load(Ordering::SeqCst) {
+                sync(json!({ "status": "Success" }))
+            } else {
+                sync(json!({ "status": "Running" }))
+            }
+        }
         (Method::PUT, ["1.0", "instances", _, "state"]) => error(500, "should not be called"),
         (Method::GET, ["1.0", "instances", "dev", "snapshots"]) => sync(json!([
             { "name": "dev/old", "created_at": "2026-11-01T00:00:00Z" },
             { "name": "dev/new", "created_at": "2026-11-15T00:00:00Z" },
         ])),
-        (method, ["1.0", "instances", "dev", "files"]) => {
+        (method, ["1.0", "instances", _, "files"]) => {
             let path = decode(uri.query().unwrap().strip_prefix("path=").unwrap());
             if method == Method::GET {
                 read(&fake, &path)
@@ -286,16 +362,17 @@ fn socket_path() -> PathBuf {
     ))
 }
 
+fn state_with(socket: PathBuf, core: names::Core) -> AppState {
+    AppState {
+        incus: incus::Incus::new(socket),
+        vms: Arc::new(vms::Vms::new(std::env::temp_dir())),
+        shells: Arc::default(),
+        core,
+    }
+}
+
 fn app_with(socket: PathBuf, core: names::Core) -> Router {
-    crate::app(
-        AppState {
-            incus: incus::Incus::new(socket),
-            vms: Arc::new(vms::Vms::new(std::env::temp_dir())),
-            shells: Arc::default(),
-            core,
-        },
-        None,
-    )
+    crate::app(state_with(socket, core), None)
 }
 
 /// The environment core's name check, done as the core does it: by listing the providers, this
@@ -798,12 +875,272 @@ async fn offers_the_types_the_pool_can_make() {
         body,
         json!([
             { "id": "virtual-machine", "name": "Virtual machine", "desktop": true, "disk_size": true },
-            { "id": "container", "name": "Container", "desktop": false, "disk_size": false },
+            { "id": "container", "name": "Container", "desktop": true, "disk_size": false },
         ])
     );
     let (_, images) = call(&test.app, Who::User, Method::GET, "/api/images", None).await;
     assert_eq!(images[0]["types"], json!(["virtual-machine", "container"]));
     assert_eq!(images[2]["types"], json!(["virtual-machine"]));
+    assert_eq!(images[3]["id"], "debian-13-desktop");
+    assert_eq!(images[3]["types"], json!(["container"]));
+    assert!(images[3]["note"].as_str().unwrap().contains("Chromium"));
+}
+
+/// The environment as the pages' API shows it.
+async fn vm_of(app: &Router, name: &str) -> Value {
+    let (status, body) = call(
+        app,
+        Who::User,
+        Method::GET,
+        &format!("/api/vms/{name}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+/// Waits (up to 5 s) for the environment to be so.
+async fn until(app: &Router, name: &str, done: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..500 {
+        let vm = vm_of(app, name).await;
+        if done(&vm) {
+            return vm;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{name} didn't get there: {}", vm_of(app, name).await);
+}
+
+/// The environment as the core lists it.
+async fn listed(app: &Router, name: &str) -> brxsys_environment_provider_api::Environment {
+    let (_, body) = call(app, Who::Core, Method::GET, ENVIRONMENTS_PATH, None).await;
+    let list: EnvironmentList = serde_json::from_value(body).unwrap();
+    list.environments
+        .into_iter()
+        .find(|e| e.name == name)
+        .unwrap()
+}
+
+const INSTALLING: &str = "Installing the desktop…";
+
+#[tokio::test]
+async fn desktop_containers_are_made_with_a_screen() {
+    let test = test().await;
+    let make = |body: Value| call(&test.app, Who::User, Method::POST, "/api/vms", Some(body));
+    let (status, body) = make(json!({
+        "name": "desk", "image": "debian-13-desktop", "cpus": 2, "memory_gib": 4, "disk_gib": 20,
+    }))
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(error_of(&body).contains("only for containers"), "{body}");
+
+    let (status, body) = make(json!({
+        "name": "desk", "type": "container", "image": "debian-13-desktop",
+        "cpus": 2, "memory_gib": 4,
+    }))
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let made = test.fake.made.lock().unwrap().clone();
+    let [container] = made.as_slice() else {
+        panic!("{made:?}");
+    };
+    // The plain Debian image, as a container that runs Docker, with its desktop still to set up.
+    assert_eq!(container["source"]["alias"], "debian/13");
+    assert_eq!(
+        container["config"],
+        json!({
+            "limits.cpu": "2",
+            "limits.memory": "4GiB",
+            "user.environment.image": "debian-13-desktop",
+            "user.environment.desktop": "setup",
+            "security.nesting": "true",
+            "security.syscalls.intercept.mknod": "true",
+            "security.syscalls.intercept.setxattr": "true",
+        })
+    );
+    // Its VNC comes out where a VM's screen is.
+    let socket = std::env::temp_dir().join("desk.sock");
+    assert_eq!(
+        container["devices"],
+        json!({
+            "desktop-vnc": {
+                "type": "proxy",
+                "listen": format!("unix:{}", socket.display()),
+                "connect": "unix:/run/desktop/vnc.sock",
+                "bind": "host",
+                "mode": "0660",
+            },
+        })
+    );
+
+    let vm = vm_of(&test.app, "desk").await;
+    assert_eq!(vm["status"], "creating");
+    assert_eq!(vm["desktop"], true);
+    assert_eq!(vm_of(&test.app, "box").await["desktop"], false);
+    assert_eq!(vm_of(&test.app, "dev").await["desktop"], true);
+    let desk = listed(&test.app, "desk").await;
+    assert_eq!(desk.status, Status::Creating);
+    assert!(desk.capabilities.desktop);
+    assert!(!listed(&test.app, "box").await.capabilities.desktop);
+}
+
+#[tokio::test]
+async fn sets_up_the_desktop_once_the_container_is_made() {
+    let test = test().await;
+    test.fake.make_done.store(true, Ordering::SeqCst);
+    test.fake.add_setup_dirs();
+    let (status, body) = call(
+        &test.app,
+        Who::User,
+        Method::POST,
+        "/api/vms",
+        Some(json!({
+            "name": "desk", "type": "container", "image": "debian-13-desktop",
+            "cpus": 2, "memory_gib": 4,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+    // Made, and its desktop being set up: it's still being made until that's done.
+    let vm = until(&test.app, "desk", |_| {
+        !test.fake.execs.lock().unwrap().is_empty()
+    })
+    .await;
+    assert_eq!(vm["status"], "creating");
+    assert_eq!(vm["progress"], INSTALLING);
+    let desk = listed(&test.app, "desk").await;
+    assert_eq!(desk.status, Status::Creating);
+    assert!(!desk.ready);
+    let (status, _) = call(&test.app, Who::User, Method::DELETE, "/api/vms/desk", None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let execs = test.fake.execs.lock().unwrap().clone();
+    assert_eq!(execs[0].0, "desk");
+    assert_eq!(
+        execs[0].1["command"],
+        json!(["/bin/bash", "/usr/local/sbin/brx-desktop-setup"])
+    );
+    let Some(Node::File {
+        content, mode, uid, ..
+    }) = test.fake.node("/usr/local/sbin/brx-desktop-setup")
+    else {
+        panic!("the setup script isn't there");
+    };
+    assert_eq!((mode, uid), (0o755, 0));
+    let script = String::from_utf8(content).unwrap();
+    assert!(script.starts_with("#!/bin/bash"));
+    assert!(script.contains("-rfbunixpath /run/desktop/vnc.sock"));
+    assert!(script.contains("-noreset"));
+
+    *test.fake.exec_return.lock().unwrap() = Some(0);
+    let vm = until(&test.app, "desk", |vm| vm["status"] != "creating").await;
+    assert_eq!(vm["status"], "running", "{vm}");
+    assert_eq!(vm["desktop"], true);
+    assert_eq!(vm["progress"], Value::Null);
+    assert!(test.fake.patched.lock().unwrap().contains(&(
+        "desk".into(),
+        json!({ "config": { "user.environment.desktop": "ready" } })
+    )));
+    let desk = listed(&test.app, "desk").await;
+    assert_eq!(desk.status, Status::Running);
+    assert!(desk.ready);
+    assert!(desk.capabilities.desktop);
+}
+
+#[tokio::test]
+async fn a_failed_desktop_setup_says_why_and_can_be_deleted() {
+    let test = test().await;
+    test.fake.make_done.store(true, Ordering::SeqCst);
+    test.fake.add_setup_dirs();
+    test.fake.files.lock().unwrap().insert(
+        "/var/log/brx-desktop-setup.log".into(),
+        file(
+            format!(
+                "Reading package lists...\n{}\nE: Unable to locate package chromium\n\n",
+                "x".repeat(3000)
+            )
+            .as_bytes(),
+            0,
+            0o644,
+        ),
+    );
+    *test.fake.exec_return.lock().unwrap() = Some(100);
+    let (status, body) = call(
+        &test.app,
+        Who::User,
+        Method::POST,
+        "/api/vms",
+        Some(json!({
+            "name": "desk", "type": "container", "image": "debian-13-desktop",
+            "cpus": 2, "memory_gib": 4,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let vm = until(&test.app, "desk", |vm| vm["status"] == "failed").await;
+    let error = vm["error"].as_str().unwrap();
+    assert!(error.contains("exit code 100"), "{error}");
+    assert!(
+        error.contains("E: Unable to locate package chromium"),
+        "{error}"
+    );
+    // Only the end of a long log line.
+    assert!(error.chars().count() < 500, "{error}");
+    assert_eq!(vm["progress"], Value::Null);
+    let desk = listed(&test.app, "desk").await;
+    assert_eq!(desk.status, Status::Error);
+    assert!(desk.reason.unwrap().contains("Unable to locate package"));
+    // It's never marked as set up.
+    assert!(test.fake.patched.lock().unwrap().is_empty());
+
+    // Deleting it deletes what Incus has of it (off already here: the fake doesn't stop things).
+    for instance in test.fake.instances.lock().unwrap().iter_mut() {
+        if instance["name"] == "desk" {
+            instance["status"] = json!("Stopped");
+        }
+    }
+    let (status, body) = call(&test.app, Who::User, Method::DELETE, "/api/vms/desk", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(test.fake.instance("desk").is_none());
+}
+
+#[tokio::test]
+async fn finishes_an_unfinished_desktop_when_it_starts() {
+    let test = test().await;
+    test.fake.add_unfinished_desktop("desk");
+    let state = state_with(test.socket.clone(), names::Core::none());
+    let app = crate::app(state.clone(), None);
+
+    // Before the package picks it up again, Incus' config says it isn't made.
+    let vm = vm_of(&app, "desk").await;
+    assert_eq!(vm["status"], "creating");
+    assert_eq!(vm["progress"], INSTALLING);
+    assert_eq!(vm["desktop"], true);
+    assert!(listed(&app, "desk").await.capabilities.desktop);
+
+    tokio::spawn(vms::resume_desktops(state));
+    let vm = until(&app, "desk", |_| {
+        !test.fake.execs.lock().unwrap().is_empty()
+    })
+    .await;
+    assert_eq!(vm["status"], "creating");
+    assert_eq!(vm["image"], "Debian 13 desktop");
+    assert_eq!(vm["cpus"], 2);
+    assert_eq!(test.fake.execs.lock().unwrap().len(), 1);
+
+    *test.fake.exec_return.lock().unwrap() = Some(0);
+    let vm = until(&app, "desk", |vm| vm["status"] != "creating").await;
+    assert_eq!(vm["status"], "running", "{vm}");
+    // Other containers are left alone.
+    assert!(
+        test.fake
+            .execs
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(name, _)| name == "desk")
+    );
 }
 
 #[tokio::test]
