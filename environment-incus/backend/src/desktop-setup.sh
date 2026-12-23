@@ -123,6 +123,17 @@ cat >/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-screensaver.xml <<'EOF'
 </channel>
 EOF
 
+# No compositing in xfwm4: with it (and its vblank) on Xtigervnc the screen stays one update behind
+# until something else changes, so typed text showed up late on the Screen tab and in screenshots.
+cat >/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfwm4" version="1.0">
+  <property name="general" type="empty">
+    <property name="use_compositing" type="bool" value="false"/>
+  </property>
+</channel>
+EOF
+
 cat >/etc/systemd/system/desktop.service <<'EOF'
 [Unit]
 Description=The desktop, served as VNC on /run/desktop/vnc.sock

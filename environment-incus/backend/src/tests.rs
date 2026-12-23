@@ -1032,6 +1032,9 @@ async fn sets_up_the_desktop_once_the_container_is_made() {
     assert!(script.starts_with("#!/bin/bash"));
     assert!(script.contains("-rfbunixpath /run/desktop/vnc.sock"));
     assert!(script.contains("-noreset"));
+    // xfwm4's compositing keeps the screen one update behind on Xtigervnc: it's off by default.
+    assert!(script.contains("/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml"));
+    assert!(script.contains(r#"<property name="use_compositing" type="bool" value="false"/>"#));
 
     *test.fake.exec_return.lock().unwrap() = Some(0);
     let vm = until(&test.app, "desk", |vm| vm["status"] != "creating").await;
