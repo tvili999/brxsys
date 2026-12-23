@@ -35,6 +35,9 @@ pub struct AppState {
     pub db: SqlitePool,
     pub system: System,
     pub agent: Agent,
+    /// Held while a session is started, so that starts at the same time (a double click, a retry)
+    /// make one session: see `sessions::start`.
+    pub starting: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Serialize)]
@@ -146,7 +149,12 @@ async fn main() {
     tracing::info!(%addr, ?static_dir, agent = agent.package, "listening");
     tokio::spawn(system::register_pages());
 
-    let state = AppState { db, system, agent };
+    let state = AppState {
+        db,
+        system,
+        agent,
+        starting: Arc::default(),
+    };
     axum::serve(listener, app(state, static_dir))
         .with_graceful_shutdown(shutdown_signal())
         .await

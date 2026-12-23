@@ -6,8 +6,23 @@ import { DEFAULT_SPLIT, MAX_SPLIT, MIN_SPLIT, SPLIT_STEP, clampSplit, loadSplit,
  * Two panes side by side with a divider between them, dragged with the pointer or moved with the
  * arrow keys (Home and End to the ends, a double click back to where it starts). Where it's left is
  * kept. While dragging, the panes' iframes don't take the pointer, or the drag would stop at them.
+ *
+ * With `stacked` (on a phone), the panes lie on top of each other and only that one shows, without
+ * the divider. The other stays there, hidden, keeping its size. Both ways are the same elements,
+ * so switching between them (a resize across the breakpoint, a rotation) keeps the panes' iframes
+ * and what's in them.
  */
-export function Split({ left, right, label }: { left: ReactNode; right: ReactNode; label: string }) {
+export function Split({
+  left,
+  right,
+  label,
+  stacked,
+}: {
+  left: ReactNode
+  right: ReactNode
+  label: string
+  stacked?: 'left' | 'right'
+}) {
   const box = useRef<HTMLDivElement>(null)
   const [split, setSplit] = useState(loadSplit)
   const [dragging, setDragging] = useState(false)
@@ -54,10 +69,12 @@ export function Split({ left, right, label }: { left: ReactNode; right: ReactNod
   return (
     <div
       ref={box}
-      className={cx('split', dragging && 'split--dragging')}
-      style={{ gridTemplateColumns: `minmax(0, ${split}fr) auto minmax(0, ${1 - split}fr)` }}
+      className={cx('split', dragging && 'split--dragging', stacked && 'split--stacked')}
+      style={stacked ? undefined : { gridTemplateColumns: `minmax(0, ${split}fr) auto minmax(0, ${1 - split}fr)` }}
     >
-      <div className="split-pane">{left}</div>
+      <div className="split-pane" data-away={stacked === 'right' || undefined}>
+        {left}
+      </div>
       <div
         className="split-divider"
         role="separator"
@@ -68,6 +85,7 @@ export function Split({ left, right, label }: { left: ReactNode; right: ReactNod
         aria-valuenow={percent}
         aria-valuetext={`${percent}%`}
         tabIndex={0}
+        hidden={stacked !== undefined}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -76,7 +94,9 @@ export function Split({ left, right, label }: { left: ReactNode; right: ReactNod
         onKeyDown={onKeyDown}
         onDoubleClick={() => change(DEFAULT_SPLIT)}
       />
-      <div className="split-pane">{right}</div>
+      <div className="split-pane" data-away={stacked === 'left' || undefined}>
+        {right}
+      </div>
     </div>
   )
 }

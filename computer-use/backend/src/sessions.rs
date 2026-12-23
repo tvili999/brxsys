@@ -15,7 +15,7 @@ use serde::Serialize;
 use crate::{
     AppState,
     error::ApiError,
-    system::{self, ENVIRONMENT_LABEL},
+    system::{self, Desktop, ENVIRONMENT_LABEL},
     user::User,
 };
 
@@ -136,13 +136,63 @@ pub fn note(environment: &str, package: &str) -> String {
     )
 }
 
-/// Starts a session on the environment for the user, and remembers it: 201 with the session.
+/// Starts a session on the environment for the user, and remembers it: 201 with the session. The
+/// environment must be there with a desktop. Starts come one at a time, and one that had to wait
+/// while another started a session for the same user and environment gets that one (200), so a
+/// double click or a retry makes no second session.
 async fn start(
     user: User,
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Result<(StatusCode, Json<Session>), ApiError> {
     check_name(&name)?;
+    // What was remembered last when the call came: a session started after it, meanwhile, is ours.
+    let arrived: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM sessions")
+        .fetch_one(&state.db)
+        .await?;
+    let core = state
+        .system
+        .find_package(ENVIRONMENT_LABEL)
+        .await
+        .map_err(ApiError::Unavailable)?
+        .ok_or_else(|| ApiError::Unavailable("the environment package isn't installed".into()))?;
+    match state
+        .system
+        .desktop(&core, &name)
+        .await
+        .map_err(ApiError::Unavailable)?
+    {
+        Desktop::Yes => {}
+        Desktop::No => {
+            return Err(ApiError::BadRequest(format!("{name} has no desktop")));
+        }
+        Desktop::Missing => {
+            return Err(ApiError::NotFound(format!(
+                "there's no environment called {name}"
+            )));
+        }
+    }
+    let _starting = state.starting.lock().await;
+    let meanwhile: Option<(i64, String)> = sqlx::query_as(
+        "SELECT session_id, created_at FROM sessions
+         WHERE user_id = ? AND environment = ? AND id > ? ORDER BY id DESC LIMIT 1",
+    )
+    .bind(user.0)
+    .bind(&name)
+    .bind(arrived)
+    .fetch_optional(&state.db)
+    .await?;
+    if let Some((id, created_at)) = meanwhile {
+        return Ok((
+            StatusCode::OK,
+            Json(Session {
+                id,
+                created_at,
+                running: false,
+                waiting: false,
+            }),
+        ));
+    }
     let id = state
         .agent
         .start(user.0, &name, &note(&name, &system::package()))

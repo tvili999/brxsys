@@ -111,6 +111,91 @@ impl System {
     }
 }
 
+/// Whether an environment is there, and has a desktop.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Desktop {
+    /// It has one.
+    Yes,
+    /// It's there, without one.
+    No,
+    /// There's no environment with the name.
+    Missing,
+}
+
+/// What the core's name check answers (`NameCheck` in the provider API), as far as needed here.
+#[derive(Deserialize)]
+struct NameCheck {
+    available: bool,
+    owner: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct EnvironmentList {
+    #[serde(default)]
+    environments: Vec<ProviderEnvironment>,
+}
+
+#[derive(Deserialize)]
+struct ProviderEnvironment {
+    name: String,
+    #[serde(default)]
+    capabilities: Capabilities,
+}
+
+#[derive(Deserialize, Default)]
+struct Capabilities {
+    #[serde(default)]
+    desktop: bool,
+}
+
+impl System {
+    /// GETs `path` on the system and reads its JSON, saying what went wrong as a sentence.
+    async fn get_json<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        what: &str,
+    ) -> Result<T, String> {
+        self.request(reqwest::Method::GET, path)?
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|err| format!("couldn't ask {what}: {err}"))?
+            .json()
+            .await
+            .map_err(|err| format!("couldn't read {what}'s answer: {err}"))
+    }
+
+    /// Whether the environment `name` is there with a desktop: the environments' core (`core`)
+    /// names the provider that has it (its name check takes package calls, its list only the
+    /// user's), and the provider's list says what it can do (as the core's own list would).
+    pub async fn desktop(&self, core: &str, name: &str) -> Result<Desktop, String> {
+        let check: NameCheck = self
+            .get_json(&format!("/pkg/{core}/env/v1/names/{name}"), core)
+            .await?;
+        let owner = match check.owner {
+            Some(owner) => owner,
+            None if check.available => return Ok(Desktop::Missing),
+            // The providers couldn't be listed.
+            None => {
+                return Err(check
+                    .error
+                    .unwrap_or_else(|| format!("{core} couldn't look the environment up")));
+            }
+        };
+        let list: EnvironmentList = self
+            .get_json(&format!("/pkg/{owner}/env/v1/environments"), &owner)
+            .await?;
+        Ok(
+            match list.environments.iter().find(|env| env.name == name) {
+                Some(env) if env.capabilities.desktop => Desktop::Yes,
+                Some(_) => Desktop::No,
+                None => Desktop::Missing,
+            },
+        )
+    }
+}
+
 #[derive(Serialize)]
 struct Page<'a> {
     package: &'a str,

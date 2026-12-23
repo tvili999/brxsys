@@ -15,6 +15,7 @@ pub enum ApiError {
     /// doesn't count as the user in person.
     MadeForUser,
     BadRequest(String),
+    NotFound(String),
     /// A package this one needs (the agent) isn't there or failed, saying what.
     Unavailable(String),
     Internal(String),
@@ -49,6 +50,7 @@ impl IntoResponse for ApiError {
                 "a package's call made for a user can't act as the user here".into(),
             ),
             Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
+            Self::NotFound(message) => (StatusCode::NOT_FOUND, message),
             Self::Unavailable(message) => (StatusCode::SERVICE_UNAVAILABLE, message),
             Self::Internal(err) => {
                 tracing::error!(%err, "internal error");

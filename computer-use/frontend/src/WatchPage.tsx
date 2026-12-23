@@ -36,7 +36,8 @@ type Tab = 'desktop' | 'chat'
 /**
  * An environment's watch page (`/env/<name>[?session=<id>]`): its screen on the left, an agent
  * session's chat on the right, with a divider between them. On a phone they're two tabs instead;
- * both stay mounted, so the screen and the chat stay connected while the other one shows.
+ * both stay mounted, so the screen and the chat stay connected while the other one shows, and when
+ * the page crosses between the two layouts.
  *
  * The session is the one in the URL, else the environment's newest. A new one is started by the
  * backend, which tells it which environment it works on.
@@ -62,7 +63,14 @@ export function WatchPage({ setup, core, name, query }: { setup: Setup; core: st
     />
   )
   const chat = setup.agent ? (
-    <ChatPane agent={setup.agent} name={name} chosen={chosen} />
+    <ChatPane
+      agent={setup.agent}
+      name={name}
+      chosen={chosen}
+      // Sessions start only on an environment with a desktop (the backend checks too). Until the
+      // environments are known, the button is there.
+      canStart={snapshot === null || environment !== null}
+    />
   ) : (
     <div className="pane-state">
       <EmptyState
@@ -79,45 +87,42 @@ export function WatchPage({ setup, core, name, query }: { setup: Setup; core: st
         <IconButton variant="ghost" size="sm" label="All environments" icon={<ArrowLeft />} onClick={() => navigate('/')} />
         <h1 className="watch-name">{name}</h1>
         {environment && <EnvironmentStatus environment={environment} />}
-        <a className="watch-link" href={environmentPage(core, name)} target="_top">
+        <a
+          className="watch-link"
+          href={environmentPage(core, name)}
+          target="_top"
+          aria-label="Open in Environments"
+          title="Open in Environments"
+        >
           <ExternalLink aria-hidden />
-          <span>Open in Environments</span>
+          <span className="watch-link-text">Open in Environments</span>
         </a>
       </header>
-      {phone ? (
-        <>
-          <Nav aria-label="Show" className="watch-tabs">
-            <NavItem icon={<Monitor />} active={tab === 'desktop'} onClick={() => setTab('desktop')}>
-              Desktop
-            </NavItem>
-            <NavItem icon={<MessageSquare />} active={tab === 'chat'} onClick={() => setTab('chat')}>
-              Chat
-            </NavItem>
-          </Nav>
-          <div className="watch-stack">
-            <section className="pane" aria-label="Desktop" data-away={tab !== 'desktop' || undefined}>
-              {desktop}
-            </section>
-            <section className="pane" aria-label="Chat" data-away={tab !== 'chat' || undefined}>
-              {chat}
-            </section>
-          </div>
-        </>
-      ) : (
-        <Split
-          label="Resize the desktop and the chat"
-          left={
-            <section className="pane" aria-label="Desktop">
-              {desktop}
-            </section>
-          }
-          right={
-            <section className="pane" aria-label="Chat">
-              {chat}
-            </section>
-          }
-        />
+      {phone && (
+        <Nav aria-label="Show" className="watch-tabs">
+          <NavItem icon={<Monitor />} active={tab === 'desktop'} onClick={() => setTab('desktop')}>
+            Desktop
+          </NavItem>
+          <NavItem icon={<MessageSquare />} active={tab === 'chat'} onClick={() => setTab('chat')}>
+            Chat
+          </NavItem>
+        </Nav>
       )}
+      {/* One tree for both layouts: crossing the breakpoint keeps the screen and the chat. */}
+      <Split
+        label="Resize the desktop and the chat"
+        stacked={phone ? (tab === 'desktop' ? 'left' : 'right') : undefined}
+        left={
+          <section className="pane" aria-label="Desktop">
+            {desktop}
+          </section>
+        }
+        right={
+          <section className="pane" aria-label="Chat">
+            {chat}
+          </section>
+        }
+      />
     </div>
   )
 }
@@ -217,8 +222,18 @@ function OpenEnvironments({ href, label }: { href: string; label: string }) {
 }
 
 /** The chat of the session chosen, with the environment's other sessions to switch to and a button
- * for a new one. */
-function ChatPane({ agent, name, chosen }: { agent: string; name: string; chosen: number | null }) {
+ * for a new one (with `canStart`: not for an environment that isn't there, or has no desktop). */
+function ChatPane({
+  agent,
+  name,
+  chosen,
+  canStart,
+}: {
+  agent: string
+  name: string
+  chosen: number | null
+  canStart: boolean
+}) {
   const load = useCallback(() => loadSessions(name), [name])
   const { data: listed, setData, error } = usePolling(load, SESSIONS_REFRESH_MS)
   const [starting, setStarting] = useState(false)
@@ -268,16 +283,24 @@ function ChatPane({ agent, name, chosen }: { agent: string; name: string; chosen
   } else if (!session) {
     body = (
       <div className="pane-state">
-        <EmptyState
-          icon={<MessageSquare />}
-          title={`No session on ${name} yet`}
-          description="Start one, then tell the agent what to do: you see it work on the desktop."
-          action={
-            <Button variant="primary" size="sm" icon={<Plus />} loading={starting} onClick={() => void start()}>
-              Start a session
-            </Button>
-          }
-        />
+        {canStart ? (
+          <EmptyState
+            icon={<MessageSquare />}
+            title={`No session on ${name} yet`}
+            description="Start one, then tell the agent what to do: you see it work on the desktop."
+            action={
+              <Button variant="primary" size="sm" icon={<Plus />} loading={starting} onClick={() => void start()}>
+                Start a session
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            icon={<MessageSquare />}
+            title={`No session on ${name}`}
+            description="Sessions start on an environment with a desktop."
+          />
+        )}
       </div>
     )
   } else {
@@ -300,9 +323,11 @@ function ChatPane({ agent, name, chosen }: { agent: string; name: string; chosen
               </option>
             ))}
           </Select>
-          <Button size="sm" icon={<Plus />} loading={starting} onClick={() => void start()}>
-            New session
-          </Button>
+          {canStart && (
+            <Button size="sm" icon={<Plus />} loading={starting} onClick={() => void start()}>
+              New session
+            </Button>
+          )}
         </div>
       )}
       {startError && (

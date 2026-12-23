@@ -83,6 +83,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  padding-right: 6px;
 }
 
 .watch-name {
@@ -95,6 +96,7 @@
 }
 
 .watch-link {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -104,8 +106,21 @@
 }
 
 .watch-link svg {
+  flex: none;
   width: 14px;
   height: 14px;
+}
+
+/* On a phone the link is only its icon, so the name keeps the room. */
+@media (width < 640px) {
+  .watch-link-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /* Desktop and chat side by side; the columns come from the divider's place. */
@@ -160,25 +175,27 @@
   pointer-events: none;
 }
 
-/* On a phone: tabs, with both panes laid out on top of each other, the one not shown hidden but
-   still there, so its page keeps its size and its connection. */
+/* On a phone: tabs, with both panes laid out on top of each other in the same cell, the one not
+   shown hidden but still there, so its page keeps its size and its connection. */
 .watch-tabs {
   flex: none;
 }
 
-.watch-stack {
-  position: relative;
-  flex: 1;
-  min-height: 0;
+.split--stacked {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.watch-stack > .pane {
-  position: absolute;
-  inset: 0;
+.split--stacked > .split-pane {
+  grid-area: 1 / 1;
 }
 
-.watch-stack > .pane[data-away] {
+.split--stacked > .split-pane[data-away] {
   visibility: hidden;
+}
+
+.split--stacked > .split-divider {
+  display: none;
 }
 
 .pane {

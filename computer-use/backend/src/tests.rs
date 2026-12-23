@@ -1,5 +1,5 @@
 //! The API end to end, against a fake system that lists packages and proxies `/pkg/agent/` to a
-//! fake agent, as the real ones do.
+//! fake agent, and the environments' core and a provider to fakes, as the real ones do.
 
 use std::{
     collections::BTreeMap,
@@ -27,7 +27,12 @@ struct Fake {
     sessions: BTreeMap<i64, (i64, bool)>,
     /// The bodies the agent was asked to start sessions with.
     started: Vec<Value>,
+    /// The provider's environments: whether each has a desktop.
+    environments: BTreeMap<String, bool>,
 }
+
+/// The provider that has the environments.
+const PROVIDER: &str = "incus";
 
 type Shared = Arc<Mutex<Fake>>;
 
@@ -41,6 +46,8 @@ async fn start(State(fake): State<Shared>, Json(body): Json<Value>) -> Response 
     if let Some(response) = agent_missing(&fake) {
         return response;
     }
+    // Long enough for starts at the same time to overlap.
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     let mut fake = fake.lock().unwrap();
     let id = fake.sessions.keys().last().map_or(1, |last| last + 1);
     let user = body["user"].as_i64().unwrap();
@@ -64,6 +71,37 @@ async fn status(
         }
         _ => (StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))).into_response(),
     }
+}
+
+/// The core's name check: which provider has the name.
+async fn name_check(State(fake): State<Shared>, Path(name): Path<String>) -> Json<Value> {
+    Json(
+        match fake.lock().unwrap().environments.contains_key(&name) {
+            true => {
+                json!({ "name": name, "available": false, "owner": PROVIDER, "error": "taken" })
+            }
+            false => json!({ "name": name, "available": true }),
+        },
+    )
+}
+
+/// The provider's list.
+async fn provider_list(State(fake): State<Shared>) -> Json<Value> {
+    let environments: Vec<Value> = fake
+        .lock()
+        .unwrap()
+        .environments
+        .iter()
+        .map(|(name, desktop)| {
+            json!({
+                "name": name,
+                "status": "running",
+                "capabilities": { "terminal": true, "desktop": desktop },
+                "detail_url": "/x",
+            })
+        })
+        .collect();
+    Json(json!({ "name": "Incus", "environments": environments }))
 }
 
 async fn packages(
@@ -100,12 +138,20 @@ async fn setup() -> (Router, Shared, tempfile::TempDir) {
             "dev_environment".into(),
             json!({ "brxsys.environment-core": "1" }),
         );
+        for (name, desktop) in [("desk", true), ("other", true), ("server", false)] {
+            fake.environments.insert(name.into(), desktop);
+        }
     }
     let system = Router::new()
         .route("/api/packages", get(packages))
         .route("/api/packages/{name}", get(package))
         .route("/pkg/agent/api/automations/sessions", post(start))
         .route("/pkg/agent/api/automations/sessions/{id}", get(status))
+        .route("/pkg/dev_environment/env/v1/names/{name}", get(name_check))
+        .route(
+            &format!("/pkg/{PROVIDER}/env/v1/environments"),
+            get(provider_list),
+        )
         .with_state(Arc::clone(&fake));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -115,7 +161,13 @@ async fn setup() -> (Router, Shared, tempfile::TempDir) {
     let db = db::open(&dir.path().join("computer-use.db")).await.unwrap();
     let system = System::at(&url);
     let agent = Agent::new("agent".into(), system.clone());
-    (app(AppState { db, system, agent }, None), fake, dir)
+    let state = AppState {
+        db,
+        system,
+        agent,
+        starting: Arc::default(),
+    };
+    (app(state, None), fake, dir)
 }
 
 async fn call(
@@ -264,4 +316,50 @@ async fn only_the_user_in_person_with_a_valid_name() {
     let (status, _) = call(&app, "GET", "/api/setup", &made_for_user).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(fake.lock().unwrap().started.is_empty());
+}
+
+#[tokio::test]
+async fn only_on_an_environment_with_a_desktop() {
+    let (app, fake, _dir) = setup().await;
+    let (status, body) = call(&app, "POST", "/api/environments/ghost/sessions", ALICE).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = call(&app, "POST", "/api/environments/server/sessions", ALICE).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(fake.lock().unwrap().started.is_empty());
+    let (_, body) = call(&app, "GET", "/api/environments/ghost/sessions", ALICE).await;
+    assert_eq!(body, json!([]));
+
+    // Without the environments' core, nothing can be checked: nothing is started.
+    fake.lock().unwrap().packages.remove("dev_environment");
+    let (status, _) = call(&app, "POST", "/api/environments/desk/sessions", ALICE).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(fake.lock().unwrap().started.is_empty());
+}
+
+#[tokio::test]
+async fn starts_at_the_same_time_make_one_session() {
+    let (app, fake, _dir) = setup().await;
+    let calls = (0..5).map(|_| call(&app, "POST", "/api/environments/desk/sessions", ALICE));
+    let answers = futures_util::future::join_all(calls).await;
+    let created = answers
+        .iter()
+        .filter(|(status, _)| *status == StatusCode::CREATED)
+        .count();
+    assert_eq!(created, 1, "{answers:?}");
+    assert!(
+        answers.iter().all(|(_, body)| body["id"] == 1),
+        "{answers:?}"
+    );
+    assert_eq!(fake.lock().unwrap().started.len(), 1);
+
+    // Another user's, or another environment's, at the same time are their own.
+    let (bob, other) = tokio::join!(
+        call(&app, "POST", "/api/environments/desk/sessions", BOB),
+        call(&app, "POST", "/api/environments/other/sessions", ALICE),
+    );
+    assert_eq!((bob.0, other.0), (StatusCode::CREATED, StatusCode::CREATED));
+    assert_ne!(bob.1["id"], other.1["id"]);
+    // One after another, each makes its own.
+    let (status, _) = call(&app, "POST", "/api/environments/desk/sessions", ALICE).await;
+    assert_eq!(status, StatusCode::CREATED);
 }
