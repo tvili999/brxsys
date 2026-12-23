@@ -1,6 +1,7 @@
 mod crypto;
 mod entries;
 mod error;
+mod show;
 mod skills;
 mod spa;
 mod store;
@@ -12,7 +13,13 @@ mod v1;
 
 use std::{env, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
-use axum::{Json, Router, routing::get};
+use axum::{
+    Json, Router,
+    http::{HeaderValue, header::CACHE_CONTROL},
+    middleware::map_response,
+    response::Response,
+    routing::get,
+};
 use serde::Serialize;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
@@ -39,16 +46,26 @@ async fn health() -> Json<Health> {
     })
 }
 
+/// Answers of the API have secrets' values, which no cache should keep.
+async fn no_store(mut response: Response) -> Response {
+    let value = HeaderValue::from_static("no-store");
+    response.headers_mut().insert(CACHE_CONTROL, value);
+    response
+}
+
 fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
         .merge(entries::router())
         .merge(temporary_api::router())
-        .merge(v1::router());
-    // The app's own API under /api; the skills API (for the agent) at its own paths.
+        .merge(v1::router())
+        .merge(show::api_router())
+        .layer(map_response(no_store));
+    // The app's own API under /api; the skills and UIs (for the agent) at their own paths.
     let router = Router::new()
         .nest("/api", api)
         .merge(skills::router())
+        .merge(show::router())
         .with_state(state);
 
     // In dev, Vite serves the frontend and proxies /api here.

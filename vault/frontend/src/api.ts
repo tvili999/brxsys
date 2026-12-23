@@ -32,6 +32,15 @@ export type TemporaryEntry = {
   expires_at: string
 }
 
+/** An entry as the UI in the chat shows it: an ordinary one has a `name`, a temporary one `expires_at`. */
+export type ShownEntry = {
+  id: string
+  name?: string
+  description: string
+  fields: Field[]
+  expires_at?: string
+}
+
 /** A field as it's saved: without a value or file, an existing field (`id`) keeps its own. */
 export type FieldInput = {
   id?: string

@@ -26,7 +26,7 @@ use crate::{
     error::ApiError,
     store::{Body, Kind, Store},
     temporary::{PREFIX, short_name},
-    user::Caller,
+    user::{Caller, User},
 };
 
 pub fn router() -> Router<AppState> {
@@ -111,7 +111,7 @@ async fn entry(
     caller: Caller,
     Path(name): Path<String>,
 ) -> Result<Json<Read>, ApiError> {
-    let entry = find(store(&state)?, &caller, &name).await?;
+    let entry = find(store(&state)?, caller.user(), &name).await?;
     tracing::info!(%caller, entry = entry.log_name(), "read an entry");
     let fields = entry
         .body
@@ -146,7 +146,7 @@ async fn field(
     Path((name, field_name)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let store = store(&state)?;
-    let entry = find(store, &caller, &name).await?;
+    let entry = find(store, caller.user(), &name).await?;
     let log_name = entry.log_name();
     let temporary = entry.expires_at.is_some();
     let Some(field) = entry
@@ -179,12 +179,14 @@ async fn field(
 }
 
 /// An entry a name led to, ordinary or temporary.
-struct Found {
-    name: String,
-    shared: bool,
-    body: Body,
+pub struct Found {
+    /// Its id among the ordinary ones or the temporary ones.
+    pub id: String,
+    pub name: String,
+    pub shared: bool,
+    pub body: Body,
     /// Only a temporary entry has one.
-    expires_at: Option<String>,
+    pub expires_at: Option<String>,
 }
 
 impl Found {
@@ -197,11 +199,13 @@ impl Found {
     }
 }
 
-async fn find(store: &Store, caller: &Caller, name: &str) -> Result<Found, ApiError> {
+/// The entry a name means for `user`, or for a caller without one.
+pub async fn find(store: &Store, user: Option<User>, name: &str) -> Result<Found, ApiError> {
     if name.starts_with(PREFIX) {
         match store.temporary.find(name).await {
             Ok(entry) => {
                 return Ok(Found {
+                    id: entry.id,
                     name: entry.name,
                     shared: true,
                     body: entry.body,
@@ -214,10 +218,11 @@ async fn find(store: &Store, caller: &Caller, name: &str) -> Result<Found, ApiEr
         }
     }
     let entry = store
-        .find(caller.user(), name)
+        .find(user, name)
         .await
         .map_err(|err| missing(err, name))?;
     Ok(Found {
+        id: entry.id,
         name: entry.name,
         shared: entry.owner.is_none(),
         body: entry.body,
@@ -241,10 +246,7 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
-    use crate::{
-        store::{Draft, DraftField, Store},
-        user::User,
-    };
+    use crate::store::{Draft, DraftField, Store};
 
     fn draft(shared: bool, token: &str) -> Draft {
         Draft {
