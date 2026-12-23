@@ -37,8 +37,8 @@ use crate::{
 #[derive(Clone)]
 pub struct AppState {
     pub registry: Arc<Registry>,
-    /// What the commands that a stop interrupted wrote, until it's read.
-    pub interrupted: Arc<tools::Interrupted>,
+    /// The shell calls waiting for their provider, and what those nobody read got.
+    pub shell_calls: Arc<tools::ShellCalls>,
 }
 
 #[derive(Serialize)]
@@ -165,14 +165,17 @@ async fn main() {
     tracing::info!(%addr, ?static_dir, "listening");
     tokio::spawn(system::register_pages());
 
-    axum::serve(listener, app(
-        AppState {
-            registry,
-            interrupted: Arc::default(),
-        },
-        static_dir,
-    ))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .expect("server error");
+    axum::serve(
+        listener,
+        app(
+            AppState {
+                registry,
+                shell_calls: Arc::default(),
+            },
+            static_dir,
+        ),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .expect("server error");
 }
