@@ -275,6 +275,7 @@ mod tests {
             vision: false,
         };
         let providers = [Provider {
+            auto_models: Vec::new(),
             id: "p".into(),
             name: "P".into(),
             dev: false,
