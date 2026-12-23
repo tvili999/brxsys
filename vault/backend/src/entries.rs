@@ -34,8 +34,11 @@ const MAX_FILE_NAME: usize = 255;
 /// Room for a few files at their largest, as base64.
 pub const MAX_BODY: usize = 16 * 1024 * 1024;
 
+/// What entries' and fields' names look like.
+pub const NAME_PATTERN: &str = "^[a-z0-9]+(-[a-z0-9]+)*$";
+
 static NAME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new("^[a-z0-9]+(-[a-z0-9]+)*$").expect("the name pattern is valid"));
+    LazyLock::new(|| Regex::new(NAME_PATTERN).expect("the name pattern is valid"));
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -242,7 +245,7 @@ pub struct FieldInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FileInput {
+pub struct FileInput {
     name: String,
     #[serde(rename = "type", default)]
     content_type: String,
@@ -251,15 +254,20 @@ struct FileInput {
 }
 
 impl FieldInput {
-    /// A new secret field.
-    pub fn secret(name: String, value: String) -> Self {
+    /// A new field.
+    pub fn new(name: String, kind: Kind, value: Option<String>, file: Option<FileInput>) -> Self {
         Self {
             id: None,
             name,
-            kind: Kind::Secret,
-            value: Some(value),
-            file: None,
+            kind,
+            value,
+            file,
         }
+    }
+
+    /// A new secret field.
+    pub fn secret(name: String, value: String) -> Self {
+        Self::new(name, Kind::Secret, Some(value), None)
     }
 }
 
@@ -347,6 +355,10 @@ pub fn check_content(
 }
 
 impl FileInput {
+    pub fn is_empty(&self) -> bool {
+        self.content.is_empty()
+    }
+
     fn check(self, field: &str) -> Result<NewFile, ApiError> {
         let name = self.name.trim().to_owned();
         if name.is_empty() || name.len() > MAX_FILE_NAME || name.contains(['/', '\\']) {

@@ -12,10 +12,8 @@ import {
 } from '@brxsys/ui-kit'
 import { Eye, EyeOff, Paperclip, Plus, X } from '@brxsys/ui-kit/icons'
 import { useRef, useState, type FocusEvent, type FormEvent } from 'react'
-import { api, errorMessage, readBase64, type Entry, type EntryInput, type FieldInput, type Kind } from './api'
+import { api, errorMessage, MAX_FILE, readBase64, type Entry, type EntryInput, type FieldInput, type Kind } from './api'
 import { IGNORED, LITERAL } from './inputs'
-
-const MAX_FILE = 1024 * 1024
 
 type Row = {
   key: number

@@ -13,3 +13,18 @@ export function formatExpiresIn(iso: string, now: number): string {
   const [count, unit] = hours < 48 ? [hours, 'hour'] : [Math.round(left / DAY), 'day']
   return `in ${count} ${unit}${count === 1 ? '' : 's'}`
 }
+
+/** When something expires, as the user would say it: `today 14:30`, `tomorrow 14:30`, `Jan 31, 14:30`. */
+export function formatExpiresAt(iso: string, now: number): string {
+  const at = new Date(iso)
+  const time = at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  const today = new Date(now)
+  // By the calendar, as a day isn't always 24 hours.
+  const isIn = (days: number) => {
+    const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + days)
+    return day.toDateString() === at.toDateString()
+  }
+  if (isIn(0)) return `today ${time}`
+  if (isIn(1)) return `tomorrow ${time}`
+  return `${at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`
+}

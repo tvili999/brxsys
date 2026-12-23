@@ -11,10 +11,8 @@ they can add is a temporary one (below).
   command output, files you show, commit messages or your replies. Whatever is in the chat is
   stored and sent to the model's provider.
 - Read a secret straight into the command or file that needs it, and use it from there.
-- When a credential is missing, tell the user which entry to add in the vault's page (Settings →
-  Packages → {{package}} → Secrets), shared with everyone: a name, a description saying what it's
-  for, and its fields, e.g. `gitlab-bot` with `username` (text) and `token` (secret). Then wait
-  for them.
+- When a credential is missing, check the list first, then ask for it with a form (below). Ask only
+  for what the task needs.
 - When a login with an entry fails, say which entry; don't work around it with another
   credential.
 
@@ -65,6 +63,46 @@ password=$(curl -sf -H "$auth" "$api/entries/$name/password")
 - To delete it early, or to keep it for good under a name of its own, the user has buttons where you
   show it as a block (below), and in the vault's page (Settings → Packages → {{package}} → Secrets →
   Temporary).
+
+## Asking the user for a secret
+
+Ask with the UI `{{package}}/request`: a form in your reply, whose values go straight to the vault
+and never through you.
+
+1. Call `ui_create`, e.g. with:
+   ```json
+   {"ui": "{{package}}/request", "params": {
+     "title": "Login for the staging server",
+     "reason": "To deploy the new version there.",
+     "fields": [
+       {"name": "username", "type": "text", "default": "deploy"},
+       {"name": "password", "type": "secret", "help": "The one from the welcome mail."}
+     ]
+   }}
+   ```
+   - A field's `type` is `text` (not hidden, e.g. a user name), `secret`, `long_text` (a secret of
+     several lines, e.g. an SSH key), `file` (at most 1 MB) or `choice` (with `options`). `label`,
+     `help`, `"required": false` and, for text and choice, `default` are optional.
+   - The user decides how long it's kept: for a while (the default) or permanently. For something
+     needed again and again, suggest it with `"keep": "permanent"` and a `name`, e.g. `gitlab-bot`.
+   - The parameters are in the conversation: never put a secret in them.
+2. Link the reference in your reply, alone on its line: `[Login for staging](brx-ui:255)`. End your
+   turn there: the answer is the user's next message.
+3. The answer has no values, only where they are:
+   `{"status": "saved", "entry": "tmp-...", "fields": [{"name": "username", "type": "text"}, ...],
+   "expires_at": "..."}`. Read them by the entry's name, as above; a permanent one has no
+   `expires_at`, and a field the user left empty isn't there. A `long_text` is as they pasted it,
+   maybe without the newline at its end that an SSH key needs:
+   `(umask 077; { curl -sf -H "$auth" "$api/entries/$name/key"; echo; } > ~/.ssh/id_ed25519)`.
+   `{"status": "declined"}` means they don't want to: don't ask again, go on without it or ask what
+   they want instead.
+
+What was saved is as secret as before: never print it, not even to check it.
+
+Without the tool `ui_create`, e.g. in a subagent, say which entry is missing instead: its name, a
+description, and its fields, e.g. `gitlab-bot` with `username` (text) and `token` (secret). The user
+adds it in the vault's page (Settings → Packages → {{package}} → Secrets), shared with everyone. A
+subagent says so in its report.
 
 ## Showing the user a secret
 

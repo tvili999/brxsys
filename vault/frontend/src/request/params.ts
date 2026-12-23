@@ -1,0 +1,20 @@
+/** What the agent asks for with the UI `request` (see `backend/src/request.rs`, which checks it). */
+export type Params = {
+  title: string
+  reason?: string
+  fields: AskedField[]
+  /** A suggestion for a permanent entry. */
+  name?: string
+  /** What's selected at first. */
+  keep?: 'temporary' | 'permanent'
+}
+
+export type AskedField = {
+  name: string
+  type: 'text' | 'secret' | 'long_text' | 'file' | 'choice'
+  label?: string
+  help?: string
+  required?: boolean
+  default?: string
+  options?: string[]
+}

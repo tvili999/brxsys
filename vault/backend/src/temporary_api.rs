@@ -84,11 +84,12 @@ struct TemporaryInput {
 impl TemporaryInput {
     async fn create(self, state: &AppState) -> Result<TemporaryEntry, ApiError> {
         let (description, fields) = check_content(&self.description, self.fields)?;
-        save(state, description, fields, self.expires_in).await
+        save_temporary(state, description, fields, self.expires_in).await
     }
 }
 
-async fn save(
+/// Creates one after checking how long it stays.
+pub async fn save_temporary(
     state: &AppState,
     description: String,
     fields: Vec<DraftField>,
@@ -232,7 +233,7 @@ async fn create_with_key(
             let input = FieldInput::secret(field, raw_value(&body)?);
             let (description, fields) =
                 check_content(&query.description.unwrap_or_default(), vec![input])?;
-            save(&state, description, fields, query.expires_in).await?
+            save_temporary(&state, description, fields, query.expires_in).await?
         }
         None if query.description.is_some() || query.expires_in.is_some() => {
             return Err(bad(

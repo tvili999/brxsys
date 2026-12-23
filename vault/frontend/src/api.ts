@@ -57,6 +57,17 @@ export type EntryInput = {
   fields: FieldInput[]
 }
 
+/** What the agent hears of a form, and the conversation keeps: never a value. Made by the vault. */
+export type RequestAnswer =
+  | { status: 'declined' }
+  | { status: 'saved'; entry: string; fields: { name: string; type: string }[]; expires_at?: string }
+
+/** What a form saved: a temporary entry when its answer has `expires_at`. */
+export type SavedRequest = { id: string; answer: RequestAnswer & { status: 'saved' } }
+
+/** The largest file a field can have, in bytes. */
+export const MAX_FILE = 1024 * 1024
+
 export class ApiError extends Error {
   status: number
 
