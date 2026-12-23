@@ -1,6 +1,16 @@
 import { MODAL_FRAME_NAME } from '@brxsys/client'
 import { Banner, Button, EmptyState, IconButton, Modal, cx, useToast } from '@brxsys/ui-kit'
-import { Bookmark, BookmarkCheck, ChevronDown, MessageSquareX, PanelLeft, Plug, Trash2 } from '@brxsys/ui-kit/icons'
+import {
+  Bookmark,
+  BookmarkCheck,
+  ChevronDown,
+  ExternalLink,
+  MessageSquare,
+  MessageSquareX,
+  PanelLeft,
+  Plug,
+  Trash2,
+} from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   api,
@@ -42,12 +52,15 @@ const MAX_TITLE = 60
 /** Under the kit's tablet breakpoint the sessions tree is a drawer (see chat.css). */
 const DRAWER_MEDIA = '(width < 960px)'
 
-export function ChatPage() {
+/** The chat page; `embed` makes it the page of the one session in the hash (`/embed#<id>`), for
+ * another package's page to embed: the same conversation, without the sessions tree, and it neither
+ * starts sessions nor changes the one the full page opens again. */
+export function ChatPage({ embed = false }: { embed?: boolean }) {
   const toast = useToast()
   const [folders, setFolders] = useState<Folder[] | null>(null)
   const [sessions, setSessions] = useState<Session[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [start] = useState(startSession)
+  const [start] = useState(() => startSession(embed))
   const [selected, setSelected] = useState<number | null>(start.id)
   const [pending, setPending] = useState<{ session: number | null; text: string; files: FileBlock[] } | null>(null)
   /** What each session's queue holds, as last asked (see `queue.rs`). */
@@ -339,11 +352,12 @@ export function ChatPage() {
     }
   }, [missing, selected, refreshSessions, start, select])
   const notFound = missing && checked === selected
-  // What's selected is opened again next time, a new session (null) included. Not in a modal: one
-  // shown there (e.g. a kanban step's) isn't the user's open chat. One that isn't there is forgotten.
+  // What's selected is opened again next time, a new session (null) included. Not in a modal or
+  // embedded: one shown there (e.g. a kanban step's) isn't the user's open chat. One that isn't there
+  // is forgotten.
   useEffect(() => {
-    if (!IN_MODAL) writeLastSession(notFound ? null : selected)
-  }, [selected, notFound])
+    if (!IN_MODAL && !embed) writeLastSession(notFound ? null : selected)
+  }, [selected, notFound, embed])
   const active = missing ? null : selected
   const activeSession = sessions?.find((session) => session.id === active)
   /** Sessions whose run the user stopped here, until it ends: its end plays no sound. */
@@ -692,8 +706,8 @@ export function ChatPage() {
   return (
     // The tree sits in the margin left of the card, so the card keeps its full width and stays
     // centered when there's room.
-    <div className="chat-page">
-      {folders && sessions && (
+    <div className={cx('chat-page', embed && 'chat-page--embed')}>
+      {folders && sessions && !embed && (
         <SessionTree
           id={drawerId}
           className={cx(drawerOpen && 'chat-sidebar--open')}
@@ -719,7 +733,8 @@ export function ChatPage() {
         <div className="chat-column">
           {/* The session's title, when it's saved and whether it will go. On narrow frames always, as
               its title is the button that opens the sessions drawer. */}
-          <header className={cx('chat-header', !activeSession && 'chat-header--new')}>
+          <header className={cx('chat-header', !activeSession && 'chat-header--new', embed && 'chat-header--embed')}>
+            {!embed && (
             <button
               ref={drawerButton}
               type="button"
@@ -735,6 +750,7 @@ export function ChatPage() {
               </span>
               <ChevronDown aria-hidden />
             </button>
+            )}
             {activeSession && <h2 className="chat-header-name">{activeSession.title}</h2>}
             <span className="chat-header-spacer" />
             {activeSession?.expires_at && (
@@ -751,6 +767,16 @@ export function ChatPage() {
                 onClick={() => void save(activeSession.id, activeSession.saved_at === null)}
               />
             )}
+            {embed && activeSession && (
+              <a
+                className="bx-button bx-button--ghost bx-button--sm chat-header-open"
+                href={agentPageUrl(activeSession.id)}
+                target="_top"
+              >
+                <ExternalLink aria-hidden />
+                Open in agent
+              </a>
+            )}
           </header>
           {loadError ? (
             <Banner className="chat-load-error" title="Couldn't load the sessions">
@@ -766,7 +792,14 @@ export function ChatPage() {
               icon={<MessageSquareX />}
               title="Session not found"
               description={`Session ${selected} was deleted, or isn’t one of yours.`}
-              action={<Button onClick={() => select(null)}>New session</Button>}
+              action={embed ? undefined : <Button onClick={() => select(null)}>New session</Button>}
+            />
+          ) : embed && selected === null ? (
+            <EmptyState
+              className="chat-empty"
+              icon={<MessageSquare />}
+              title="No session"
+              description="This page shows one session, and its address names none."
             />
           ) : folders === null || sessions === null || providers === null || missing ? (
             <div className="chat-loading">
@@ -902,13 +935,20 @@ const IN_MODAL = window.parent !== window && window.name.startsWith(MODAL_FRAME_
 /** The session the page opens with: the URL's (a link, a notification), else on the full page the
  * one open last time in this browser, whose id then goes into the URL. `remembered` says it's the
  * latter, which may be gone since. */
-function startSession(): { id: number | null; remembered: boolean } {
+function startSession(embed: boolean): { id: number | null; remembered: boolean } {
   const id = readSelected()
-  if (id !== null || IN_MODAL) return { id, remembered: false }
+  if (id !== null || IN_MODAL || embed) return { id, remembered: false }
   const last = readLastSession()
   if (last === null) return { id: null, remembered: false }
   history.replaceState(null, '', `#${last}`)
   return { id: last, remembered: true }
+}
+
+/** The agent's full page in the shell for the session, from the embedded page's own URL
+ * (`/pkg/<agent>/embed`). */
+function agentPageUrl(id: number): string {
+  const agent = /^\/pkg\/([^/]+)\//.exec(location.pathname)?.[1]
+  return agent ? `/pages/${agent}/#${id}` : `./#${id}`
 }
 
 function readLastSession(): number | null {

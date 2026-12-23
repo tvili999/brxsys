@@ -26,7 +26,7 @@ mod user;
 
 use std::{env, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
-use axum::{Json, Router, routing::get};
+use axum::{Json, Router, response::Redirect, routing::get};
 use serde::Serialize;
 use sqlx::SqlitePool;
 use tower_http::trace::TraceLayer;
@@ -95,6 +95,12 @@ async fn health() -> Json<Health> {
     })
 }
 
+/// The embeddable session page is `/embed#<id>`, beside `/api` like the other pages, as the
+/// frontend's URLs are relative to it. `/embed/#<id>` goes there: the browser keeps the hash.
+async fn embed_redirect() -> Redirect {
+    Redirect::temporary("../embed")
+}
+
 fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
@@ -118,7 +124,9 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
 
     // In dev, Vite serves the frontend and proxies /api here.
     let router = match static_dir {
-        Some(dir) => router.fallback_service(spa::router(&dir)),
+        Some(dir) => router
+            .route("/embed/", get(embed_redirect))
+            .fallback_service(spa::router(&dir)),
         None => router,
     };
 
@@ -184,4 +192,49 @@ async fn main() {
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode, header::LOCATION},
+    };
+    use tower::ServiceExt;
+
+    use super::*;
+    use crate::automations::tests::Agent;
+
+    async fn get(router: &Router, path: &str) -> (StatusCode, Option<String>, String) {
+        let response = router
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let location = response
+            .headers()
+            .get(LOCATION)
+            .map(|value| value.to_str().unwrap().to_owned());
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, location, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn the_embed_page_is_served_beside_the_api() {
+        let agent = Agent::new().await;
+        let dist = tempfile::tempdir().unwrap();
+        std::fs::write(dist.path().join("index.html"), "<html>page</html>").unwrap();
+        let router = app(agent.state.clone(), Some(dist.path().to_owned()));
+
+        let (status, _, body) = get(&router, "/embed").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, "<html>page</html>");
+
+        // With a slash, its relative URLs (assets, `api/`) would be under `/embed/`: it goes to
+        // the page beside the API, relative to wherever the system serves the app.
+        let (status, location, _) = get(&router, "/embed/").await;
+        assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(location.as_deref(), Some("../embed"));
+    }
 }
