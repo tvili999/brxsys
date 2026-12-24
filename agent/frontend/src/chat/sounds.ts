@@ -1,7 +1,12 @@
+import { api, type Sounds } from '../api'
+import { CUSTOM, SOUND_SETS } from './soundSets'
+
 /**
- * The short sounds the chat plays when a run it follows finishes or waits for an approval, made
- * with Web Audio (no audio files). Which ones play is this browser's setting (`agent.sounds` in
- * localStorage), read when a sound is due, so a change in another tab applies at once.
+ * The short sounds the chat plays when a run it follows finishes or waits for an approval, with Web
+ * Audio. Which ones play is this browser's setting (`agent.sounds` in localStorage), read when a
+ * sound is due, so a change in another tab applies at once. What they sound like is the user's
+ * choice, on all their devices: a set of `soundSets.ts` or their own files (see the backend's
+ * `sounds.rs`), asked for when a sound is due too. The default set plays when the chosen sound can't.
  *
  * Browsers keep an `AudioContext` suspended until the page had a user gesture: the first
  * `pointerdown` or `keydown` creates or resumes it (see `unlockSoundsOnGesture`). A sound due while
@@ -29,32 +34,8 @@ const MAX_WAIT_MS = 2_500
 /** How long resuming a suspended context may take before the sound is skipped, in ms. */
 const RESUME_MS = 300
 
-/** A note: when it starts and how long it lasts (s), its fundamental (Hz). */
-type Note = [start: number, frequency: number, length: number]
-
-/** Each sound: its notes, the relative gains of each note's partials (fundamental, 2nd, 3rd
- * harmonic), and the peak gain of the fundamental. */
-const RECIPES: Record<SoundKind, { notes: Note[]; partials: number[]; peak: number }> = {
-  // A soft rising chime, G5 then C6; about -9 dBFS at most.
-  done: {
-    notes: [
-      [0, 784, 0.45],
-      [0.14, 1046.5, 0.7],
-    ],
-    partials: [1, 0.25, 0.08],
-    peak: 0.29,
-  },
-  // Ping-ping-ping, ending higher like a question; about -6 dBFS at most.
-  approval: {
-    notes: [
-      [0, 880, 0.22],
-      [0.16, 880, 0.22],
-      [0.32, 1174.7, 0.45],
-    ],
-    partials: [1, 0.4, 0.15],
-    peak: 0.4,
-  },
-}
+/** How long asking for the user's choice, or loading its sound, may hold up a sound, in ms. */
+const LOAD_MS = 1_500
 
 /** This browser's sound settings: each on unless turned off. */
 export function soundSettings(): SoundSettings {
@@ -108,8 +89,6 @@ export function soundSettingsSnapshot(): string {
 }
 
 let context: AudioContext | null = null
-/** The sounds' waveforms, made once per context. */
-const waves = new Map<SoundKind, PeriodicWave>()
 /** When this tab's last sound starts, as `Date.now()`. */
 let lastStart = 0
 
@@ -191,51 +170,122 @@ export async function playSound(kind: SoundKind, key: string): Promise<void> {
   if (!soundSettings()[kind]) return
   const ctx = audio(hadGesture())
   if (!ctx || !(await running(ctx))) return
+  // Loaded before it's claimed, so that the claim's delay still holds when it plays. A chosen sound
+  // that takes too long is replaced by the default set's, like one that can't be loaded.
+  const buffer = (await inTime(loadChosen(ctx, kind), null)) ?? (await inTime(loadSound(ctx, kind, null), null))
+  if (!buffer) return
   const delay = await claim(`${kind}:${key}`)
   if (delay === null) return
-  schedule(ctx, kind, delay)
+  schedule(ctx, buffer, delay)
 }
 
-/** Plays a sound now, whatever the settings say: the preview in the settings. Called on a click, it
- * also unlocks audio. */
-export function previewSound(kind: SoundKind) {
+/** Stops the preview playing, or keeps the one loading from playing. */
+let stopPreview = () => {}
+
+/** Plays a choice's sound now, whatever the settings say: the preview in the settings. It takes the
+ * place of the preview before. Called on a click, it also unlocks audio. */
+export function previewSound(kind: SoundKind, sounds: Sounds | null) {
   const ctx = audio(true)
   if (!ctx) return
-  void running(ctx).then((ok) => {
-    if (!ok) return
-    // Repeated clicks queue a few previews at most, not a long run of sounds.
-    const delay = Math.max(0, lastStart + GAP_MS - Date.now())
-    if (delay <= MAX_WAIT_MS) schedule(ctx, kind, delay)
+  stopPreview()
+  let stopped = false
+  stopPreview = () => {
+    stopped = true
+  }
+  void Promise.all([running(ctx), loadSound(ctx, kind, sounds)]).then(([ok, buffer]) => {
+    if (ok && buffer && !stopped) stopPreview = schedule(ctx, buffer, 0)
   })
 }
 
-/** Plays the sound `delay` ms from now. */
-function schedule(ctx: AudioContext, kind: SoundKind, delay: number) {
+/** What a promise gives, or `fallback` when it takes longer than `LOAD_MS`. */
+const inTime = <T>(promise: Promise<T>, fallback: T): Promise<T> =>
+  Promise.race([promise, new Promise<T>((resolve) => setTimeout(resolve, LOAD_MS, fallback))])
+
+/** The user's choice as last heard, for when it can't be asked for. */
+let lastChoice: Sounds | null = null
+
+/** The sound the user chose for an event, as `loadSound` gives it. */
+async function loadChosen(ctx: AudioContext, kind: SoundKind): Promise<AudioBuffer | null> {
+  try {
+    lastChoice = await api.sounds(AbortSignal.timeout(LOAD_MS / 2))
+  } catch {
+    // Offline, or not signed in: the choice as it was.
+  }
+  return loadSound(ctx, kind, lastChoice)
+}
+
+/** The sounds loaded, by file (or custom sound's id). */
+const buffers = new Map<string, Promise<AudioBuffer>>()
+
+/** A choice's sound for an event, or the default set's when there's none or it can't be loaded or
+ * decoded; null when that can't either. Never throws. */
+async function loadSound(ctx: AudioContext, kind: SoundKind, sounds: Sounds | null): Promise<AudioBuffer | null> {
+  const fallback = SOUND_SETS[0].files[kind]
+  const custom = sounds?.set === CUSTOM ? sounds.custom[kind] : null
+  if (custom) {
+    const buffer = await loadBuffer(ctx, `custom:${custom.id}`, () => api.customSound(kind))
+    if (buffer) return buffer
+  }
+  const file = SOUND_SETS.find((set) => set.id === sounds?.set)?.files[kind] ?? fallback
+  const buffer = await loadBuffer(ctx, file, () => fetchFile(file))
+  return buffer || file === fallback ? buffer : loadBuffer(ctx, fallback, () => fetchFile(fallback))
+}
+
+/** A sound loaded and decoded once, kept by its key; null when it can't be. */
+async function loadBuffer(
+  ctx: AudioContext,
+  key: string,
+  load: () => Promise<ArrayBuffer>,
+): Promise<AudioBuffer | null> {
+  let buffer = buffers.get(key)
+  if (!buffer) {
+    buffer = load().then((data) => ctx.decodeAudioData(data))
+    buffers.set(key, buffer)
+  }
+  try {
+    return await buffer
+  } catch {
+    // Tried again next time.
+    buffers.delete(key)
+    return null
+  }
+}
+
+async function fetchFile(url: string): Promise<ArrayBuffer> {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`couldn't load ${url} (${response.status})`)
+  return response.arrayBuffer()
+}
+
+/** The longest custom sound, in seconds. */
+const MAX_SECONDS = 10
+/** The largest custom sound, as the backend takes them. */
+const MAX_BYTES = 2 * 1024 * 1024
+
+/** Checks that a file can be a custom sound: this browser can play it, and it isn't too long or
+ * big. Throws an error that says what's wrong. */
+export async function checkSoundFile(file: File): Promise<void> {
+  if (file.size > MAX_BYTES) throw new Error(`It's over ${MAX_BYTES / 1024 / 1024} MB.`)
+  const Offline = typeof window === 'undefined' ? undefined : window.OfflineAudioContext
+  if (!Offline) throw new Error("This browser can't play sounds.")
+  let buffer: AudioBuffer
+  try {
+    // Decoding needs a context, but not one that may play.
+    buffer = await new Offline(1, 1, 44_100).decodeAudioData(await file.arrayBuffer())
+  } catch {
+    throw new Error("This browser can't play it. Try an MP3 or WAV file.")
+  }
+  if (buffer.duration > MAX_SECONDS) throw new Error(`It's longer than ${MAX_SECONDS} seconds.`)
+}
+
+/** Plays a loaded sound `delay` ms from now. Returns how to stop it. */
+function schedule(ctx: AudioContext, buffer: AudioBuffer, delay: number): () => void {
   lastStart = Math.max(lastStart, Date.now() + delay)
-  const recipe = RECIPES[kind]
-  let wave = waves.get(kind)
-  if (!wave) {
-    // A sum of sine partials: the fundamental and its harmonics, at their own gains.
-    const imag = new Float32Array([0, ...recipe.partials])
-    wave = ctx.createPeriodicWave(new Float32Array(imag.length), imag, { disableNormalization: true })
-    waves.set(kind, wave)
-  }
-  const start = ctx.currentTime + delay / 1000 + 0.01
-  for (const [at, frequency, length] of recipe.notes) {
-    const t = start + at
-    const osc = ctx.createOscillator()
-    osc.setPeriodicWave(wave)
-    osc.frequency.value = frequency
-    const gain = ctx.createGain()
-    // A 5 ms attack, then an exponential decay, exp(-6 t / length): about -52 dB at its end.
-    gain.gain.setValueAtTime(0, t)
-    gain.gain.linearRampToValueAtTime(recipe.peak, t + 0.005)
-    gain.gain.exponentialRampToValueAtTime(recipe.peak * Math.exp(-6), t + length)
-    osc.connect(gain).connect(ctx.destination)
-    osc.start(t)
-    osc.stop(t + length + 0.02)
-    osc.onended = () => gain.disconnect()
-  }
+  const source = ctx.createBufferSource()
+  source.buffer = buffer
+  source.connect(ctx.destination)
+  source.start(ctx.currentTime + delay / 1000 + 0.01)
+  return () => source.stop()
 }
 
 /** The claimed events (key → when), and when the last sound of any tab starts. */
