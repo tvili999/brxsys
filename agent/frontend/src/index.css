@@ -46,6 +46,26 @@
   gap: 12px;
 }
 
+.settings-sound-file {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-sound-name {
+  overflow: hidden;
+  color: var(--bx-text-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-sound-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
 /* Shown instead of the settings when the page is opened outside the system. */
 .page-message {
   margin: auto;

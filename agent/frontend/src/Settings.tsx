@@ -1,9 +1,10 @@
 import { Banner, Button, Card, CardHeader, EmptyState, Field, Input, Select, Toggle, useToast } from '@brxsys/ui-kit'
 import { LockKeyhole } from '@brxsys/ui-kit/icons'
-import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
-import { api, type Effort, type ModelChoice, type Provider, type Settings } from './api'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
+import { api, type Effort, type ModelChoice, type Provider, type Settings, type Sounds } from './api'
 import { EFFORT_LABELS, offered, sameChoice } from './chat/models'
 import {
+  checkSoundFile,
   previewSound,
   setSoundSetting,
   soundSettings,
@@ -11,6 +12,7 @@ import {
   subscribeSoundSettings,
   type SoundKind,
 } from './chat/sounds'
+import { CUSTOM, SOUND_SETS } from './chat/soundSets'
 import { RoutesCard } from './Routes'
 import { session } from './session'
 
@@ -38,7 +40,8 @@ const DESCRIPTION =
 const DEFAULT_MODEL_DESCRIPTION =
   'The model new sessions start with, for everyone. You can still pick another one in a session. With no default, a new session starts with the model you used last.'
 
-const SOUNDS_DESCRIPTION = "Sounds this browser plays when a session's run finishes or waits for your approval."
+const SOUNDS_DESCRIPTION =
+  "Sounds for when a session's run finishes or waits for your approval. The switches are for this browser; the sounds you choose are yours on every device."
 
 /** The sounds' switches, in the page's order. */
 const SOUNDS: readonly { kind: SoundKind; label: string }[] = [
@@ -77,13 +80,13 @@ function parse(draft: string, { fallback, max = Number.MAX_SAFE_INTEGER }: Spec)
 }
 
 /** The settings page the system shows in the agent's settings (`/settings`): the default model, the
- * subagent limits, how long temporary sessions are kept, and this browser's sounds. */
+ * subagent limits, how long temporary sessions are kept, and the sounds. */
 export function SettingsPage() {
   const state = useSyncExternalStore(session.subscribe, session.getState)
   const anonymous = state.status === 'anonymous'
 
   if (anonymous) {
-    // The sounds are this browser's, so they don't need to know who you are.
+    // The sounds' switches are this browser's, so they don't need to know who you are.
     return (
       <>
         <main className="page-message">
@@ -94,7 +97,7 @@ export function SettingsPage() {
           />
         </main>
         <div className="settings">
-          <SoundsCard />
+          <SoundsCard signedIn={false} />
         </div>
       </>
     )
@@ -114,14 +117,17 @@ export function SettingsPage() {
         <LimitsForm fields={SESSION_LIMITS} />
       </Card>
       <RoutesCard />
-      <SoundsCard />
+      <SoundsCard signedIn />
     </div>
   )
 }
 
-/** This browser's sounds: a switch for each, and a button that plays it. Kept in localStorage, so
- * another tab's change shows here too. */
-function SoundsCard() {
+/** The sounds: a switch for each and a button that plays it, and which sounds they are. The switches
+ * are this browser's, kept in localStorage, so another tab's change shows here too; the sounds are
+ * the user's, so without one they're the default set's. */
+function SoundsCard({ signedIn }: { signedIn: boolean }) {
+  /** The user's choice, once it's loaded. */
+  const [sounds, setSounds] = useState<Sounds | null>(null)
   // The snapshot only tells when they change; the settings are read from storage.
   useSyncExternalStore(subscribeSoundSettings, soundSettingsSnapshot)
   const settings = soundSettings()
@@ -136,13 +142,196 @@ function SoundsCard() {
               checked={settings[kind]}
               onChange={(event) => setSoundSetting(kind, event.target.checked)}
             />
-            <Button size="sm" aria-label={`Play the sound ${label.toLowerCase()}`} onClick={() => previewSound(kind)}>
+            <Button size="sm" aria-label={`Play the sound ${label.toLowerCase()}`} onClick={() => previewSound(kind, sounds)}>
               Play
             </Button>
           </div>
         ))}
       </div>
+      {signedIn && <SoundPicker sounds={sounds} onChange={setSounds} />}
     </Card>
+  )
+}
+
+/** Which sounds play: a set, or the user's own file for each event. Each change is saved at once. */
+function SoundPicker({ sounds, onChange }: { sounds: Sounds | null; onChange: (sounds: Sounds) => void }) {
+  const [error, setError] = useState<{ title: string; message: string } | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [saving, setSaving] = useState(false)
+  /** The set picked last, until it's saved. */
+  const [picked, setPicked] = useState<string | null>(null)
+  /** The changes on their way, and how many they are. */
+  const queue = useRef({ last: Promise.resolve(), length: 0 })
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let current = true
+    api
+      .sounds()
+      .then((loaded) => current && onChange(loaded))
+      .catch((err: unknown) => {
+        if (!current) return
+        setLoadFailed(true)
+        setError({ title: "Couldn't load your sounds", message: err instanceof Error ? err.message : String(err) })
+      })
+    return () => {
+      current = false
+    }
+  }, [attempt, onChange])
+
+  /** Makes a change once the ones before it are done. Nothing is disabled meanwhile, as that would
+   * take the keyboard's focus from it. */
+  const save = (title: string, change: () => Promise<Sounds>) => {
+    const make = async () => {
+      setError(null)
+      try {
+        onChange(await change())
+      } catch (err) {
+        setError({ title, message: err instanceof Error ? err.message : String(err) })
+      }
+      queue.current.length -= 1
+      if (queue.current.length > 0) return
+      setSaving(false)
+      setPicked(null)
+    }
+    setSaving(true)
+    queue.current.length += 1
+    queue.current.last = queue.current.last.then(make)
+  }
+
+  const retry = () => {
+    setError(null)
+    setLoadFailed(false)
+    setAttempt((n) => n + 1)
+  }
+
+  return (
+    <div className="settings-sounds">
+      {sounds && (
+        <Field label="Sound set">
+          <Select
+            aria-label="Sound set"
+            value={picked ?? sounds.set}
+            onChange={(event) => {
+              const set = event.target.value
+              setPicked(set)
+              save("Couldn't save your choice", () => api.chooseSounds(set))
+            }}
+          >
+            {SOUND_SETS.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+            <option value={CUSTOM}>Custom</option>
+          </Select>
+        </Field>
+      )}
+      {sounds?.set === CUSTOM &&
+        SOUNDS.map(({ kind, label }) => (
+          <CustomSoundRow
+            key={kind}
+            label={label}
+            name={sounds.custom[kind]?.name ?? null}
+            busy={saving}
+            onPick={(file) =>
+              save(`Couldn't use ${file.name}`, async () => {
+                await checkSoundFile(file)
+                return api.uploadSound(kind, file)
+              })
+            }
+            onRemove={() => save("Couldn't remove the sound", () => api.deleteSound(kind))}
+          />
+        ))}
+      {error && (
+        <Banner
+          className="settings-banner"
+          title={error.title}
+          actions={loadFailed ? <Button onClick={retry}>Try again</Button> : undefined}
+        >
+          {error.message}
+        </Banner>
+      )}
+    </div>
+  )
+}
+
+/** The user's own sound for an event: its file, and buttons to choose and remove it. */
+function CustomSoundRow({
+  label,
+  name,
+  busy,
+  onPick,
+  onRemove,
+}: {
+  label: string
+  /** Its file's name; null when there's none. */
+  name: string | null
+  /** A change is being saved: the buttons do nothing, but keep the focus. */
+  busy: boolean
+  onPick: (file: File) => void
+  onRemove: () => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const choose = useRef<HTMLButtonElement>(null)
+  const removing = useRef(false)
+  const event = label.toLowerCase()
+
+  // The Remove button goes with the file: its focus moves to the one that stays.
+  useEffect(() => {
+    if (name !== null || !removing.current) return
+    removing.current = false
+    if (document.activeElement === document.body) choose.current?.focus()
+  }, [name])
+
+  return (
+    <div className="settings-sound">
+      <div className="settings-sound-file">
+        <span>{label}</span>
+        <span className="settings-sound-name" title={name ?? undefined}>
+          {name ?? `No file: ${SOUND_SETS[0].name} plays`}
+        </span>
+      </div>
+      <input
+        ref={input}
+        type="file"
+        accept="audio/*"
+        hidden
+        onChange={(change) => {
+          const file = change.target.files?.[0]
+          if (file) onPick(file)
+          // Reset, so choosing the same file again still fires a change.
+          change.target.value = ''
+        }}
+      />
+      <div className="settings-sound-actions">
+        <Button
+          ref={choose}
+          size="sm"
+          aria-disabled={busy}
+          aria-label={`${name === null ? 'Choose' : 'Replace'} the sound ${event}`}
+          onClick={() => {
+            if (!busy) input.current?.click()
+          }}
+        >
+          {name === null ? 'Choose file' : 'Replace'}
+        </Button>
+        {name !== null && (
+          <Button
+            size="sm"
+            aria-disabled={busy}
+            aria-label={`Remove the sound ${event}`}
+            onClick={() => {
+              if (busy) return
+              removing.current = true
+              onRemove()
+            }}
+          >
+            Remove
+          </Button>
+        )}
+      </div>
+    </div>
   )
 }
 
