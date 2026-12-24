@@ -1,4 +1,4 @@
-import { Banner, Button, Card, CardHeader, EmptyState, Field, Input, Select, Toggle, useToast } from '@brxsys/ui-kit'
+import { Banner, Button, Card, CardHeader, EmptyState, Field, Input, Select, useToast } from '@brxsys/ui-kit'
 import { LockKeyhole } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { api, type Effort, type ModelChoice, type Provider, type Settings, type Sounds } from './api'
@@ -10,6 +10,7 @@ import {
   soundSettings,
   soundSettingsSnapshot,
   subscribeSoundSettings,
+  type PlayWhen,
   type SoundKind,
 } from './chat/sounds'
 import { CUSTOM, SOUND_SETS } from './chat/soundSets'
@@ -41,12 +42,24 @@ const DEFAULT_MODEL_DESCRIPTION =
   'The model new sessions start with, for everyone. You can still pick another one in a session. With no default, a new session starts with the model you used last.'
 
 const SOUNDS_DESCRIPTION =
-  "Sounds for when a session's run finishes or waits for your approval. The switches are for this browser; the sounds you choose are yours on every device."
+  "Sounds for when a session's run finishes or waits for your approval. When they play is set for this browser; the sounds you choose are yours on every device."
 
-/** The sounds' switches, in the page's order. */
+/** The sounds' events, in the page's order. */
 const SOUNDS: readonly { kind: SoundKind; label: string }[] = [
   { kind: 'done', label: 'When a run finishes' },
   { kind: 'approval', label: 'When a call needs approval' },
+]
+
+/** When a sound can play, in the select's order, and what the less obvious ones mean. */
+const PLAY_WHEN: readonly { when: PlayWhen; label: string; hint?: string }[] = [
+  { when: 'always', label: 'Always' },
+  {
+    when: 'session',
+    label: 'When the session is inactive',
+    hint: "Another session is open, or brxsys isn't the browser's current tab.",
+  },
+  { when: 'app', label: 'When brxsys is inactive', hint: "It isn't the browser's current tab." },
+  { when: 'never', label: 'Never' },
 ]
 
 const SESSIONS_DESCRIPTION =
@@ -122,8 +135,8 @@ export function SettingsPage() {
   )
 }
 
-/** The sounds: a switch for each and a button that plays it, and which sounds they are. The switches
- * are this browser's, kept in localStorage, so another tab's change shows here too; the sounds are
+/** The sounds: when each plays and a button that plays it, and which sounds they are. When they play
+ * is this browser's, kept in localStorage, so another tab's change shows here too; the sounds are
  * the user's, so without one they're the default set's. */
 function SoundsCard({ signedIn }: { signedIn: boolean }) {
   /** The user's choice, once it's loaded. */
@@ -136,16 +149,29 @@ function SoundsCard({ signedIn }: { signedIn: boolean }) {
       <CardHeader title="Sounds" description={SOUNDS_DESCRIPTION} />
       <div className="settings-sounds">
         {SOUNDS.map(({ kind, label }) => (
-          <div key={kind} className="settings-sound">
-            <Toggle
-              label={label}
-              checked={settings[kind]}
-              onChange={(event) => setSoundSetting(kind, event.target.checked)}
-            />
-            <Button size="sm" aria-label={`Play the sound ${label.toLowerCase()}`} onClick={() => previewSound(kind, sounds)}>
-              Play
-            </Button>
-          </div>
+          <Field key={kind} label={label} hint={PLAY_WHEN.find(({ when }) => when === settings[kind])?.hint}>
+            <div className="settings-sound settings-sound-timing">
+              <Select
+                aria-label={label}
+                shellClassName="settings-sound-when"
+                value={settings[kind]}
+                onChange={(event) => setSoundSetting(kind, event.target.value as PlayWhen)}
+              >
+                {PLAY_WHEN.map(({ when, label }) => (
+                  <option key={when} value={when}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+              <Button
+                size="sm"
+                aria-label={`Play the sound ${label.toLowerCase()}`}
+                onClick={() => previewSound(kind, sounds)}
+              >
+                Play
+              </Button>
+            </div>
+          </Field>
         ))}
       </div>
       {signedIn && <SoundPicker sounds={sounds} onChange={setSounds} />}
