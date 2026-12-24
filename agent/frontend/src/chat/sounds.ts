@@ -170,8 +170,9 @@ export async function playSound(kind: SoundKind, key: string): Promise<void> {
   if (!soundSettings()[kind]) return
   const ctx = audio(hadGesture())
   if (!ctx || !(await running(ctx))) return
-  // Loaded before it's claimed, so that the claim's delay still holds when it plays.
-  const buffer = await inTime(loadChosen(ctx, kind), null)
+  // Loaded before it's claimed, so that the claim's delay still holds when it plays. A chosen sound
+  // that takes too long is replaced by the default set's, like one that can't be loaded.
+  const buffer = (await inTime(loadChosen(ctx, kind), null)) ?? (await inTime(loadSound(ctx, kind, null), null))
   if (!buffer) return
   const delay = await claim(`${kind}:${key}`)
   if (delay === null) return

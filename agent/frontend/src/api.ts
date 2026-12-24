@@ -519,7 +519,7 @@ export const api = {
     })
   },
 
-  /** The model routes, with where each is: its active entry, the limits reached, and why it's stopped. */
+  /** The sounds the user chose; each change gives them as they are after it. */
   sounds: (signal?: AbortSignal) => request<Sounds>('sounds', { signal }),
   chooseSounds: (set: string) => request<Sounds>('sounds', { method: 'PUT', json: { set } }),
   uploadSound: (kind: 'done' | 'approval', file: File) =>
@@ -530,6 +530,8 @@ export const api = {
     }),
   deleteSound: (kind: 'done' | 'approval') => request<Sounds>(`sounds/custom/${kind}`, { method: 'DELETE' }),
   customSound: async (kind: 'done' | 'approval') => (await call(`sounds/custom/${kind}`)).arrayBuffer(),
+
+  /** The model routes, with where each is: its active entry, the limits reached, and why it's stopped. */
   routes: () => request<RouteView[]>('routes'),
   createRoute: (route: RouteDraft) => request<RouteView>('routes', { method: 'POST', json: route }),
   updateRoute: (id: number, route: RouteDraft) => request<RouteView>(`routes/${id}`, { method: 'PUT', json: route }),

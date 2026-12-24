@@ -80,13 +80,13 @@ function parse(draft: string, { fallback, max = Number.MAX_SAFE_INTEGER }: Spec)
 }
 
 /** The settings page the system shows in the agent's settings (`/settings`): the default model, the
- * subagent limits, how long temporary sessions are kept, and this browser's sounds. */
+ * subagent limits, how long temporary sessions are kept, and the sounds. */
 export function SettingsPage() {
   const state = useSyncExternalStore(session.subscribe, session.getState)
   const anonymous = state.status === 'anonymous'
 
   if (anonymous) {
-    // The sounds are this browser's, so they don't need to know who you are.
+    // The sounds' switches are this browser's, so they don't need to know who you are.
     return (
       <>
         <main className="page-message">
