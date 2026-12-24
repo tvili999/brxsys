@@ -55,10 +55,10 @@ const PLAY_WHEN: readonly { when: PlayWhen; label: string; hint?: string }[] = [
   { when: 'always', label: 'Always' },
   {
     when: 'session',
-    label: 'When the session is inactive',
+    label: 'If session is inactive',
     hint: "Another session is open, or brxsys isn't the browser's current tab.",
   },
-  { when: 'app', label: 'When brxsys is inactive', hint: "It isn't the browser's current tab." },
+  { when: 'app', label: 'If brxsys is inactive', hint: "It isn't the browser's current tab." },
   { when: 'never', label: 'Never' },
 ]
 
