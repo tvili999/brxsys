@@ -158,6 +158,10 @@ function SoundPicker({ sounds, onChange }: { sounds: Sounds | null; onChange: (s
   const [error, setError] = useState<{ title: string; message: string } | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [saving, setSaving] = useState(false)
+  /** The set picked last, until it's saved. */
+  const [picked, setPicked] = useState<string | null>(null)
+  /** The changes on their way, and how many they are. */
+  const queue = useRef({ last: Promise.resolve(), length: 0 })
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
@@ -175,17 +179,24 @@ function SoundPicker({ sounds, onChange }: { sounds: Sounds | null; onChange: (s
     }
   }, [attempt, onChange])
 
-  /** Makes a change, one at a time. */
-  const save = async (title: string, change: () => Promise<Sounds>) => {
-    setSaving(true)
-    setError(null)
-    try {
-      onChange(await change())
-    } catch (err) {
-      setError({ title, message: err instanceof Error ? err.message : String(err) })
-    } finally {
+  /** Makes a change once the ones before it are done. Nothing is disabled meanwhile, as that would
+   * take the keyboard's focus from it. */
+  const save = (title: string, change: () => Promise<Sounds>) => {
+    const make = async () => {
+      setError(null)
+      try {
+        onChange(await change())
+      } catch (err) {
+        setError({ title, message: err instanceof Error ? err.message : String(err) })
+      }
+      queue.current.length -= 1
+      if (queue.current.length > 0) return
       setSaving(false)
+      setPicked(null)
     }
+    setSaving(true)
+    queue.current.length += 1
+    queue.current.last = queue.current.last.then(make)
   }
 
   const retry = () => {
@@ -200,11 +211,11 @@ function SoundPicker({ sounds, onChange }: { sounds: Sounds | null; onChange: (s
         <Field label="Sound set">
           <Select
             aria-label="Sound set"
-            value={sounds.set}
-            disabled={saving}
+            value={picked ?? sounds.set}
             onChange={(event) => {
               const set = event.target.value
-              void save("Couldn't save your choice", () => api.chooseSounds(set))
+              setPicked(set)
+              save("Couldn't save your choice", () => api.chooseSounds(set))
             }}
           >
             {SOUND_SETS.map(({ id, name }) => (
@@ -222,14 +233,14 @@ function SoundPicker({ sounds, onChange }: { sounds: Sounds | null; onChange: (s
             key={kind}
             label={label}
             name={sounds.custom[kind]?.name ?? null}
-            disabled={saving}
+            busy={saving}
             onPick={(file) =>
-              void save(`Couldn't use ${file.name}`, async () => {
+              save(`Couldn't use ${file.name}`, async () => {
                 await checkSoundFile(file)
                 return api.uploadSound(kind, file)
               })
             }
-            onRemove={() => void save("Couldn't remove the sound", () => api.deleteSound(kind))}
+            onRemove={() => save("Couldn't remove the sound", () => api.deleteSound(kind))}
           />
         ))}
       {error && (
@@ -249,19 +260,30 @@ function SoundPicker({ sounds, onChange }: { sounds: Sounds | null; onChange: (s
 function CustomSoundRow({
   label,
   name,
-  disabled,
+  busy,
   onPick,
   onRemove,
 }: {
   label: string
   /** Its file's name; null when there's none. */
   name: string | null
-  disabled: boolean
+  /** A change is being saved: the buttons do nothing, but keep the focus. */
+  busy: boolean
   onPick: (file: File) => void
   onRemove: () => void
 }) {
   const input = useRef<HTMLInputElement>(null)
+  const choose = useRef<HTMLButtonElement>(null)
+  const removing = useRef(false)
   const event = label.toLowerCase()
+
+  // The Remove button goes with the file: its focus moves to the one that stays.
+  useEffect(() => {
+    if (name !== null || !removing.current) return
+    removing.current = false
+    if (document.activeElement === document.body) choose.current?.focus()
+  }, [name])
+
   return (
     <div className="settings-sound">
       <div className="settings-sound-file">
@@ -284,15 +306,27 @@ function CustomSoundRow({
       />
       <div className="settings-sound-actions">
         <Button
+          ref={choose}
           size="sm"
-          disabled={disabled}
+          aria-disabled={busy}
           aria-label={`${name === null ? 'Choose' : 'Replace'} the sound ${event}`}
-          onClick={() => input.current?.click()}
+          onClick={() => {
+            if (!busy) input.current?.click()
+          }}
         >
           {name === null ? 'Choose file' : 'Replace'}
         </Button>
         {name !== null && (
-          <Button size="sm" disabled={disabled} aria-label={`Remove the sound ${event}`} onClick={onRemove}>
+          <Button
+            size="sm"
+            aria-disabled={busy}
+            aria-label={`Remove the sound ${event}`}
+            onClick={() => {
+              if (busy) return
+              removing.current = true
+              onRemove()
+            }}
+          >
             Remove
           </Button>
         )}
