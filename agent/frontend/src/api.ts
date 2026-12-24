@@ -285,6 +285,13 @@ export type Settings = {
   default_model: ModelChoice | null
 }
 
+/** A sound of the user's own: its id (another once it's replaced) and its file's name. */
+export type CustomSound = { id: number; name: string }
+
+/** The sounds the user chose, on all their devices (see `sounds.rs`): a set's id, and their own files
+ * for the set `custom`. */
+export type Sounds = { set: string; custom: { done: CustomSound | null; approval: CustomSound | null } }
+
 /** A request the backend refused, with its HTTP status (404: what it names is gone). */
 export class ApiError extends Error {
   status: number
@@ -513,6 +520,16 @@ export const api = {
   },
 
   /** The model routes, with where each is: its active entry, the limits reached, and why it's stopped. */
+  sounds: (signal?: AbortSignal) => request<Sounds>('sounds', { signal }),
+  chooseSounds: (set: string) => request<Sounds>('sounds', { method: 'PUT', json: { set } }),
+  uploadSound: (kind: 'done' | 'approval', file: File) =>
+    request<Sounds>(`sounds/custom/${kind}?${new URLSearchParams({ name: file.name })}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: file,
+    }),
+  deleteSound: (kind: 'done' | 'approval') => request<Sounds>(`sounds/custom/${kind}`, { method: 'DELETE' }),
+  customSound: async (kind: 'done' | 'approval') => (await call(`sounds/custom/${kind}`)).arrayBuffer(),
   routes: () => request<RouteView[]>('routes'),
   createRoute: (route: RouteDraft) => request<RouteView>('routes', { method: 'POST', json: route }),
   updateRoute: (id: number, route: RouteDraft) => request<RouteView>(`routes/${id}`, { method: 'PUT', json: route }),

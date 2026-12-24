@@ -19,6 +19,7 @@ mod sessions;
 mod settings;
 mod shared;
 mod skills;
+mod sounds;
 mod spa;
 mod system;
 mod system_api;
@@ -116,6 +117,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .merge(router::router())
         .merge(automations::router())
         .merge(settings::router())
+        .merge(sounds::router())
         .merge(uis::router())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
