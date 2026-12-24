@@ -39,6 +39,7 @@ import {
   sessionChoice,
 } from './models'
 import { SessionTree, type Item } from './SessionTree'
+import { announceSession } from './presence'
 import { playSound, unlockSoundsOnGesture } from './sounds'
 import { SubagentPanel } from './SubagentPanel'
 import { isOver, liveState, type SubagentsInfo } from './subagentState'
@@ -404,12 +405,12 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
           void listed.then((list) => {
             const ended = list?.find((s) => s.id === session)
             if (!ended || ended.running || ended.last_end === 'stopped') return
-            void playSound('done', `${session}:${ended.last_end ?? ''}:${ended.last_end_at ?? ''}`)
+            void playSound('done', session, `${session}:${ended.last_end ?? ''}:${ended.last_end_at ?? ''}`)
           })
         // Its end sent the next queued message on, or left the queue to the user.
         void refreshQueue(session)
       },
-      onWait: (_session, key) => void playSound('approval', key),
+      onWait: (session, key) => void playSound('approval', session, key),
     },
   )
   // Audio can play once the page had a gesture: the first click or key press unlocks it.
@@ -641,6 +642,10 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
   // The subagent shown beside the session, while that session is the one shown.
   const panelSession =
     panel && panel.parent === active ? sessions?.find((session) => session.id === panel.id) : undefined
+  // Some sounds only play for a session that isn't being looked at, in any tab.
+  const beside = panelSession?.id ?? null
+  useEffect(() => (active === null ? undefined : announceSession(active)), [active])
+  useEffect(() => (beside === null ? undefined : announceSession(beside)), [beside])
   // Its subagent deleted (elsewhere, or with a folder): the panel goes, with its history entry.
   const panelGone = !!panel && panel.parent === active && !!sessions && panelSession === undefined
   useEffect(() => {
