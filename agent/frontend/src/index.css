@@ -46,6 +46,16 @@
   gap: 12px;
 }
 
+/* The select stays wide enough for its longest option: on a phone, the Play button goes below it. */
+.settings-sound-timing {
+  flex-wrap: wrap;
+}
+
+.settings-sound-when {
+  flex: 1 1 270px;
+  min-width: 0;
+}
+
 .settings-sound-file {
   display: flex;
   flex-direction: column;

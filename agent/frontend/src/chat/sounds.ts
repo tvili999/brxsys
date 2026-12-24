@@ -1,9 +1,10 @@
 import { api, type Sounds } from '../api'
+import { attention } from './presence'
 import { CUSTOM, SOUND_SETS } from './soundSets'
 
 /**
  * The short sounds the chat plays when a run it follows finishes or waits for an approval, with Web
- * Audio. Which ones play is this browser's setting (`agent.sounds` in localStorage), read when a
+ * Audio. When each one plays is this browser's setting (`agent.sounds` in localStorage), read when a
  * sound is due, so a change in another tab applies at once. What they sound like is the user's
  * choice, on all their devices: a set of `soundSets.ts` or their own files (see the backend's
  * `sounds.rs`), asked for when a sound is due too. The default set plays when the chosen sound can't.
@@ -18,10 +19,14 @@ import { CUSTOM, SOUND_SETS } from './soundSets'
 
 export type SoundKind = 'done' | 'approval'
 
-export type SoundSettings = Record<SoundKind, boolean>
+/** When a sound plays: `session` while its session isn't being looked at (another one is, or none),
+ * `app` while no page of the agent is (see `presence.ts`). */
+export type PlayWhen = 'always' | 'session' | 'app' | 'never'
+
+export type SoundSettings = Record<SoundKind, PlayWhen>
 
 const SETTINGS_KEY = 'agent.sounds'
-const DEFAULT_SETTINGS: SoundSettings = { done: true, approval: true }
+const DEFAULT_SETTINGS: SoundSettings = { done: 'session', approval: 'always' }
 
 /** The events claimed lately by any tab, and when the last sound started. */
 const CLAIMS_KEY = 'agent.sounds.claimed'
@@ -37,29 +42,43 @@ const RESUME_MS = 300
 /** How long asking for the user's choice, or loading its sound, may hold up a sound, in ms. */
 const LOAD_MS = 1_500
 
-/** This browser's sound settings: each on unless turned off. */
+/** A setting as stored. It was whether the sound is on before it was when it plays: off stays so. */
+function playWhen(stored: unknown, kind: SoundKind): PlayWhen {
+  switch (stored) {
+    case 'always':
+    case 'session':
+    case 'app':
+    case 'never':
+      return stored
+    case false:
+      return 'never'
+    default:
+      return DEFAULT_SETTINGS[kind]
+  }
+}
+
+/** This browser's sound settings. */
 export function soundSettings(): SoundSettings {
   // Once storage refused a change, this page's own choice wins over what's stored.
   if (fallbackSettings) return { ...fallbackSettings }
   try {
-    const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as Partial<SoundSettings> | null
-    return {
-      done: stored?.done !== false,
-      approval: stored?.approval !== false,
-    }
+    const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as Partial<
+      Record<SoundKind, unknown>
+    > | null
+    return { done: playWhen(stored?.done, 'done'), approval: playWhen(stored?.approval, 'approval') }
   } catch {
     return { ...DEFAULT_SETTINGS }
   }
 }
 
-/** Turns a sound on or off in this browser. */
-export function setSoundSetting(kind: SoundKind, on: boolean) {
-  const settings = { ...soundSettings(), [kind]: on }
+/** Sets when a sound plays in this browser. */
+export function setSoundSetting(kind: SoundKind, when: PlayWhen) {
+  const settings = { ...soundSettings(), [kind]: when }
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
     fallbackSettings = null
   } catch {
-    // Storage may be off (private mode, blocked): the switch then lasts until the page closes.
+    // Storage may be off (private mode, blocked): the choice then lasts until the page closes.
     fallbackSettings = settings
   }
   for (const listener of listeners) listener()
@@ -84,8 +103,8 @@ export function subscribeSoundSettings(listener: () => void): () => void {
 
 /** The settings as a string, for `useSyncExternalStore` (a stable value while they're the same). */
 export function soundSettingsSnapshot(): string {
-  const settings = soundSettings()
-  return `${settings.done ? 1 : 0}${settings.approval ? 1 : 0}`
+  const { done, approval } = soundSettings()
+  return `${done} ${approval}`
 }
 
 let context: AudioContext | null = null
@@ -161,13 +180,22 @@ const hadGesture = () => userActivation()?.hasBeenActive ?? true
 /** Whether the event being handled is a user gesture (unknown: assume so). */
 const isGesture = () => userActivation()?.isActive ?? true
 
+/** Whether a sound for a session is wanted now, by this browser's settings and what the user is
+ * looking at. */
+async function wanted(kind: SoundKind, session: number): Promise<boolean> {
+  const when = soundSettings()[kind]
+  if (when === 'always' || when === 'never') return when === 'always'
+  const has = await attention(session)
+  return when === 'session' ? has !== 'session' : has === null
+}
+
 /**
- * Plays a sound for an event of a run followed here, if it's on in this browser's settings and no
- * other tab played the same event (`key`, the same in every tab). Quietly does nothing when audio
- * can't play.
+ * Plays a sound for an event of a session's run followed here, if this browser's settings want it
+ * now and no other tab played the same event (`key`, the same in every tab). Quietly does nothing
+ * when audio can't play.
  */
-export async function playSound(kind: SoundKind, key: string): Promise<void> {
-  if (!soundSettings()[kind]) return
+export async function playSound(kind: SoundKind, session: number, key: string): Promise<void> {
+  if (!(await wanted(kind, session))) return
   const ctx = audio(hadGesture())
   if (!ctx || !(await running(ctx))) return
   // Loaded before it's claimed, so that the claim's delay still holds when it plays. A chosen sound
