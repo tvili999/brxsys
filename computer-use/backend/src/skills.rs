@@ -30,9 +30,10 @@ struct Shipped {
 const SKILLS: &[Shipped] = &[Shipped {
     name: "computer-use",
     description: "Working on an environment's desktop for the user, who watches its screen on the \
-                  computer-use page: the shell first, then the browser, then the screen, and \
-                  asking before purchases, sending messages or entering credentials. Read it \
-                  before doing anything on a desktop.",
+                  computer-use page: the shell for local work, the browser for websites, \
+                  carefully and at a person's pace, then the screen, and asking before \
+                  purchases, sending messages or entering credentials. Read it before doing \
+                  anything on a desktop or a website.",
     pinned: false,
     body: include_str!("skills/computer-use/SKILL.md"),
     files: SCRIPTS,
