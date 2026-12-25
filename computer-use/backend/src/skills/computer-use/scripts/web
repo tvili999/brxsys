@@ -1,6 +1,6 @@
 #!/opt/computer-use/venv/bin/python
 """The desktop's visible Chromium, over CDP. `web help` lists the commands."""
-import base64, json, os, re, shlex, signal, socket, subprocess, sys, time, urllib.parse, urllib.request
+import base64, ipaddress, json, os, random, re, shlex, signal, socket, subprocess, sys, time, urllib.parse, urllib.request
 
 HELP = """web open URL          go to URL in the active tab (starts Chromium if needed)
 web new [URL]         a new tab
@@ -16,7 +16,10 @@ web press KEY [REF]   e.g. Enter, Tab, Control+a
 web js CODE           evaluate JavaScript, prints the result as JSON (stopped after 10 s)
 web shot [FILE]       screenshot of the page (default /tmp/page.png)
 web back              go back
-Several at once:      web do 'fill e1 "some text"' 'press Enter' snap"""
+Several at once:      web do 'fill e1 "some text"' 'press Enter' snap
+It goes at a person's pace: it pauses before the steps that act on a page, and keeps page loads on
+the same site some seconds apart, also between calls. Local addresses don't wait. When a site
+answers 429 (too many requests) it stops: stop using the site too, and tell the user."""
 CDP = "http://127.0.0.1:9222"
 DOWNLOADS = "/home/desktop/Downloads"
 ORDER = "/home/desktop/.cache/computer-use/tabs.json"
@@ -25,6 +28,12 @@ NEED = {"open": 1, "new": 0, "tabs": 0, "tab": 1, "close": 0, "snap": 0, "text":
         "fill": 2, "select": 2, "press": 1, "js": 1, "shot": 0, "back": 0}
 USAGE = {line.split("  ")[0].split(" ", 2)[1]: line.split("  ")[0] for line in HELP.splitlines()[:14]}
 JS_TIMEOUT = 10
+# The pace, in seconds, from and to: the pause before a step that acts on a page, and the time
+# between two page loads on the same site.
+PAUSE = (1, 3)
+LOAD_GAP = (3, 8)
+# When each site last loaded a page, for the pace between calls.
+LOADS = "/home/desktop/.cache/computer-use/loads.json"
 
 SNAP = r"""(prefix) => {
   const out = []; let n = 0
@@ -210,6 +219,148 @@ def address(url):
     return "https://" + url
 
 
+def site(url):
+    """The site a URL's pace counts for, None when it needs none (localhost, private addresses, not
+    a website). It's the host's last two labels: that takes all of co.uk for one site, which only waits
+    more than it has to."""
+    try:
+        parts = urllib.parse.urlsplit(re.sub(r"(?i)^view-source:", "", url))
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https"):
+        return None
+    try:
+        ip = ipaddress.ip_address(host)
+        return None if ip.is_private or ip.is_loopback or ip.is_link_local else host
+    except ValueError:
+        pass
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        return None
+    return ".".join(host.split(".")[-2:])
+
+
+def loads():
+    try:
+        with open(LOADS) as f:
+            return {k: float(v) for k, v in json.load(f).items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def loaded(url):
+    """Notes that the URL's site loads a page now."""
+    name, now = site(url), time.time()
+    if not name:
+        return
+    recent = {k: t for k, t in loads().items() if 0 <= now - t < LOAD_GAP[1]}
+    recent[name] = now
+    os.makedirs(os.path.dirname(LOADS), exist_ok=True)
+    new = f"{LOADS}.{os.getpid()}"
+    with open(new, "w") as f:
+        json.dump(recent, f)
+    os.replace(new, LOADS)
+
+
+# What using an element may load besides its page's own site: a list of URLs, or null when it
+# loads nothing. Scripts can load a page from any button, so only text fields and the like don't.
+LEADS = r"""(el, enter) => {
+  if (el.matches('textarea,[contenteditable=""],[contenteditable=true]')) return null
+  if (!enter && el.matches('summary,select,input:not([type=submit],[type=image],[type=button],[type=checkbox],[type=radio])')) return null
+  const link = el.closest('a[href]'), to = []
+  if (link) to.push(link.href)
+  else if (el.form) for (const action of [el.getAttribute('formaction'), el.form.getAttribute('action')])
+    try { if (action) to.push(new URL(action, document.baseURI).href) } catch {}
+  return to }"""
+# Keys that may load a page, and scripts that do.
+LOAD_KEY = re.compile(r"(?i)(.*\+)?(enter|numpadenter|space| |f5)|control\+(shift\+)?r|alt\+arrow(left|right)")
+LOAD_JS = re.compile(r"location(\.href)?\s*=[^=]|location\.(assign|replace|reload)|\.click\(|submit\(|history\.(back|forward|go)")
+
+
+def leads(ctx, page, step):
+    """The URLs whose sites a step may load a page from; empty when it loads none."""
+    cmd, rest = step[0], step[1:]
+    if cmd in ("open", "new"):
+        return [address(rest[0])] if rest else []
+    if cmd == "back":
+        session = ctx.new_cdp_session(page)
+        history = session.send("Page.getNavigationHistory")
+        session.detach()
+        at = history["currentIndex"]
+        return [history["entries"][at - 1]["url"]] if at > 0 else []
+    if cmd == "js":
+        return [page.url] if LOAD_JS.search(rest[0]) else []
+    if cmd == "select":  # some load the page again when they change
+        find(page, rest[0])
+        return [page.url]
+    if cmd == "click":
+        to = find(page, rest[0]).evaluate(LEADS, False, timeout=8000)
+    elif cmd == "press" and LOAD_KEY.fullmatch(rest[0]):
+        enter = rest[0].lower().endswith("enter")
+        if len(rest) > 1:
+            to = find(page, rest[1]).evaluate(LEADS, enter, timeout=8000)
+        else:
+            to = page.evaluate(f"enter => ({LEADS})(document.activeElement || document.body, enter)", enter)
+    else:
+        return []
+    return [] if to is None else [page.url, *to]
+
+
+def pace(ctx, page, step):
+    """Waits as long as a person would before the step. The time doesn't count for the step."""
+    sites = {site(url) for url in leads(ctx, page, step)} - {None}
+    until = 0
+    if step[0] in ("click", "fill", "select", "press") and site(page.url):
+        until = time.time() + random.uniform(*PAUSE)
+    gap = random.uniform(*LOAD_GAP)
+    signal.alarm(0)
+    while True:
+        now, last = time.time(), loads()
+        # Read again after waiting: another web call may have loaded a page. A time in the future
+        # is from before the clock was set back.
+        waits = [last[s] + gap - now for s in sites if s in last and last[s] <= now]
+        wait = max([until - now, *waits])
+        if wait <= 0:
+            break
+        page.wait_for_timeout(wait * 1000 + 1)  # not sleep: it would hold up the pages' events
+    if step[0] in ("open", "new") and sites:
+        loaded(address(step[1]))  # right away, so that another call waits for it
+    STEP[2] = time.time()
+    signal.alarm(CHECK)
+
+
+def main_page(request):
+    """Whether a request loads a tab's page, not a frame or something in the page."""
+    if not request.is_navigation_request():
+        return False
+    try:
+        return request.frame.parent_frame is None
+    except Exception:  # a tab so new that Playwright has no page for it yet
+        return True
+
+
+ANSWERS = []  # the responses to page loads that no step has looked at yet
+
+
+def refused():
+    """Prints the page loads that were answered with an error. Too many requests ends it all."""
+    stop = False
+    while ANSWERS:
+        r = ANSWERS.pop(0)
+        if r.status < 400:
+            continue
+        print(f"HTTP {r.status} {r.url[:200]}")
+        if r.status == 429:
+            after = r.headers.get("retry-after")
+            if after:
+                print(f"Retry-After: {after[:100]}" + (" s" if after.isdigit() else ""))
+            stop = True
+    if stop:
+        print("The site says these are too many requests: stop using it now and tell the user. Don't "
+              "try again or get around it. The steps after this one didn't run.", flush=True)
+        sys.exit(1)
+
+
 def cut(text, limit=12000):
     return text if len(text) <= limit else text[:limit] + f"\n[... {len(text) - limit} characters left out]"
 
@@ -333,6 +484,8 @@ def run(ctx, page, args):
         page.wait_for_timeout(300); settle(page); print(page.title(), page.url)
     elif cmd == "js":
         print(cut(json.dumps(js(ctx, page, rest[0]), ensure_ascii=False, indent=1, default=str)))
+        if LOAD_JS.search(rest[0]):  # stay until the load is seen, as after a click
+            page.wait_for_timeout(300); settle(page)
     elif cmd == "shot":
         file = rest[0] if rest else "/tmp/page.png"
         page.screenshot(path=file); print(file)
@@ -405,22 +558,33 @@ def main():
             d.dismiss()
 
         def watch(pg):
+            pg.on("framenavigated", lambda f: None if f.parent_frame else loaded(f.url))
             pg.on("dialog", dialog)
             pg.on("download", downloads.append)
+
+        def opened(pg):
+            loaded(pg.url)
+            watch(pg)
         for pg in ctx.pages:
             watch(pg)
-        ctx.on("page", watch)
+        ctx.on("page", opened)
+        ctx.on("request", lambda r: loaded(r.url) if main_page(r) else None)
+        ctx.on("response", lambda r: ANSWERS.append(r) if main_page(r.request) else None)
         page = active(ctx)
         try:
             for step in steps:
                 # open waits up to 45 s for the page, and 12 s more for it to settle.
                 STEP[:] = [shlex.join(step)[:80], JS_TIMEOUT + 20 if step[0] == "js" else 70, time.time()]
                 signal.alarm(CHECK)
+                pace(ctx, page, step)
+                refused()  # an answer that came after its step
                 page = run(ctx, page, step)
+                refused()
         except Error as err:
             signal.alarm(0)
             print(f"{type(err).__name__}: {str(err)[:800]}", file=sys.stderr, flush=True)
             unstick()  # a click that started a script that runs forever times out so
+            refused()
             sys.exit(1)
         finally:
             signal.alarm(0)
@@ -434,4 +598,5 @@ def main():
                     print(f"the download of {d.suggested_filename} failed: {err}")
 
 
-main()
+if __name__ == "__main__":
+    main()
