@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+import { linkedFile, linkedPage, linkText, pageUrl } from './links'
+
+const shell = { origin: 'https://brxsys.example', pathname: '/pkg/dev_wiki/' }
+const alone = { origin: 'http://localhost:5173', pathname: '/' }
+
+describe('links to pages', () => {
+  it('are the shell’s, by id', () => {
+    expect(pageUrl(12, shell)).toBe('https://brxsys.example/pages/dev_wiki/#/page/12')
+    expect(pageUrl(12, alone)).toBe('http://localhost:5173/#/page/12')
+  })
+
+  it('are told in every form', () => {
+    expect(linkedPage('#/page/12', shell)).toBe(12)
+    expect(linkedPage(pageUrl(12, shell), shell)).toBe(12)
+    expect(linkedPage('https://brxsys.example/pkg/dev_wiki/#/page/12', shell)).toBe(12)
+    expect(linkedPage(pageUrl(12, alone), alone)).toBe(12)
+  })
+
+  it('aren’t other links', () => {
+    for (const href of [
+      undefined,
+      '',
+      '#heading',
+      '#/page/',
+      '#/page/12x',
+      'https://brxsys.example/pages/kanban/#/page/12',
+      'https://brxsys.example.org/pages/dev_wiki/#/page/12',
+      'https://brxsys.example/pages/dev_wiki/',
+      'https://other.example/#/page/12',
+    ])
+      expect(linkedPage(href, shell), href).toBeNull()
+  })
+})
+
+it('tells links to files', () => {
+  expect(linkedFile('api/files/3')).toBe(3)
+  expect(linkedFile('./api/files/3')).toBe(3)
+  for (const href of ['/api/files/3', 'api/files/3/x', 'https://other.example/api/files/3', undefined]) expect(linkedFile(href)).toBeNull()
+})
+
+it('escapes names in link texts', () => {
+  expect(linkText('a [b] \\ c.png')).toBe('a \\[b\\] \\\\ c.png')
+})
