@@ -1,0 +1,34 @@
+[package]
+name = "brxsys-provider-embeddings"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8.9"
+brxsys-embedding-provider-api = { path = "../provider-api" }
+libc = "0.2.192"
+# ONNX Runtime itself is Microsoft's shared library, loaded at run time (ORT_DYLIB_PATH), so
+# building and testing need no C++ library. api-23 is the oldest version of it that works.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-23"] }
+# TLS for the downloads, with ring as the dev client has it: aws-lc, reqwest's default, would add a
+# C build to the cross-compiled release image.
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+# Without its thread pool: texts are embedded one at a time.
+tokenizers = { version = "1.0.1", default-features = false, features = ["convert", "normalizers", "regex", "unigram", "wordpiece"] }
+tokio = { version = "1.54.1", features = ["full"] }
+tower-http = { version = "0.7.1", features = ["fs", "trace"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[dev-dependencies]
+futures-util = "0.3.34"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
