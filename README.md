@@ -16,6 +16,7 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
               ├──▶ environment ──▶ environment-incus,   (label brxsys.environment-provider)
               │                    environment-remote
               ├──▶ file-viewer                          (label brxsys.file-viewer)
+              ├──▶ provider-embeddings                  (label brxsys.embedding-provider)
               └──▶ dev tunnels (dev-client), served like installed packages
 ```
 
@@ -39,6 +40,7 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
 | `provider-claude-code/` | A model provider for the agent, backed by Claude Code. |
 | `provider-anthropic/` | A model provider for the agent, backed by the Anthropic API with an API key (billed per token). |
 | `provider-ollama/` | A model provider for the agent, backed by the models on an Ollama server of yours, whose address is set in the package's settings. |
+| `provider-embeddings/` | Embedding models for search by meaning, run on this machine's CPU: download and remove them in the package's settings, and other packages turn texts into vectors with them (`provider-embeddings/provider-api`). |
 | `environment/` | The environment core: lists every provider's environments (VMs, containers, remote machines) on one page and gives the agent the `environment_*` tools (shell, read/write files). Keeps no state. The provider API is in [`environment/provider-api`](environment/provider-api/README.md). |
 | `environment-incus/` | Environment provider: Incus VMs (runs privileged). |
 | `environment-remote/` | Environment provider: existing machines over SSH. |
@@ -179,6 +181,7 @@ Checks: `cargo test` and `cargo clippy --all-targets` in `backend/`; `npx tsc -b
 | `brxsys.ai-skills` | Skills (`SKILL.md`) for the agent, seen as `<package>/<skill>`. See `agent/tool-api`. | `agent`, `kanban`, `scripts`, `vault` |
 | `brxsys.ai-ui` | UIs the agent shows in its replies: a page inline or as a block, which can take an answer. See `agent/tool-api`, and [`client`](client/README.md#uis-in-the-agents-chat) for the page. | `demo-app`, `vault` |
 | `brxsys.environment-provider` | Environments for the environment core. See [`environment/provider-api`](environment/provider-api/README.md). | `environment-incus`, `environment-remote` |
+| `brxsys.embedding-provider` | Embedding models for other packages: `GET` models, `POST` texts to get their vectors. See `provider-embeddings/provider-api`. | `provider-embeddings` |
 | `brxsys.file-viewer` | A `/view` page that previews files in a shell modal. See [`client`](client/README.md#previewing-files). | `file-viewer` |
 
 ## License
