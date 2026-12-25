@@ -55,6 +55,14 @@ pub enum Status {
     Ready,
 }
 
+/// Why a model wasn't removed.
+pub enum NotRemoved {
+    /// It isn't here yet: its download is what can be cancelled.
+    Downloading,
+    /// Some of its files may be left, but it doesn't count as ready any more.
+    Files(io::Error),
+}
+
 impl Store {
     pub fn open(dir: &Path, base_url: &str, specs: &'static [Spec]) -> io::Result<Arc<Self>> {
         let downloads = dir.join("downloads");
@@ -195,13 +203,17 @@ impl Store {
     }
 
     /// Deletes a ready model. The worker must forget it after.
-    pub fn remove(&self, spec: &Spec) -> io::Result<()> {
+    pub fn remove(&self, spec: &Spec) -> Result<(), NotRemoved> {
         let mut states = self.states.lock().unwrap();
-        if matches!(states[spec.id], State::Ready) {
-            // Whatever happens, it isn't whole any more.
-            states.insert(spec.id, State::Absent(None));
-            remove_dir(&self.model_dir(spec))?;
-            tracing::info!(model = spec.id, "removed");
+        match states[spec.id] {
+            State::Absent(_) => {}
+            State::Downloading { .. } => return Err(NotRemoved::Downloading),
+            State::Ready => {
+                // Whatever happens, it isn't whole any more.
+                states.insert(spec.id, State::Absent(None));
+                remove_dir(&self.model_dir(spec)).map_err(NotRemoved::Files)?;
+                tracing::info!(model = spec.id, "removed");
+            }
         }
         Ok(())
     }

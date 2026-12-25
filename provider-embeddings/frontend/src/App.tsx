@@ -13,7 +13,8 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 export default function App() {
   const [models, setModels] = useState<Model[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
+  /** Why the last click failed, shown at its model. */
+  const [actionError, setActionError] = useState<{ id: string; message: string } | null>(null)
   /** The model a click is being carried out on. */
   const [busy, setBusy] = useState<string | null>(null)
   // An answer that comes after a newer one is old news.
@@ -47,13 +48,12 @@ export default function App() {
     try {
       await act(action, model.id)
     } catch (err) {
-      setActionError(message(err))
+      setActionError({ id: model.id, message: message(err) })
     }
     await load()
     setBusy(null)
   }
 
-  const error = actionError ?? loadError
   // No page margins: the system's settings column already places it.
   return (
     <div className="settings">
@@ -62,10 +62,16 @@ export default function App() {
           title="Embedding models"
           description="They run on this machine. Other packages, such as the wiki, use them to search by meaning."
         />
-        {error && (
-          <Banner className="models-error" title={actionError ? "That didn't work" : "Couldn't load the models"}>
-            {error}
+        {loadError && (
+          <Banner className="models-error" title="Couldn't load the models">
+            {loadError}
           </Banner>
+        )}
+        {!models && !loadError && (
+          <div className="models-loading" role="status">
+            <span className="bx-spinner" aria-hidden />
+            Loading…
+          </div>
         )}
         {models && (
           <ul className="models">
@@ -75,6 +81,7 @@ export default function App() {
                 model={model}
                 busy={busy === model.id}
                 disabled={busy !== null}
+                actionError={actionError?.id === model.id ? actionError.message : null}
                 onAction={(action) => void run(action, model)}
               />
             ))}
@@ -89,12 +96,25 @@ type ModelRowProps = {
   model: Model
   busy: boolean
   disabled: boolean
+  actionError: string | null
   onAction: (action: Action) => void
 }
 
-function ModelRow({ model, busy, disabled, onAction }: ModelRowProps) {
+function ModelRow({ model, busy, disabled, actionError, onAction }: ModelRowProps) {
   const { name, status, download_size: size, downloaded = 0 } = model
-  const button = { size: 'sm', loading: busy, disabled } as const
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const button = { ref: buttonRef, size: 'sm', loading: busy, disabled } as const
+
+  // A click disables its button, and another often takes its place: the keyboard's focus, lost
+  // with it, goes to the one that's there now. Not when it has moved on, also out of this frame.
+  const wasBusy = useRef(false)
+  useEffect(() => {
+    if (wasBusy.current && !busy && document.hasFocus() && document.activeElement === document.body) {
+      buttonRef.current?.focus()
+    }
+    wasBusy.current = busy
+  }, [busy])
+
   return (
     <li className="model">
       <div className="model-row">
@@ -140,6 +160,7 @@ function ModelRow({ model, busy, disabled, onAction }: ModelRowProps) {
           </span>
         </div>
       )}
+      {actionError && <Banner title="That didn't work">{actionError}</Banner>}
       {model.error && <Banner title="The download failed">{model.error}</Banner>}
     </li>
   )

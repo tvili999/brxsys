@@ -9,7 +9,7 @@ use axum::{
 };
 use serde::Serialize;
 
-use crate::{AppState, catalog::Spec, error::Refused, store::Status};
+use crate::{AppState, catalog::Spec, error::Refused, store::{NotRemoved, Status}};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -85,12 +85,18 @@ async fn remove(
     let spec = find(&state, &id)?;
     let removed = state.store.remove(spec);
     state.worker.forget(spec);
-    removed.map_err(|err| {
-        tracing::error!(%err, model = spec.id, "couldn't delete a model's files");
-        Refused(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("couldn't delete all of the model's files: {err}"),
-        )
+    removed.map_err(|err| match err {
+        NotRemoved::Downloading => Refused(
+            StatusCode::CONFLICT,
+            "the model is being downloaded: cancel its download instead".into(),
+        ),
+        NotRemoved::Files(err) => {
+            tracing::error!(%err, model = spec.id, "couldn't delete a model's files");
+            Refused(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("couldn't delete all of the model's files: {err}"),
+            )
+        }
     })?;
     Ok(StatusCode::NO_CONTENT)
 }

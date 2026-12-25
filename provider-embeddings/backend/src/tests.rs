@@ -436,7 +436,9 @@ async fn a_cancelled_download_leaves_nothing() {
 
     start().await;
     // It can't be removed before it's here, nor started twice.
-    package.call(Method::DELETE, "/api/models/tiny", None).await;
+    let (status, body) = package.call(Method::DELETE, "/api/models/tiny", None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body["error"].as_str().unwrap().contains("cancel"));
     package
         .call(Method::POST, "/api/models/tiny/download", None)
         .await;
