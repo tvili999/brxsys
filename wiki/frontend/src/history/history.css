@@ -1,0 +1,378 @@
+/* A page's history: the page as a change left it, and the list of changes on the right. */
+
+.wk-page--history {
+  overflow: hidden;
+}
+
+.wk-page--history > .wk-page-header {
+  border-bottom: 1px solid var(--bx-line);
+}
+
+.wk-history-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.wk-history-page {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.wk-history-page:focus-visible {
+  outline-offset: -2px;
+}
+
+.wk-history-page > .wk-banner {
+  margin-top: 12px;
+}
+
+.wk-history {
+  display: flex;
+  flex: 0 0 312px;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 14px 12px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  border-left: 1px solid var(--bx-line);
+  background: var(--bx-surface);
+}
+
+.wk-history:focus {
+  outline: 0;
+}
+
+.wk-history > .bx-button {
+  flex: none;
+  align-self: center;
+  margin-top: 8px;
+}
+
+.wk-history-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 32px;
+  padding: 0 0 8px 12px;
+}
+
+.wk-history-header h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.wk-history ol {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wk-change {
+  border-radius: 14px;
+}
+
+.wk-change:hover {
+  background: var(--bx-surface-2);
+}
+
+.wk-change--current,
+.wk-change--current:hover {
+  background: var(--bx-accent-soft);
+}
+
+.wk-change > button {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  gap: 4px 8px;
+  align-items: center;
+  width: 100%;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wk-change > button:focus-visible {
+  outline-offset: -2px;
+}
+
+.wk-change-who {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wk-change time {
+  color: var(--bx-text-2);
+  font-size: 12px;
+}
+
+.wk-change-what {
+  display: -webkit-box;
+  grid-column: 2 / -1;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+}
+
+.wk-agent {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--bx-ink);
+  color: var(--bx-ink-highlight);
+}
+
+.wk-agent .lucide {
+  width: 13px;
+  height: 13px;
+}
+
+.wk-session {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--bx-text-2);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+a.wk-session {
+  color: var(--bx-accent-text);
+  font-weight: 600;
+}
+
+a.wk-session:hover {
+  text-decoration: underline;
+}
+
+.wk-session > .lucide {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.wk-session > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wk-change > .wk-session {
+  width: fit-content;
+  max-width: calc(100% - 56px);
+  margin: -8px 12px 0 44px;
+  padding-bottom: 11px;
+}
+
+/* What changed */
+
+.wk-change-note {
+  margin: 0 0 14px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  background: var(--bx-surface-2);
+  color: var(--bx-text-2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+h1.wk-title {
+  overflow-wrap: anywhere;
+}
+
+.wk-compared .ProseMirror {
+  position: relative;
+  padding-bottom: 48px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wk-removed,
+.wk-added,
+.wk-block {
+  --wk-changed: var(--bx-green);
+  --wk-changed-soft: var(--bx-green-soft);
+}
+
+.wk-removed,
+.wk-block--removed {
+  --wk-changed: var(--bx-rose);
+  --wk-changed-soft: var(--bx-rose-soft);
+}
+
+.wk-removed,
+.wk-added,
+.wk-markdown .wk-block {
+  background: var(--wk-changed-soft);
+  /* Darker than the kit's, which are for marks rather than for text. */
+  color: color-mix(in srgb, var(--wk-changed) 80%, var(--bx-text));
+}
+
+.wk-removed,
+.wk-added {
+  padding: 2px 0;
+  border-radius: 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.wk-added,
+.wk-block--added ins {
+  text-decoration: none;
+}
+
+.wk-removed,
+.wk-block--removed del {
+  text-decoration: line-through;
+}
+
+.wk-markdown :is(.wk-block, .wk-removed, .wk-added) :is(a, code, blockquote, li, td, th, .wk-task > div > p),
+.wk-markdown :is(a, code) :is(.wk-removed, .wk-added) {
+  color: inherit;
+}
+
+.wk-markdown :is(.wk-block, .wk-removed, .wk-added) :is(code, pre, th),
+.wk-block .wk-code-lang {
+  background: none;
+}
+
+/* A word and what replaced it. */
+.wk-removed + .wk-added {
+  margin-left: 4px;
+}
+
+/* Blocks have a box of their own; those one after the other are in one. */
+.wk-compared .ProseMirror > .wk-block {
+  padding: 10px 16px;
+  border-radius: 12px;
+}
+
+.wk-compared .ProseMirror > :is(ul, ol).wk-block {
+  padding-left: 40px;
+}
+
+.wk-compared .ProseMirror > .wk-footnote.wk-block {
+  padding-left: 56px;
+}
+
+.wk-compared .ProseMirror > .wk-block--added:has(+ .wk-block--added),
+.wk-compared .ProseMirror > .wk-block--removed:has(+ .wk-block--removed) {
+  margin-bottom: 0;
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.wk-compared .ProseMirror > .wk-block--added + .wk-block--added,
+.wk-compared .ProseMirror > .wk-block--removed + .wk-block--removed {
+  margin-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.wk-compared :is(li, blockquote) .wk-block,
+.wk-compared li.wk-block {
+  border-radius: 6px;
+}
+
+.wk-compared .ProseMirror > hr.wk-block {
+  padding: 0;
+  border-top: 3px solid var(--wk-changed);
+  background: none;
+}
+
+.wk-block--removed img,
+del.wk-removed img {
+  opacity: 0.45;
+}
+
+:is(.wk-block, .wk-removed, .wk-added) img {
+  outline: 3px solid var(--wk-changed);
+}
+
+/* Deleted pages */
+
+.wk-deleted {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wk-deleted li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--bx-line);
+}
+
+.wk-deleted-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: var(--bx-text-2);
+  font-size: 13.5px;
+}
+
+.wk-deleted-title {
+  color: var(--bx-text);
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Tablets and phones: the list is over the page, from the right. */
+@media (width < 960px) {
+  .wk-history {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    width: min(340px, 90vw);
+    padding: max(14px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) 12px;
+    border-left: 0;
+    box-shadow: var(--bx-shadow-overlay);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition:
+      transform 200ms ease-out,
+      visibility 0s 200ms;
+  }
+
+  .wk-history--open {
+    transform: none;
+    visibility: visible;
+    transition: transform 200ms ease-out;
+  }
+}
+
+@media (width < 960px) and (prefers-reduced-motion: reduce) {
+  .wk-history,
+  .wk-history--open {
+    transition: none;
+  }
+}

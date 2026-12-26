@@ -53,6 +53,11 @@ class CodeView implements NodeView {
     this.diagram.append(edit, this.drawing)
     const bar = element('div', 'wk-code-bar', { contentEditable: 'false' })
     bar.append(this.lang)
+    if (!view.editable) {
+      this.lang.readOnly = true
+      this.lang.placeholder = ''
+      edit.remove()
+    }
     const pre = element('pre')
     pre.append(this.contentDOM)
     this.dom.append(this.diagram, bar, pre)
@@ -172,7 +177,7 @@ class ItemView implements NodeView {
     }
     this.dom.className = 'wk-task'
     this.contentDOM = element('div')
-    const box = element('input', '', { type: 'checkbox', checked: node.attrs.checked, contentEditable: 'false' })
+    const box = element('input', '', { type: 'checkbox', checked: node.attrs.checked, contentEditable: 'false', disabled: !view.editable })
     box.addEventListener('change', () => {
       const pos = getPos()
       if (pos !== undefined) view.dispatch(view.state.tr.setNodeAttribute(pos, 'checked', box.checked))

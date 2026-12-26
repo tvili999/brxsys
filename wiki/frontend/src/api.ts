@@ -29,6 +29,47 @@ export type Page = {
   subpages: PageRef[]
 }
 
+/** A change of a page, as its history lists it. */
+export type VersionSummary = {
+  version: number
+  kind: 'create' | 'edit' | 'rename' | 'move' | 'delete' | 'restore' | 'revert'
+  summary: string
+  title: string
+  parent_id: number | null
+  position: number
+  user_id: number
+  username: string
+  /** The package that acted for the user, and its session. */
+  package: string | null
+  session_id: number | null
+  created_at: string
+  /** The last autosave that's in it. */
+  updated_at: string
+}
+
+/** The page as it was after a change. */
+export type Version = VersionSummary & {
+  content: string
+  /** The version before it; null for the first. */
+  previous: number | null
+  /** How many changes came after it. */
+  later: number
+  /** The page's latest version. */
+  latest: number
+}
+
+export type DeletedPage = {
+  id: number
+  parent_id: number | null
+  title: string
+  deleted_at: string
+  deleted_by: string
+  package: string | null
+  session_id: number | null
+  /** How many pages under it come back with it. */
+  subpages: number
+}
+
 export type StoredFile = { id: number; filename: string; content_type: string; size: number }
 
 /** Who changed which page, as the live stream tells it. */
@@ -72,6 +113,14 @@ export const api = {
   move: (id: number, parentId: number | null, index: number) =>
     send<Page>('POST', `pages/${id}/move`, { parent_id: parentId, index }),
   delete: (id: number) => send<void>('DELETE', `pages/${id}`),
+  /** The newest changes of a page, or those before one. */
+  versions: (id: number, before?: number) => request<VersionSummary[]>(`pages/${id}/versions${before === undefined ? '' : `?before=${before}`}`),
+  version: (id: number, version: number) => request<Version>(`pages/${id}/versions/${version}`),
+  /** Goes back to before a change. `stays` says why the page couldn't go back to its old place. */
+  revert: (id: number, before: number, version: number) =>
+    send<Page & { stays: string | null }>('POST', `pages/${id}/revert`, { before, version }),
+  deleted: () => request<DeletedPage[]>('deleted'),
+  restore: (id: number) => send<Page>('POST', `pages/${id}/restore`),
 }
 
 /** The largest file the wiki takes, as the backend's `MAX_SIZE`: 200 MiB. */

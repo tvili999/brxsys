@@ -27,6 +27,8 @@ pub enum Kind {
     Move,
     Delete,
     Restore,
+    /// Went back to before an earlier change.
+    Revert,
 }
 
 impl Kind {
@@ -38,6 +40,7 @@ impl Kind {
             Self::Move => "move",
             Self::Delete => "delete",
             Self::Restore => "restore",
+            Self::Revert => "revert",
         }
     }
 }
@@ -68,6 +71,12 @@ pub struct Version {
     #[sqlx(flatten)]
     pub summary: VersionSummary,
     pub content: String,
+    /// The version before it, which it's a change of; none for the page's first.
+    pub previous: Option<i64>,
+    /// How many changes came after it.
+    pub later: i64,
+    /// The page's latest version.
+    pub latest: i64,
 }
 
 pub fn router() -> Router<AppState> {
@@ -114,13 +123,22 @@ async fn one(
     State(state): State<AppState>,
     Path((id, version)): Path<(i64, i64)>,
 ) -> Result<Json<Version>, ApiError> {
-    sqlx::query_as("SELECT * FROM versions WHERE page_id = ? AND number = ?")
-        .bind(id)
-        .bind(version)
-        .fetch_optional(&state.db)
-        .await?
-        .map(Json)
-        .ok_or(ApiError::NotFound)
+    // One statement, so all of it is from the same moment.
+    sqlx::query_as(
+        "SELECT v.*,
+             (SELECT MAX(number) FROM versions WHERE page_id = v.page_id AND number < v.number)
+                 AS previous,
+             (SELECT COUNT(*) FROM versions WHERE page_id = v.page_id AND number > v.number)
+                 AS later,
+             (SELECT MAX(number) FROM versions WHERE page_id = v.page_id) AS latest
+         FROM versions v WHERE v.page_id = ? AND v.number = ?",
+    )
+    .bind(id)
+    .bind(version)
+    .fetch_optional(&state.db)
+    .await?
+    .map(Json)
+    .ok_or(ApiError::NotFound)
 }
 
 /// A change by a user: a transaction, and the live updates it sends once it's committed.
@@ -149,22 +167,25 @@ impl Change {
         &self.author
     }
 
-    /// Records a page's new version, from its row as the change left it.
+    /// Records a page's new version, from its row as the change left it. A change that moved the
+    /// page gives the place it had among its siblings.
     pub async fn record(
         &mut self,
         page_id: i64,
         kind: Kind,
         summary: &str,
+        old_position: Option<i64>,
     ) -> Result<(), ApiError> {
         let number = self.next_number(page_id).await?;
         sqlx::query(
             "INSERT INTO versions (page_id, number, kind, summary, title, content, parent_id,
-                                   position, user_id, username, package, session_id)
-             SELECT id, version, ?, ?, title, content, parent_id, position, ?, ?, ?, ?
+                                   position, old_position, user_id, username, package, session_id)
+             SELECT id, version, ?, ?, title, content, parent_id, position, ?, ?, ?, ?, ?
              FROM pages WHERE id = ?",
         )
         .bind(kind.as_str())
         .bind(summary)
+        .bind(old_position)
         .bind(self.author.id)
         .bind(&self.author.name)
         .bind(&self.author.package)
@@ -222,7 +243,7 @@ impl Change {
         };
 
         let Some(latest) = latest else {
-            return self.record(page_id, kind, &summary).await;
+            return self.record(page_id, kind, &summary, None).await;
         };
         let number = self.next_number(page_id).await?;
         sqlx::query(
