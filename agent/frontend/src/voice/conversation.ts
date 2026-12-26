@@ -94,9 +94,13 @@ export class VoiceConversation {
   private editBase: number | null = null
   /** The edit sent last, so it isn't sent twice. */
   private savedEdit: string | null = null
+  /** What the draft is sent with, and who hears that it was, when the user says to send it. */
+  private model: ModelChoice
+  private onSent: (sent: Sent) => void = () => {}
 
-  constructor(session: number) {
+  constructor(session: number, model: ModelChoice) {
     this.session = session
+    this.model = model
     this.recognizer = new BrowserRecognizer({
       onInterim: this.onInterim,
       onPhrase: this.onPhrase,
@@ -122,6 +126,12 @@ export class VoiceConversation {
     window.addEventListener('online', this.onOnline)
   }
 
+  /** What to send with, and whom to tell, from now on. */
+  sendWith(model: ModelChoice, onSent: (sent: Sent) => void) {
+    this.model = model
+    this.onSent = onSent
+  }
+
   /** Listens, or goes on in another language. */
   listen(language: Language) {
     if (this.closed) return
@@ -134,6 +144,8 @@ export class VoiceConversation {
     this.closed = true
     const { stream } = this
     window.clearTimeout(this.turnTimer)
+    // Nobody would see it to stop it.
+    this.stopAction('left')
     await this.recognizer.stop()
     this.saveEdit()
     if (this.view.unsent.length > 0 || (isDue(this.view.state) && !this.turnAsked)) this.endTurn()
@@ -150,14 +162,31 @@ export class VoiceConversation {
     if (this.view.edit === null) this.editBase = this.view.state.draft.id
     this.savedEdit = null
     this.set({ edit: text })
-    this.activity()
+    this.activity('edit')
     window.clearTimeout(this.editTimer)
     this.editTimer = window.setTimeout(this.saveEdit, EDIT_SAVE_MS)
   }
 
+  /** Doesn't send the draft, though the user said to. */
+  cancelAction() {
+    this.stopAction('user')
+  }
+
+  private stopAction(by: 'user' | 'left') {
+    const { action } = this.view.state
+    if (!action) return
+    const cancel = () => api.voice.cancelAction(this.session, action.id, by)
+    // At once, as there's little time: not after what else is on its way.
+    cancel().catch((err: unknown) => {
+      if (isTransient(err)) this.enqueue(cancel)
+      else this.set({ error: err instanceof Error ? err.message : String(err) })
+    })
+  }
+
   /** Sends the draft to the session. */
-  send(model: ModelChoice, onSent: (sent: Sent) => void) {
+  send() {
     if (this.view.sending) return
+    const { model, onSent } = this
     this.saveEdit()
     this.set({ sending: true, error: null })
     let again = false
@@ -211,12 +240,12 @@ export class VoiceConversation {
   }
 
   private onInterim = (interim: string) => {
-    if (interim) this.activity()
+    if (interim) this.activity('speech')
     this.set(interim ? { interim, hearing: hearInterim(this.view.hearing, interim, Date.now()) } : { interim })
   }
 
   private onPhrase = (text: string, language: Language) => {
-    this.activity()
+    this.activity('speech')
     const at = Date.now()
     const hearing = this.view.hearing ?? hearSpeech(null, null, at)
     const phrase = { key: hearing.key, text, language, hearing, at }
@@ -236,14 +265,15 @@ export class VoiceConversation {
   }
 
   /** The user goes on: calls that run, or are about to, don't know what they say (or type). */
-  private activity() {
+  private activity(by: 'speech' | 'edit') {
     this.lastActivity = performance.now()
     this.turnAsked = false
-    const running = Object.keys(this.view.state.calls).length > 0
+    const { calls, action } = this.view.state
+    const running = action !== null || Object.keys(calls).length > 0
     if (this.cancelling || !(running || this.turning)) return
     this.cancelling = true
     this.enqueue(
-      () => api.voice.cancel(this.session),
+      () => api.voice.cancel(this.session, by),
       () => {
         this.cancelling = false
       },
@@ -265,7 +295,7 @@ export class VoiceConversation {
     this.turnAsked = true
     this.turning = true
     this.enqueue(
-      () => api.voice.turn(this.session),
+      () => api.voice.turn(this.session, this.model),
       () => {
         this.turning = false
       },
@@ -329,6 +359,7 @@ export class VoiceConversation {
   /** The page goes away: what's still in it is sent without waiting for an answer. */
   private onPageHide = () => {
     this.recognizer.abort()
+    this.stopAction('left')
     this.saveEdit()
     // The queue may never get to them. A phrase that did get there is kept once.
     for (const phrase of this.view.unsent) this.sendPhrase(phrase).catch(() => {})
@@ -365,6 +396,7 @@ export class VoiceConversation {
   }
 
   private onEvent(event: VoiceEvent) {
+    const { sending } = this.view
     const changes: Partial<VoiceView> = { state: addEvent(this.view.state, event) }
     // The history may have it already.
     if (event.id > (this.view.events.at(-1)?.id ?? 0)) changes.events = [...this.view.events, event]
@@ -378,5 +410,7 @@ export class VoiceConversation {
       this.turnAsked = false
     }
     this.set(changes)
+    // Sent just now by what the user said: no answer tells the page, as it does for Send.
+    if (event.kind === 'sent' && event.action !== undefined && this.view.ready && !sending) this.onSent(null)
   }
 }

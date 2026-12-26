@@ -9,11 +9,16 @@
 //! - `turn_ended`: the user stopped speaking, and calls start;
 //! - `call_started`: a call of the model, for its `purpose` (see [`Purpose`]), which reads the
 //!   phrases up to the event `through`. What it was sent is kept beside it;
-//! - `first_text`, then `call_finished` (with the whole `text`), `call_cancelled` or `call_failed`
-//!   (with the `text` so far, and the `error`): how the call `call` went;
+//! - `first_text`, then `call_finished` (with the whole `text`, and the `tool` it called),
+//!   `call_cancelled` or `call_failed` (with the `text` so far, and the `error`): how the call `call`
+//!   went;
+//! - `action_started`: the call `call` asked for the action `name` (only `send_draft`), after the
+//!   phrases up to `through`. Then, each with the `action`'s own event: `action_counting`, once the
+//!   draft has those phrases, with the `ms` left to stop it; and `action_cancelled` (`by`, see
+//!   [`By`]), `action_failed` (with the `error`) or `sent`;
 //! - `edited`: the user changed the draft by hand to `text`, which has the phrases up to `through`;
-//! - `sent`: the draft `text` was sent to the session, with the phrases up to `through` in it. What
-//!   was said after those belongs to the next draft.
+//! - `sent`: the draft `text` was sent to the session, with the phrases up to `through` in it, by the
+//!   user or by the `action`. What was said after those belongs to the next draft.
 //!
 //! The text a call writes goes to the pages as it comes, between the events, and is stored when the
 //! call is over.
@@ -41,14 +46,14 @@ use axum::{
 };
 use brxsys_provider_api::{
     ContentBlock, Effort, Event as Answer, Message as ProviderMessage, MessagesRequest, Role,
-    StopReason, Usage,
+    StopReason, Tool, Usage,
 };
 use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, SqlitePool};
 use tokio::{
-    sync::{MutexGuard, broadcast},
+    sync::broadcast,
     task::AbortHandle,
 };
 
@@ -77,6 +82,11 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 /// at every turn would hold up the answer.
 const MODEL_KEPT: Duration = Duration::from_secs(5 * 60);
 
+/// The tool with which the call that answers sends the draft.
+const SEND_DRAFT: &str = "send_draft";
+/// How long the user has to stop the draft from being sent, once it's ready.
+const COUNTDOWN: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 3_000 });
+
 /// What the voice model gets of the session, in characters: the summary, the messages together and
 /// each, and the reply on its way.
 const MAX_SUMMARY: usize = 6_000;
@@ -90,10 +100,18 @@ const RECENT_MESSAGES: i64 = 60;
 const MAX_CONVERSATION: usize = 40_000;
 
 const REPLY_PROMPT: &str = "You help a user, who speaks, work out what to ask of their agent \
-session. You answer in text, on the screen, beside the session's chat. You can't do anything \
-yourself, and never claim or offer to: only the session acts, once the user sends it the draft. So \
-never speak of the work in the first person, but as what the session is to do. \
-Another process writes the draft from this conversation, so don't write it out.
+session. You answer in text, on the screen, beside the session's chat. Another process writes the \
+draft of what to ask from this conversation, so don't write it out. Only the session does the work, \
+once it's sent the draft: never claim or offer to do any of it yourself, and speak of it not in the \
+first person, but as what the session is to do.
+
+Your only action is the tool send_draft: it sends the draft to the session. Call it only when the \
+user's last words clearly tell you to send the draft now. Not when they talk about sending something \
+else, or say to send it later or on a condition, ask whether it's ready, or just say they're done. \
+If unsure, ask. What they say in the same breath still gets into the draft before it's sent, so \
+call it then too, also when open questions are left. You can't send it later by yourself: when \
+they want that, ask them to say so when it's time. When you call it, write no other text. Never \
+say that the draft is or will be sent without calling it.
 
 The user's words come from speech recognition. Names and technical words may be misheard: read \
 them as what the session is about. Answer in the language the user speaks.
@@ -134,13 +152,18 @@ out stays out, unless something they said after the edit changes it.
 
 The user's words come from speech recognition: correct misheard names and technical words from \
 what the session is about. Leave out talk that's for the assistant and not for the session, such as \
-that they have nothing to add. Reply \
-with only the prompt, with nothing before or after it.";
+that they have nothing to add, or that it's to send the prompt now, or not yet. Reply \
+with only the prompt, with nothing before or after it. When the user said nothing at all that's for \
+the session, reply with only (none).";
+
+/// What the call that writes the draft answers when there's nothing to write (see [`DRAFT_PROMPT`]).
+const NO_DRAFT: &str = "(none)";
 
 /// Ends what the call that writes the draft gets.
 const DRAFT_TASK: &str = "Write the prompt now, from everything the user said above, in their \
 language. The session gets your whole answer as it is, as the user's own message: write nothing \
-about yourself, this task or your surroundings.";
+about yourself, this task or your surroundings. If they said nothing that's for the session, such \
+as only to send it, your whole answer is (none), in any language.";
 
 /// What a call is for.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +175,23 @@ enum Purpose {
     Draft,
 }
 
+/// What stopped an action.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum By {
+    /// The user, with Cancel.
+    User,
+    /// They talked on.
+    #[default]
+    Speech,
+    /// They changed the draft by hand.
+    Edit,
+    /// The page that showed it was closed or reloaded, so nobody sees it to stop it.
+    Left,
+    /// The agent restarted.
+    Restart,
+}
+
 /// The voice conversations that go on, by session. Kept in memory: a restart cuts off their calls.
 #[derive(Default)]
 pub struct Voices {
@@ -160,18 +200,59 @@ pub struct Voices {
 
 struct Voice {
     session: i64,
-    /// The calls that run. Held while an event is stored and sent, so that the pages get the
-    /// events in the order of their ids.
-    calls: tokio::sync::Mutex<Vec<Call>>,
+    /// What runs. Held while an event is stored and sent, so that the pages get the events in the
+    /// order of their ids.
+    running: tokio::sync::Mutex<Running>,
     live: broadcast::Sender<Live>,
     /// The small model found last, for which model of the session's, and when.
     small: Mutex<Option<(ModelChoice, ModelChoice, Instant)>>,
+}
+
+#[derive(Default)]
+struct Running {
+    calls: Vec<Call>,
+    action: Option<Action>,
+}
+
+impl Running {
+    fn has(&self, purpose: Purpose) -> bool {
+        self.calls.iter().any(|call| call.purpose == purpose)
+    }
+}
+
+/// The draft is to be sent, as the user said: first the call that rewrites it ends, then the user
+/// gets a moment to stop it.
+struct Action {
+    /// Its `action_started` event.
+    id: i64,
+    /// The last phrase the draft must have.
+    through: i64,
+    sender: Sender,
+    /// Sends it when the time is up; `None` while the draft is written.
+    countdown: Option<AbortHandle>,
+}
+
+/// Whose message the draft is sent as, and what it's sent with.
+#[derive(Clone)]
+struct Sender {
+    user: User,
+    model: ModelChoice,
+}
+
+/// What a call answered, but for its text.
+struct Answered {
+    served_by: ServedBy,
+    usage: Option<Usage>,
+    /// It called [`SEND_DRAFT`].
+    sends: bool,
 }
 
 struct Call {
     /// Its `call_started` event.
     id: i64,
     purpose: Purpose,
+    /// The last phrase it reads.
+    through: i64,
     text: String,
     task: AbortHandle,
 }
@@ -246,6 +327,11 @@ impl Event {
     fn is_for(&self, purpose: Purpose) -> bool {
         self.data.0["purpose"] == json!(purpose)
     }
+
+    /// Whether it's how an action ended without sending.
+    fn is_unsent(&self) -> bool {
+        matches!(self.kind.as_str(), "action_cancelled" | "action_failed")
+    }
 }
 
 /// An event to store.
@@ -282,7 +368,7 @@ impl Voices {
         let voice = active.entry(session).or_insert_with(|| {
             Arc::new(Voice {
                 session,
-                calls: tokio::sync::Mutex::default(),
+                running: tokio::sync::Mutex::default(),
                 live: broadcast::Sender::new(1024),
                 small: Mutex::default(),
             })
@@ -297,8 +383,12 @@ impl Voices {
             return;
         };
         tokio::spawn(async move {
-            for call in voice.calls.lock().await.drain(..) {
+            let mut running = voice.running.lock().await;
+            for call in running.calls.drain(..) {
                 call.task.abort();
+            }
+            if let Some(countdown) = running.action.take().and_then(|action| action.countdown) {
+                countdown.abort();
             }
         });
     }
@@ -306,11 +396,11 @@ impl Voices {
 
 impl Voice {
     /// Stores an event and sends it to the pages. `None` when its key was stored before. The
-    /// caller holds the lock of `calls`, which it shows by passing them.
+    /// caller holds the lock of `running`, which it shows by passing it.
     async fn record(
         &self,
         db: &SqlitePool,
-        _calls: &mut Vec<Call>,
+        _running: &mut Running,
         entry: Entry<'_>,
     ) -> Result<Option<i64>, ApiError> {
         let event: Option<Event> = sqlx::query_as(
@@ -338,10 +428,11 @@ impl Voice {
     async fn cancel(
         &self,
         db: &SqlitePool,
-        calls: &mut Vec<Call>,
+        running: &mut Running,
         purpose: Option<Purpose>,
     ) -> Result<(), ApiError> {
-        let cancelled: Vec<Call> = calls
+        let cancelled: Vec<Call> = running
+            .calls
             .extract_if(.., |call| purpose.is_none_or(|purpose| call.purpose == purpose))
             .collect();
         // Dropping the answer closes the connection, which stops the provider.
@@ -350,22 +441,160 @@ impl Voice {
         }
         for call in cancelled {
             let data = json!({ "purpose": call.purpose, "text": call.text });
-            self.record(db, calls, Entry::of_call("call_cancelled", call.id, data))
+            self.record(db, running, Entry::of_call("call_cancelled", call.id, data))
                 .await?;
         }
         Ok(())
     }
 
+    /// Stops the action that goes on, if any. The draft stays.
+    async fn stop_action(
+        &self,
+        db: &SqlitePool,
+        running: &mut Running,
+        by: By,
+    ) -> Result<(), ApiError> {
+        let Some(action) = running.action.take() else {
+            return Ok(());
+        };
+        if let Some(countdown) = action.countdown {
+            countdown.abort();
+        }
+        let data = json!({ "action": action.id, "by": by });
+        self.record(db, running, Entry::new("action_cancelled", data))
+            .await?;
+        Ok(())
+    }
+
+    async fn fail_action(
+        &self,
+        db: &SqlitePool,
+        running: &mut Running,
+        error: &str,
+    ) -> Result<(), ApiError> {
+        let Some(action) = running.action.take() else {
+            return Ok(());
+        };
+        let data = json!({ "action": action.id, "error": error });
+        self.record(db, running, Entry::new("action_failed", data))
+            .await?;
+        Ok(())
+    }
+
+    /// Starts the countdown of an action that waited for the draft, once no call writes that any
+    /// more; or ends it, when there's nothing to send as the user meant it.
+    async fn count_down(
+        self: &Arc<Self>,
+        state: &AppState,
+        running: &mut Running,
+    ) -> Result<(), ApiError> {
+        let Some(action) = &running.action else {
+            return Ok(());
+        };
+        if action.countdown.is_some() || running.has(Purpose::Draft) {
+            return Ok(());
+        }
+        let (id, through) = (action.id, action.through);
+        let conversation = Conversation::load(&state.db, self.session).await?;
+        // Edited since they said it, it isn't the draft they meant.
+        if conversation.edited > through {
+            return self.stop_action(&state.db, running, By::Edit).await;
+        }
+        if conversation.drafted < through {
+            let error = "what you said last couldn't be written into the draft";
+            return self.fail_action(&state.db, running, error).await;
+        }
+        if conversation.draft.trim().is_empty() {
+            return self
+                .fail_action(&state.db, running, "there's no draft to send")
+                .await;
+        }
+        if self.live.receiver_count() == 0 {
+            return self.stop_action(&state.db, running, By::Left).await;
+        }
+        let data = json!({ "action": id, "ms": COUNTDOWN.as_millis() as u64 });
+        self.record(&state.db, running, Entry::new("action_counting", data))
+            .await?;
+        let (voice, state) = (Arc::clone(self), state.clone());
+        let countdown = tokio::spawn(async move {
+            tokio::time::sleep(COUNTDOWN).await;
+            if let Err(err) = voice.time_is_up(&state, id).await {
+                tracing::error!(?err, session = voice.session, "couldn't end a voice action");
+            }
+        });
+        if let Some(action) = &mut running.action {
+            action.countdown = Some(countdown.abort_handle());
+        }
+        Ok(())
+    }
+
+    /// Sends the draft for the action, unless it was stopped.
+    async fn time_is_up(&self, state: &AppState, id: i64) -> Result<(), ApiError> {
+        let mut running = self.running.lock().await;
+        let Some(action) = running.action.as_mut().filter(|action| action.id == id) else {
+            return Ok(());
+        };
+        // It's this task: ending the action mustn't abort it halfway.
+        action.countdown = None;
+        let sender = action.sender.clone();
+        // The page's own word that it goes away may not have come.
+        if self.live.receiver_count() == 0 {
+            return self.stop_action(&state.db, &mut running, By::Left).await;
+        }
+        let Err(err) = self.send(state, &mut running, sender).await else {
+            return Ok(());
+        };
+        let error = match err {
+            ApiError::BadRequest(message) | ApiError::Conflict(message) => message,
+            err => {
+                tracing::error!(?err, session = self.session, "couldn't send the voice draft");
+                "something went wrong".to_owned()
+            }
+        };
+        self.fail_action(&state.db, &mut running, &error).await
+    }
+
+    /// Sends the draft to the session as the user's message: at once, or into the queue while a run
+    /// goes on. It ends an action that goes on, as what that was to do is done.
+    async fn send(
+        &self,
+        state: &AppState,
+        running: &mut Running,
+        Sender { user, model }: Sender,
+    ) -> Result<queue::Added, ApiError> {
+        let conversation = Conversation::load(&state.db, self.session).await?;
+        let text = conversation.draft.trim();
+        if text.is_empty() {
+            return Err(ApiError::Conflict("there's no draft to send".into()));
+        }
+        let added = queue::enqueue(state, user, self.session, "message", text, &[], model).await?;
+        // From here on it's sent, whatever fails: the action mustn't do it again.
+        let action = running.action.take();
+        if let Some(countdown) = action.as_ref().and_then(|action| action.countdown.as_ref()) {
+            countdown.abort();
+        }
+        name_session(&state.db, self.session, text).await?;
+        self.cancel(&state.db, running, None).await?;
+        let mut data = json!({ "text": text, "through": conversation.drafted });
+        if let Some(action) = action {
+            data["action"] = json!(action.id);
+        }
+        self.record(&state.db, running, Entry::new("sent", data)).await?;
+        Ok(added)
+    }
+
     /// Starts a call that reads the phrases up to the event `through`. Without a `model`, it fails
-    /// at once with why.
+    /// at once with why. What it asks to send goes as the `sender`'s.
+    #[expect(clippy::too_many_arguments)]
     async fn start(
         self: &Arc<Self>,
         state: &AppState,
-        calls: &mut Vec<Call>,
+        running: &mut Running,
         purpose: Purpose,
         through: i64,
         model: &Result<ModelChoice, String>,
         prompt: Prompt,
+        sender: &Sender,
     ) -> Result<(), ApiError> {
         let choice = model.clone().unwrap_or_default();
         let request = MessagesRequest {
@@ -373,7 +602,7 @@ impl Voice {
             effort: choice.effort.as_deref().and_then(Effort::parse),
             system: Some(prompt.system),
             messages: prompt.messages,
-            tools: Vec::new(),
+            tools: prompt.tools,
             // The system prompt changes with the session: nothing for the provider to continue.
             session: None,
         };
@@ -390,16 +619,16 @@ impl Voice {
                 }),
             )
         };
-        let Some(id) = self.record(&state.db, calls, started).await? else {
+        let Some(id) = self.record(&state.db, running, started).await? else {
             return Ok(());
         };
         if let Err(error) = model {
             let data = json!({ "purpose": purpose, "error": error, "text": "" });
             let failed = Entry::of_call("call_failed", id, data);
-            self.record(&state.db, calls, failed).await?;
+            self.record(&state.db, running, failed).await?;
             return Ok(());
         }
-        let (voice, state) = (Arc::clone(self), state.clone());
+        let (voice, state, sender) = (Arc::clone(self), state.clone(), sender.clone());
         let provider = choice.provider.unwrap_or_default();
         // It can't write anything before the caller lets go of the lock, with the call in the list.
         let task = tokio::spawn(async move {
@@ -407,43 +636,48 @@ impl Voice {
             let end = tokio::time::timeout(CALL_TIMEOUT, answer)
                 .await
                 .unwrap_or_else(|_| Err("the model took too long".into()));
-            if let Err(err) = voice.finish(&state.db, id, end).await {
+            if let Err(err) = voice.finish(&state, id, end, sender).await {
                 tracing::error!(?err, session = voice.session, "couldn't keep a voice call's end");
             }
         });
-        calls.push(Call {
+        running.calls.push(Call {
             id,
             purpose,
+            through,
             text: String::new(),
             task: task.abort_handle(),
         });
         Ok(())
     }
 
-    /// Asks the model, and passes its text on as it comes. What answered it, and what it took.
+    /// Asks the model, and passes its text on as it comes.
     async fn answer(
         &self,
         state: &AppState,
         id: i64,
         provider: &str,
         request: &MessagesRequest,
-    ) -> Result<(ServedBy, Option<Usage>), String> {
-        let (served, answer) = state.providers.answer(provider, request, None).await?;
+    ) -> Result<Answered, String> {
+        let (served_by, answer) = state.providers.answer(provider, request, None).await?;
         let mut answer = std::pin::pin!(answer);
-        let mut took = None;
+        let mut usage = None;
+        let mut sends = false;
         while let Some(event) = answer.next().await {
             match event {
                 Answer::Text { text } => self
                     .write(&state.db, id, text)
                     .await
                     .map_err(|err| format!("couldn't keep the answer: {err:?}"))?,
-                Answer::Usage(usage) => took = Some(usage),
+                Answer::ToolUse { name, .. } => {
+                    sends |= name == SEND_DRAFT && request.tools.iter().any(|t| t.name == name);
+                }
+                Answer::Usage(took) => usage = Some(took),
                 Answer::Error { message, .. } => return Err(message),
                 Answer::Stop { reason } => {
                     return match reason {
                         StopReason::MaxTokens => Err("the answer got too long".into()),
                         StopReason::Refusal => Err("the model declined to answer".into()),
-                        _ => Ok((served, took)),
+                        _ => Ok(Answered { served_by, usage, sends }),
                     };
                 }
                 _ => {}
@@ -453,44 +687,60 @@ impl Voice {
     }
 
     async fn write(&self, db: &SqlitePool, id: i64, text: String) -> Result<(), ApiError> {
-        let mut calls = self.calls.lock().await;
-        let Some(call) = calls.iter_mut().find(|call| call.id == id) else {
+        let mut running = self.running.lock().await;
+        let Some(call) = running.calls.iter_mut().find(|call| call.id == id) else {
             return Ok(());
         };
-        let first = call.text.is_empty() && !text.is_empty();
-        call.text.push_str(&text);
         let purpose = call.purpose;
+        // What may become the word for no draft isn't shown as one.
+        let held = |text: &str| purpose == Purpose::Draft && NO_DRAFT.starts_with(text.trim());
+        let first = call.text.is_empty() && !text.is_empty();
+        let was_held = held(&call.text);
+        call.text.push_str(&text);
+        let shown = match (was_held, held(&call.text)) {
+            (_, true) => None,
+            (true, false) => Some((call.text.clone(), true)),
+            (false, false) => Some((text, false)),
+        };
         if first {
             let data = json!({ "purpose": purpose });
-            self.record(db, &mut calls, Entry::of_call("first_text", id, data))
+            self.record(db, &mut running, Entry::of_call("first_text", id, data))
                 .await?;
         }
-        let _ = self.live.send(Live::Text {
-            call: id,
-            text,
-            whole: false,
-        });
+        if let Some((text, whole)) = shown {
+            let _ = self.live.send(Live::Text { call: id, text, whole });
+        }
         Ok(())
     }
 
-    /// Keeps how a call ended, unless it was cancelled.
+    /// Keeps how a call ended, unless it was cancelled, and goes on with what's to be done then.
     async fn finish(
-        &self,
-        db: &SqlitePool,
+        self: &Arc<Self>,
+        state: &AppState,
         id: i64,
-        end: Result<(ServedBy, Option<Usage>), String>,
+        end: Result<Answered, String>,
+        sender: Sender,
     ) -> Result<(), ApiError> {
-        let mut calls = self.calls.lock().await;
-        let Some(at) = calls.iter().position(|call| call.id == id) else {
+        let mut running = self.running.lock().await;
+        let Some(at) = running.calls.iter().position(|call| call.id == id) else {
             return Ok(());
         };
-        let Call { purpose, text, .. } = calls.remove(at);
+        let Call { purpose, through, text, .. } = running.calls.remove(at);
         let text = text.trim();
+        let none = purpose == Purpose::Draft && text == NO_DRAFT;
+        let mut sends = false;
         let new = match end {
-            Ok((served_by, usage)) if !text.is_empty() => {
-                let data = json!({
-                    "purpose": purpose, "text": text, "served_by": served_by, "usage": usage,
+            Ok(answered) if !text.is_empty() || answered.sends => {
+                let mut data = json!({
+                    "purpose": purpose,
+                    "text": if none { "" } else { text },
+                    "served_by": answered.served_by,
+                    "usage": answered.usage,
                 });
+                if answered.sends {
+                    sends = true;
+                    data["tool"] = json!(SEND_DRAFT);
+                }
                 Entry::of_call("call_finished", id, data)
             }
             end => {
@@ -501,8 +751,15 @@ impl Voice {
                 Entry::of_call("call_failed", id, data)
             }
         };
-        self.record(db, &mut calls, new).await?;
-        Ok(())
+        self.record(&state.db, &mut running, new).await?;
+        if sends && running.action.is_none() {
+            let data = json!({ "name": SEND_DRAFT, "through": through });
+            let started = Entry::of_call("action_started", id, data);
+            if let Some(id) = self.record(&state.db, &mut running, started).await? {
+                running.action = Some(Action { id, through, sender, countdown: None });
+            }
+        }
+        self.count_down(state, &mut running).await
     }
 
     /// The model that answers: the settings', or else the small one of the session's provider (the
@@ -562,6 +819,8 @@ struct Conversation {
     /// The last phrase the draft has (by its event), and the last one that was answered.
     drafted: i64,
     answered: i64,
+    /// The user's last edit of the draft, by its event; 0 without one.
+    edited: i64,
     /// The last phrase drafted at each event that set the draft: a rewrite or an edit.
     drafted_at: HashMap<i64, i64>,
     /// Where it starts: the last phrase the sent draft had.
@@ -581,7 +840,7 @@ impl Conversation {
         let mut started = HashMap::new();
         let mut drafted_at = HashMap::new();
         let mut draft = String::new();
-        let (mut drafted, mut answered) = (start, start);
+        let (mut drafted, mut answered, mut edited) = (start, start, 0);
         for event in &events {
             match event.kind.as_str() {
                 "call_started" => {
@@ -601,6 +860,7 @@ impl Conversation {
                 "edited" => {
                     draft = event.text().to_owned();
                     drafted = event.through();
+                    edited = event.id;
                     drafted_at.insert(event.id, drafted);
                 }
                 _ => {}
@@ -611,6 +871,7 @@ impl Conversation {
             draft,
             drafted,
             answered,
+            edited,
             drafted_at,
             start,
         }
@@ -627,27 +888,56 @@ impl Conversation {
 
     /// What the call that answers gets.
     fn reply_prompt(&self, session: &str) -> Prompt {
-        let mut turns: Vec<(Role, String)> = Vec::new();
+        let mut turns: Vec<Turn> = Vec::new();
         for event in &self.events {
             let role = match event.kind.as_str() {
                 "heard" => Role::User,
                 "call_finished" if event.is_for(Purpose::Reply) => Role::Assistant,
                 _ => continue,
             };
-            match turns.last_mut() {
-                Some((last, text)) if *last == role => {
-                    text.push(' ');
-                    text.push_str(event.text());
-                }
-                _ => turns.push((role, event.text().to_owned())),
+            if turns.last().is_none_or(|turn| turn.role != role) {
+                let answers = match turns.last() {
+                    Some(turn) if role == Role::User => turn.sends,
+                    _ => None,
+                };
+                turns.push(Turn { role, text: String::new(), sends: None, answers });
+            }
+            let Some(turn) = turns.last_mut() else { continue };
+            if !turn.text.is_empty() && !event.text().is_empty() {
+                turn.text.push(' ');
+            }
+            turn.text.push_str(event.text());
+            if !event.data.0["tool"].is_null() {
+                turn.sends = Some(event.id);
             }
         }
-        let from = end_from(turns.iter().map(|(_, text)| text.as_str()));
-        let messages = turns
-            .into_iter()
-            .skip(from)
-            .skip_while(|(role, _)| *role == Role::Assistant)
-            .map(|(role, text)| message(role, text))
+        let from = end_from(turns.iter().map(|turn| turn.text.as_str()));
+        let messages = turns[from..]
+            .iter()
+            .skip_while(|turn| turn.role == Role::Assistant)
+            .enumerate()
+            .map(|(at, turn)| {
+                let mut content = Vec::new();
+                // The first has no call before it that it could answer.
+                if let Some(call) = turn.answers.filter(|_| at > 0) {
+                    content.push(ContentBlock::ToolResult {
+                        tool_use_id: tool_use_id(call),
+                        content: vec![ContentBlock::Text { text: self.sending_ended(call) }],
+                        is_error: false,
+                    });
+                }
+                if !turn.text.is_empty() {
+                    content.push(ContentBlock::Text { text: turn.text.clone() });
+                }
+                if let Some(call) = turn.sends {
+                    content.push(ContentBlock::ToolUse {
+                        id: tool_use_id(call),
+                        name: SEND_DRAFT.into(),
+                        input: json!({}),
+                    });
+                }
+                ProviderMessage { role: turn.role, content }
+            })
             .collect();
         let draft = match self.draft.as_str() {
             "" => "There's none yet.",
@@ -659,7 +949,31 @@ impl Conversation {
                 self.language()
             ),
             messages,
+            tools: vec![Tool {
+                name: SEND_DRAFT.into(),
+                description: "Send the draft to the session now, as the user's message.".into(),
+                input_schema: json!({ "type": "object", "properties": {} }),
+            }],
         }
+    }
+
+    /// What the model is told of the sending it asked for in the call that finished at `call`. It's
+    /// only asked again when that came to nothing: what's sent ends the conversation.
+    fn sending_ended(&self, call: i64) -> String {
+        let end = self
+            .events
+            .iter()
+            .find(|event| event.id > call && event.is_unsent());
+        let why = match end {
+            Some(end) if end.kind == "action_failed" => {
+                format!("It failed: {}", end.data.0["error"].as_str().unwrap_or_default())
+            }
+            _ => "The user stopped it".to_owned(),
+        };
+        format!(
+            "{why}. Nothing was sent, and the draft is still there. Call this again only when the \
+             user tells you again to send it."
+        )
     }
 
     /// What the call that rewrites the draft gets.
@@ -670,7 +984,7 @@ impl Conversation {
             .iter()
             .filter_map(|event| match event.kind.as_str() {
                 "heard" => Some(format!("User: {}", event.text())),
-                "call_finished" if event.is_for(Purpose::Reply) => {
+                "call_finished" if event.is_for(Purpose::Reply) && !event.text().is_empty() => {
                     Some(format!("Assistant (not the user's words): {}", event.text()))
                 }
                 // Only the last: it has what's left of those before.
@@ -696,7 +1010,11 @@ impl Conversation {
         }
         Prompt {
             system: format!("{DRAFT_PROMPT}\n\n{}{session}", self.language()),
-            messages: vec![message(Role::User, task)],
+            messages: vec![ProviderMessage {
+                role: Role::User,
+                content: vec![ContentBlock::Text { text: task }],
+            }],
+            tools: Vec::new(),
         }
     }
 
@@ -729,13 +1047,21 @@ impl Conversation {
 struct Prompt {
     system: String,
     messages: Vec<ProviderMessage>,
+    tools: Vec<Tool>,
 }
 
-fn message(role: Role, text: String) -> ProviderMessage {
-    ProviderMessage {
-        role,
-        content: vec![ContentBlock::Text { text }],
-    }
+/// What one side said before the other did.
+struct Turn {
+    role: Role,
+    text: String,
+    /// The assistant asked to send the draft, in the call that finished at this event.
+    sends: Option<i64>,
+    /// The same of the turn before, which this one has to answer.
+    answers: Option<i64>,
+}
+
+fn tool_use_id(call: i64) -> String {
+    format!("send_{call}")
 }
 
 /// From which of the texts on they're together at most [`MAX_CONVERSATION`] long; the last one is
@@ -775,7 +1101,7 @@ async fn load_after(db: &SqlitePool, session: i64, after: i64) -> Result<Vec<Eve
     .await?)
 }
 
-/// Calls are kept in memory, so the ones that ran when the agent stopped were cut off.
+/// Calls and actions are kept in memory, so the ones that ran when the agent stopped were cut off.
 pub async fn mark_cut_off(db: &SqlitePool) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO voice_events (session_id, kind, data, call_id)
@@ -786,6 +1112,19 @@ pub async fn mark_cut_off(db: &SqlitePool) -> Result<(), sqlx::Error> {
          WHERE kind = 'call_started' AND NOT EXISTS (
              SELECT 1 FROM voice_events AS ended WHERE ended.call_id = started.id
              AND ended.kind IN ('call_finished', 'call_cancelled', 'call_failed'))
+         ORDER BY id",
+    )
+    .execute(db)
+    .await?;
+    sqlx::query(
+        "INSERT INTO voice_events (session_id, kind, data)
+         SELECT session_id, 'action_cancelled', json_object('action', id, 'by', 'restart')
+         FROM voice_events AS started
+         WHERE kind = 'action_started' AND NOT EXISTS (
+             SELECT 1 FROM voice_events AS ended
+             WHERE ended.session_id = started.session_id AND ended.id > started.id
+             AND ended.kind IN ('action_cancelled', 'action_failed', 'sent')
+             AND json_extract(ended.data, '$.action') = started.id)
          ORDER BY id",
     )
     .execute(db)
@@ -905,6 +1244,7 @@ pub fn router() -> Router<AppState> {
         .route("/sessions/{id}/voice/calls/{call}", get(request))
         .route("/sessions/{id}/voice/heard", post(heard))
         .route("/sessions/{id}/voice/cancel", post(cancel))
+        .route("/sessions/{id}/voice/actions/{action}/cancel", post(cancel_action))
         .route("/sessions/{id}/voice/turn", post(turn))
         .route("/sessions/{id}/voice/draft", put(edit))
         .route("/sessions/{id}/voice/send", post(send))
@@ -943,14 +1283,14 @@ async fn events(
     let voice = voice_of(&state, user, id).await?;
     let (first, receiver) = {
         // While it's held nothing is stored or sent, so nothing is missed or comes twice.
-        let calls = voice.calls.lock().await;
+        let running = voice.running.lock().await;
         let after = match query.after {
             Some(after) => after,
             None => last_sent(&state.db, id).await?.map_or(0, |sent| sent.through()),
         };
         let stored = load_after(&state.db, id, after).await?;
         let mut first: Vec<Live> = stored.into_iter().map(|e| Live::Event(e.into())).collect();
-        first.extend(calls.iter().map(|call| Live::Text {
+        first.extend(running.calls.iter().map(|call| Live::Text {
             call: call.id,
             text: call.text.clone(),
             whole: true,
@@ -1057,7 +1397,7 @@ async fn heard(
         )));
     }
     let voice = voice_of(&state, user, id).await?;
-    let mut calls = voice.calls.lock().await;
+    let mut running = voice.running.lock().await;
     let known: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM voice_events WHERE session_id = ? AND key = ?)",
     )
@@ -1068,7 +1408,8 @@ async fn heard(
     if known {
         return Ok(StatusCode::NO_CONTENT);
     }
-    voice.cancel(&state.db, &mut calls, None).await?;
+    voice.cancel(&state.db, &mut running, None).await?;
+    voice.stop_action(&state.db, &mut running, By::Speech).await?;
     let mut data = json!({ "text": text, "language": body.language, "key": body.key });
     if let Some(timing) = &body.timing {
         data["timing"] = json!(timing);
@@ -1077,59 +1418,89 @@ async fn heard(
         key: Some(&body.key),
         ..Entry::new("heard", data)
     };
-    voice.record(&state.db, &mut calls, new).await?;
+    voice.record(&state.db, &mut running, new).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Cancels the calls that run: the user speaks (or edits the draft) again. What they were to read
-/// is read by the next turn's.
+#[derive(Deserialize, Default)]
+struct Cancel {
+    by: By,
+}
+
+/// Cancels the calls that run, and the action: the user speaks (or edits the draft) again. What the
+/// calls were to read is read by the next turn's.
 async fn cancel(
     user: User,
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    body: Option<Json<Cancel>>,
+) -> Result<StatusCode, ApiError> {
+    let Cancel { by } = body.map(|Json(body)| body).unwrap_or_default();
+    let voice = voice_of(&state, user, id).await?;
+    let mut running = voice.running.lock().await;
+    voice.cancel(&state.db, &mut running, None).await?;
+    voice.stop_action(&state.db, &mut running, by).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Stops an action, by its `action_started` event, and leaves the calls that run: the draft they
+/// write stays. One that's over stays as it ended.
+async fn cancel_action(
+    user: User,
+    State(state): State<AppState>,
+    Path((id, action)): Path<(i64, i64)>,
+    Json(Cancel { by }): Json<Cancel>,
 ) -> Result<StatusCode, ApiError> {
     let voice = voice_of(&state, user, id).await?;
-    let mut calls = voice.calls.lock().await;
-    voice.cancel(&state.db, &mut calls, None).await?;
+    let mut running = voice.running.lock().await;
+    if running.action.as_ref().is_some_and(|goes_on| goes_on.id == action) {
+        voice.stop_action(&state.db, &mut running, by).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Ends the user's turn: starts the calls for which there's something said that they haven't read
-/// (none, when it's asked twice, or while they run). Also how one that failed is tried again.
+/// (none, when it's asked twice, or while they run). Also how one that failed is tried again. With
+/// what the draft is sent if the user says so in it: the session's model, as the page shows it.
 async fn turn(
     user: User,
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    model: Option<Json<ModelChoice>>,
 ) -> Result<StatusCode, ApiError> {
+    let sender = Sender {
+        user,
+        model: match model {
+            Some(Json(model)) => sessions::validate_model(model)?,
+            None => sessions::model_of(&state.db, user, id).await?,
+        },
+    };
     let voice = voice_of(&state, user, id).await?;
     // Not held up by them: they may take a moment.
     let (model, session) = tokio::join!(voice.model(&state, user), describe(&state, user, id));
     let session = session?;
-    let mut calls = voice.calls.lock().await;
+    let mut running = voice.running.lock().await;
     let conversation = Conversation::load(&state.db, id).await?;
     let Some(last) = conversation.last_heard() else {
         return Ok(StatusCode::NO_CONTENT);
     };
-    let runs = |calls: &MutexGuard<Vec<Call>>, purpose| {
-        calls.iter().any(|call: &Call| call.purpose == purpose)
-    };
-    let reply = conversation.answered < last && !runs(&calls, Purpose::Reply);
-    let draft = conversation.drafted < last && !runs(&calls, Purpose::Draft);
+    let reply = conversation.answered < last && !running.has(Purpose::Reply);
+    let draft = conversation.drafted < last && !running.has(Purpose::Draft);
     if !reply && !draft {
         return Ok(StatusCode::NO_CONTENT);
     }
     let ended = Entry::new("turn_ended", json!({}));
-    voice.record(&state.db, &mut calls, ended).await?;
+    voice.record(&state.db, &mut running, ended).await?;
     if reply {
         let prompt = conversation.reply_prompt(&session);
         voice
-            .start(&state, &mut calls, Purpose::Reply, last, &model, prompt)
+            .start(&state, &mut running, Purpose::Reply, last, &model, prompt, &sender)
             .await?;
     }
     if draft {
         let prompt = conversation.draft_prompt(&session);
         voice
-            .start(&state, &mut calls, Purpose::Draft, last, &model, prompt)
+            .start(&state, &mut running, Purpose::Draft, last, &model, prompt, &sender)
             .await?;
     }
     Ok(StatusCode::NO_CONTENT)
@@ -1158,10 +1529,11 @@ async fn edit(
         )));
     }
     let voice = voice_of(&state, user, id).await?;
-    let mut calls = voice.calls.lock().await;
+    let mut running = voice.running.lock().await;
     voice
-        .cancel(&state.db, &mut calls, Some(Purpose::Draft))
+        .cancel(&state.db, &mut running, Some(Purpose::Draft))
         .await?;
+    voice.stop_action(&state.db, &mut running, By::Edit).await?;
     let conversation = Conversation::load(&state.db, id).await?;
     let through = body
         .base
@@ -1169,14 +1541,13 @@ async fn edit(
         .unwrap_or(conversation.start);
     let data = json!({ "text": body.text, "through": through });
     voice
-        .record(&state.db, &mut calls, Entry::new("edited", data))
+        .record(&state.db, &mut running, Entry::new("edited", data))
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Sends the draft to the session as the user's message, with the model given: at once, or into
-/// the queue while a run goes on. The conversation starts over, with what was said that the draft
-/// didn't have yet.
+/// Sends the draft, with the model given. The conversation starts over, with what was said that the
+/// draft didn't have yet.
 async fn send(
     user: User,
     State(state): State<AppState>,
@@ -1185,20 +1556,8 @@ async fn send(
 ) -> Result<Json<queue::Added>, ApiError> {
     let voice = voice_of(&state, user, id).await?;
     // Held throughout, so that sending twice finds no draft the second time.
-    let mut calls = voice.calls.lock().await;
-    let conversation = Conversation::load(&state.db, id).await?;
-    let text = conversation.draft.trim();
-    if text.is_empty() {
-        return Err(ApiError::Conflict("there's no draft to send".into()));
-    }
-    let added = queue::enqueue(&state, user, id, "message", text, &[], model).await?;
-    name_session(&state.db, id, text).await?;
-    voice.cancel(&state.db, &mut calls, None).await?;
-    let data = json!({ "text": text, "through": conversation.drafted });
-    voice
-        .record(&state.db, &mut calls, Entry::new("sent", data))
-        .await?;
-    Ok(Json(added))
+    let mut running = voice.running.lock().await;
+    Ok(Json(voice.send(&state, &mut running, Sender { user, model }).await?))
 }
 
 /// Gives a session made for a voice conversation the title it would have got from its first

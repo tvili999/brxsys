@@ -633,6 +633,9 @@ pub(crate) mod tests {
                         let ms = ms.parse().unwrap_or(0);
                         tokio::time::sleep(Duration::from_millis(ms)).await;
                     }
+                    if drafting && user.is_some_and(|user| user.starts_with("slowly")) {
+                        tokio::time::sleep(Duration::from_millis(400)).await;
+                    }
                     let tool_names = || {
                         let names: Vec<&str> = request
                             .tools
@@ -667,7 +670,8 @@ pub(crate) mod tests {
                     };
                     let events = match last {
                         _ if drafting => match user.unwrap_or_default() {
-                            "fail" => vec![Event::error("no draft today", false)],
+                            "nothing, send it" => end("(none)".into()),
+                            "fail" | "fail, then send it" => vec![Event::error("no draft today", false)],
                             "hang" => vec![Event::Text {
                                 text: "half a draft".into(),
                             }],
@@ -682,6 +686,20 @@ pub(crate) mod tests {
                         }
                         _ if last.starts_with("sleep ") && !summarizing => end("slept".into()),
                         "list tools" if !summarizing => end(tool_names()),
+                        _ if last.ends_with("send it")
+                            && request.tools.iter().any(|tool| tool.name == "send_draft") =>
+                        {
+                            vec![
+                                Event::ToolUse {
+                                    id: "send".into(),
+                                    name: "send_draft".into(),
+                                    input: json!({}),
+                                },
+                                Event::Stop {
+                                    reason: StopReason::ToolUse,
+                                },
+                            ]
+                        }
                         _ if last.starts_with("say ") && !summarizing => {
                             end(last["say ".len()..].to_owned())
                         }
