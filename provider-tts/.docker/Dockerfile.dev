@@ -1,0 +1,79 @@
+# Development image: Rust toolchain + Node, sources are bind-mounted at runtime.
+FROM node:24-trixie-slim AS node
+
+# espeak-ng, which turns text into phonemes: the commit that Piper 1.9.2 builds in, as the voices
+# learned its phonemes. Debian's has another version, without the function Piper added.
+# Keep in sync with the release Dockerfile, which says what's left out.
+FROM debian:trixie-slim AS espeak
+ARG ESPEAK_NG_COMMIT=724808c5a83f9ef95fdd0db886ba7ba537ff224a
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake g++ git make
+WORKDIR /src
+RUN git init -q . \
+ && git fetch -q --depth 1 https://github.com/espeak-ng/espeak-ng.git "${ESPEAK_NG_COMMIT}" \
+ && git checkout -q FETCH_HEAD \
+ && cmake -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DENABLE_TESTS=OFF \
+        -DUSE_ASYNC=OFF -DUSE_MBROLA=OFF -DUSE_LIBSONIC=OFF -DUSE_LIBPCAUDIO=OFF -DUSE_KLATT=OFF -DUSE_SPEECHPLAYER=OFF \
+        -DEXTRA_cmn=OFF -DEXTRA_ru=OFF -DSONIC_LIB=unused -DSONIC_INC=/unused \
+ && cmake --build /build -j "$(nproc)" --target espeak-ng data \
+ && install -D -m 755 /build/src/libespeak-ng/libespeak-ng.so.1 /out/lib/libespeak-ng.so.1 \
+ && mkdir /out/share && cp -r /build/espeak-ng-data /out/share/
+
+FROM rust:1-trixie
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+# Keep in sync with packageManager in the repo root package.json.
+ARG PNPM_VERSION=10.30.3
+RUN npm install -g pnpm@${PNPM_VERSION}
+
+RUN rustup component add rustfmt clippy \
+ && cargo install --locked watchexec-cli \
+ && rm -rf /usr/local/cargo/registry/*
+
+# ONNX Runtime, which runs the voices. Keep in sync with the release Dockerfile.
+ARG ONNXRUNTIME_VERSION=1.31.1
+RUN case "$(dpkg --print-architecture)" in \
+        amd64) arch=x64 sha256=c849e36a1ef3e22d4ff217b9d1ce4a3cf5b9467b975610913ae959ad5b16bdc9 ;; \
+        arm64) arch=aarch64 sha256=5317505e2da99be65f8e2775ba3c2afd6d2961fd78aba1bd8f56159f48820c78 ;; \
+        *) echo "unsupported platform: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/ort.tgz "https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/onnxruntime-linux-${arch}-${ONNXRUNTIME_VERSION}.tgz" \
+ && echo "${sha256}  /tmp/ort.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/ort.tgz -C /tmp \
+ && install -m 755 /tmp/onnxruntime-*/lib/libonnxruntime.so."${ONNXRUNTIME_VERSION}" /usr/local/lib/libonnxruntime.so \
+ && rm -rf /tmp/ort.tgz /tmp/onnxruntime-*
+
+COPY --from=espeak /out/ /usr/local/
+
+# Run as a user matching the host so files written to bind mounts keep host ownership.
+# /data stands in for the data dir the system mounts into an installed package. It's a volume in
+# dev, which takes its owner from here.
+ARG UID=1000
+ARG GID=1000
+RUN groupadd -g "${GID}" dev \
+ && useradd -m -u "${UID}" -g "${GID}" -s /bin/bash dev \
+ && mkdir -p /app/node_modules /app/ui-kit/node_modules /app/provider-tts/frontend/node_modules \
+    /home/dev/.local/share/pnpm /home/dev/target /usr/local/cargo/registry /data \
+ && chown -R dev:dev /app /home/dev /usr/local/cargo /data
+
+COPY --chmod=755 dev-entrypoint.sh /usr/local/bin/dev-entrypoint.sh
+
+# Vite serves on 8080 (the manifest's port) and proxies api/ to the backend on 3000.
+# The pnpm store is pinned to its volume; otherwise pnpm puts it next to the project, i.e. in the repo.
+ENV CARGO_TARGET_DIR=/home/dev/target \
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
+    NPM_CONFIG_STORE_DIR=/home/dev/.local/share/pnpm/store \
+    LISTEN_ADDR=127.0.0.1:3000 \
+    BACKEND_URL=http://127.0.0.1:3000 \
+    FRONTEND_PORT=8080 \
+    ORT_DYLIB_PATH=/usr/local/lib/libonnxruntime.so \
+    ESPEAK_DYLIB_PATH=/usr/local/lib/libespeak-ng.so.1 \
+    ESPEAK_DATA_DIR=/usr/local/share/espeak-ng-data
+
+USER dev
+WORKDIR /app
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/dev-entrypoint.sh"]
