@@ -4,31 +4,44 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import { api, watch } from './api'
 import { DeletedPages } from './DeletedPages'
 import { anyUnsaved, flushDrafts, getDraft, getStuck, openDraft, refreshUnsaved, resumeDrafts, subscribeStuck } from './drafts'
-import { routeHash, routeOf, type Route } from './links'
+import { isSearchKey } from './keys'
+import { headingOf, routeHash, routeOf, type Route } from './links'
 import { NARROW_MEDIA } from './media'
 import { MoveDialog } from './MoveDialog'
 import { PageView } from './PageView'
+import { SearchWindow } from './SearchWindow'
 import { session } from './session'
 import { Sidebar } from './Sidebar'
 import { Tree, type Place } from './tree'
 import { Wiki } from './wiki'
 
+/** The heading the URL names, if any: an object, as going to the same one again is another visit. */
+function targetOf(hash: string) {
+  const heading = headingOf(hash)
+  return heading === null ? null : { heading }
+}
+
 /** What the URL names, e.g. `#/page/<id>`. The shell keeps it in its own URL. */
 function useRoute() {
   const [route, setRoute] = useState(() => routeOf(window.location.hash))
+  const [target, setTarget] = useState(() => targetOf(window.location.hash))
   useEffect(() => {
-    const onChange = () => setRoute(routeOf(window.location.hash))
+    const onChange = () => {
+      setRoute(routeOf(window.location.hash))
+      setTarget(targetOf(window.location.hash))
+    }
     window.addEventListener('hashchange', onChange)
     return () => window.removeEventListener('hashchange', onChange)
   }, [])
   /** `replace` doesn't add a history entry. */
-  const navigate = useCallback((next: Route, replace = false) => {
-    const url = next === null ? window.location.pathname + window.location.search : routeHash(next)
+  const navigate = useCallback((next: Route, replace = false, heading: string | null = null) => {
+    const url = next === null ? window.location.pathname + window.location.search : routeHash(next, heading)
     if (replace) history.replaceState(null, '', url)
     else if (url !== window.location.hash) history.pushState(null, '', url)
     setRoute(next)
+    setTarget(heading === null ? null : { heading })
   }, [])
-  return [route, navigate] as const
+  return [route, target, navigate] as const
 }
 
 function read<T>(key: string, fallback: T): T {
@@ -56,7 +69,7 @@ export default function App() {
   const anonymous = state.status === 'anonymous'
   const ready = state.status === 'ready'
   const toast = useToast()
-  const [route, navigate] = useRoute()
+  const [route, target, navigate] = useRoute()
   const current = typeof route === 'number' ? route : null
   const [tree, setTree] = useState<Tree | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -64,6 +77,7 @@ export default function App() {
   const [fresh, setFresh] = useState<number | null>(null)
   const [moving, setMoving] = useState<number | null>(null)
   const [drawer, setDrawer] = useState(false)
+  const [searching, setSearching] = useState(false)
   const drawerId = useId()
   const drawerButton = useRef<HTMLButtonElement>(null)
   const creating = useRef(false)
@@ -90,6 +104,26 @@ export default function App() {
       media.removeEventListener('change', closeDrawer)
     }
   }, [drawer, drawerId, closeDrawer])
+
+  const search = useCallback(() => {
+    // It covers the tree, and Escape is for one of them.
+    setDrawer(false)
+    setSearching(true)
+  }, [])
+  const closeSearch = useCallback(() => setSearching(false), [])
+
+  useEffect(() => {
+    if (anonymous) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      // Taken by the text, for a link.
+      if (event.defaultPrevented || !isSearchKey(event)) return
+      event.preventDefault()
+      // Not over a dialog that waits for an answer.
+      if (!document.querySelector('dialog[open]')) search()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [anonymous, search])
 
   // Numbered, so a slow, older answer can't overwrite a newer one.
   const loads = useRef(0)
@@ -180,10 +214,12 @@ export default function App() {
   const fail = (err: unknown) => toast({ tone: 'rose', message: err instanceof Error ? err.message : String(err) })
 
   const openPage = useCallback(
-    (id: number) => {
+    (id: number, heading: string | null = null) => {
       setDrawer(false)
       setFresh(null)
-      navigate(id)
+      navigate(id, false, heading)
+      // Another page starts there anyway.
+      if (id === currentRef.current && heading === null) document.querySelector('.wk-page')?.scrollTo(0, 0)
     },
     [navigate],
   )
@@ -285,6 +321,7 @@ export default function App() {
             setDrawer(false)
             navigate('deleted')
           }}
+          onSearch={search}
         />
         {drawer && <div className="wk-backdrop" aria-hidden onClick={closeDrawer} />}
 
@@ -314,6 +351,7 @@ export default function App() {
               id={current}
               tree={tree}
               fresh={fresh === current}
+              target={target}
               treeButton={treeButton}
               onOpen={openPage}
               onCreate={(parent) => void create(parent)}
@@ -339,6 +377,14 @@ export default function App() {
             </main>
           )}
         </div>
+        <SearchWindow
+          open={searching}
+          onClose={closeSearch}
+          onPick={(id, heading) => {
+            openPage(id, heading)
+            closeSearch()
+          }}
+        />
         {tree && <MoveDialog tree={tree} page={moving} onClose={() => setMoving(null)} onMove={(id, place) => void move(id, place)} />}
       </div>
     </Wiki>

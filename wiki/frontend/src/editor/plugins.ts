@@ -10,7 +10,7 @@ import { tableEditing } from 'prosemirror-tables'
 import { Decoration, DecorationSet } from 'prosemirror-view'
 import { linkedPage } from '../links'
 import type { Tree } from '../tree'
-import { arrow, backToText, breakLine, enter, indent, linkBefore, makeList, makeQuote, outdent, setLevel, tidyTables, toggle } from './commands'
+import { arrow, backToText, breakLine, enter, indent, linkAt, linkBefore, makeList, makeQuote, outdent, setLevel, tidyTables, toggle } from './commands'
 import { isList, schema } from './schema'
 import { uploads } from './uploads'
 
@@ -91,7 +91,7 @@ const rules = inputRules({
 })
 
 export type KeyActions = {
-  /** Mod-K: the address of a link. */
+  /** Mod-K with text selected or in a link: its address. Else the key is the search window's. */
   link: () => void
   /** Alt-F10: into the toolbar, as other editors have it. */
   toolbar: () => boolean
@@ -214,7 +214,11 @@ export const plugins = (tree: () => Tree | null, actions: KeyActions) => [
     'Mod-Shift-9': makeList(n.bullet_list, false),
     'Mod-Shift-b': makeQuote,
     ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((level) => [`Mod-Alt-${level}`, setLevel(level)])),
-    'Mod-k': () => (actions.link(), true),
+    'Mod-k': (state) => {
+      if (state.selection.empty && !linkAt(state)) return false
+      actions.link()
+      return true
+    },
     'Alt-F10': () => actions.toolbar(),
     ArrowUp: arrow('up'),
     ArrowDown: arrow('down'),

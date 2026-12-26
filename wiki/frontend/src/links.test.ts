@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { linkedFile, linkedPage, linkText, pageOfHash, pageUrl, routeOf, safeHref } from './links'
+import { headingOf, linkedFile, linkedPage, linkText, pageOfHash, pageUrl, routeOf, safeHref } from './links'
 
 const shell = { origin: 'https://brxsys.example', pathname: '/pkg/dev_wiki/' }
 const alone = { origin: 'http://localhost:5173', pathname: '/' }
@@ -15,6 +15,17 @@ describe('links to pages', () => {
     expect(linkedPage(pageUrl(12, shell), shell)).toBe(12)
     expect(linkedPage('https://brxsys.example/pkg/dev_wiki/#/page/12', shell)).toBe(12)
     expect(linkedPage(pageUrl(12, alone), alone)).toBe(12)
+  })
+
+  it('can go to a heading', () => {
+    const url = pageUrl(12, shell, 'tükör-1')
+    expect(url).toBe('https://brxsys.example/pages/dev_wiki/#/page/12?at=t%C3%BCk%C3%B6r-1')
+    for (const href of [url, '#/page/12?at=t%C3%BCk%C3%B6r-1']) {
+      expect(linkedPage(href, shell)).toBe(12)
+      expect(headingOf(href)).toBe('tükör-1')
+    }
+    expect(routeOf('#/page/12?at=x')).toBe(12)
+    for (const href of ['#/page/12', '#/page/12?at=', '#/page/12?at=%', 'https://a.example', '']) expect(headingOf(href), href).toBeNull()
   })
 
   it('have an id the API takes, however long the number', () => {

@@ -7,7 +7,11 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::{AppState, events::Events};
+use crate::{
+    AppState,
+    events::Events,
+    search::{Providers, Search},
+};
 
 const ALICE: &[(&str, &str)] = &[("x-brxsys-user", "1"), ("x-brxsys-username", "alice")];
 const BOB: &[(&str, &str)] = &[("x-brxsys-user", "2"), ("x-brxsys-username", "bob")];
@@ -33,6 +37,7 @@ impl Api {
             db: crate::db::open(&dir.path().join("wiki.db")).await.unwrap(),
             events: Events::new(),
             data_dir: dir.path().to_path_buf().into(),
+            search: Search::new(Providers::new(None)),
         };
         Self {
             app: super::router(state.clone()),
@@ -172,7 +177,14 @@ async fn a_change_needs_a_user_and_reading_a_caller() {
     let api = Api::new().await;
     let id = api.page("Home", None).await;
     let page = format!("/pages/{id}");
-    for path in ["/tree", &page, "/deleted", "/events/stream"] {
+    for path in [
+        "/tree",
+        &page,
+        "/deleted",
+        "/events/stream",
+        "/search?q=x",
+        "/search/settings",
+    ] {
         let response = api.raw(&[], Method::GET, path, &[], Body::empty()).await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
     }

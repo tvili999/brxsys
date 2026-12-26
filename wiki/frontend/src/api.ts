@@ -70,6 +70,43 @@ export type DeletedPage = {
   subpages: number
 }
 
+/** A passage that was found. */
+export type Hit = {
+  page_id: number
+  /** The page's title. */
+  title: string
+  /** Null for what's before the page's first heading. */
+  heading: string | null
+  /** The pages it's under, from the top. */
+  path: PageRef[]
+  snippet: string
+  /** `#/page/<id>`, with the heading. */
+  link: string
+}
+
+export type Found = {
+  results: Hit[]
+  by_meaning: boolean
+  /** Why it wasn't searched by meaning, though a model is chosen. */
+  problem: string | null
+}
+
+export type SearchModel = { provider: string; id: string; name: string }
+
+export type SearchSettings = {
+  /** The packages that offer models, and what kept one from listing them. */
+  providers: { id: string; models: { id: string; name: string }[]; problem: string | null }[]
+  /** Null for search only by words. */
+  model: SearchModel | null
+  /** How many passages are indexed with it, of how many. */
+  done: number
+  total: number
+  /** Search still uses the index from before, with this model or none. */
+  replacing: boolean
+  until_then: SearchModel | null
+  problem: string | null
+}
+
 export type StoredFile = { id: number; filename: string; content_type: string; size: number }
 
 /** Who changed which page, as the live stream tells it. */
@@ -120,6 +157,9 @@ export const api = {
   revert: (id: number, before: number, version: number) =>
     send<Page & { stays: string | null }>('POST', `pages/${id}/revert`, { before, version }),
   deleted: () => request<DeletedPage[]>('deleted'),
+  search: (query: string, signal: AbortSignal) => request<Found>(`search?q=${encodeURIComponent(query)}&limit=20`, { signal }),
+  searchSettings: () => request<SearchSettings>('search/settings'),
+  chooseModel: (model: { provider: string; id: string } | null) => send<void>('PUT', 'search/settings', { model }),
   restore: (id: number) => send<Page>('POST', `pages/${id}/restore`),
 }
 

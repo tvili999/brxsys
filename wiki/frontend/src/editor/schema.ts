@@ -1,6 +1,6 @@
 import { Schema, type DOMOutputSpec, type MarkSpec, type Node, type NodeSpec } from 'prosemirror-model'
 import { tableNodes } from 'prosemirror-tables'
-import { linkedFile, linkedPage, pageUrl, safeHref } from '../links'
+import { headingOf, linkedFile, linkedPage, pageUrl, safeHref } from '../links'
 
 /** A link or image by reference, `[text][label]`: what it's written as while its definition is there. */
 export type Reference = { identifier: string; label: string; type: 'shortcut' | 'collapsed' | 'full' }
@@ -183,7 +183,7 @@ const nodes: Record<string, NodeSpec> = {
 function linkDOM({ href, title }: LinkAttrs): DOMOutputSpec {
   const page = linkedPage(href)
   const kind = page !== null ? ' wk-link--page' : linkedFile(href) !== null ? ' wk-link--file' : ''
-  const to = page === null ? safeHref(href) : pageUrl(page)
+  const to = page === null ? safeHref(href) : pageUrl(page, window.location, headingOf(href))
   const attrs: Record<string, string> = {
     'data-href': href,
     class: `wk-link${kind}`,

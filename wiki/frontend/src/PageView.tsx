@@ -20,6 +20,8 @@ type Props = {
   tree: Tree
   /** Just made here: its title is to be written. */
   fresh: boolean
+  /** The heading to go to, a new object each time. */
+  target: { heading: string } | null
   /** Opens the tree, on narrow frames. */
   treeButton: ReactNode
   onOpen: (id: number) => void
@@ -30,12 +32,17 @@ type Props = {
 
 /** Loads the page, and shows it once it's there. */
 export function PageView(props: Props) {
-  const { id, treeButton } = props
+  const { id, treeButton, target } = props
   const [draft, setDraft] = useState<PageDraft | null>(() => getDraft(id) ?? null)
   const [error, setError] = useState<{ missing: boolean; message: string } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [history, setHistory] = useState<'closed' | 'open' | 'left'>('closed')
   const leaveHistory = useCallback(() => setHistory('left'), [])
+
+  // A heading is in the page as it is now.
+  useEffect(() => {
+    if (target) setHistory('closed')
+  }, [target])
 
   useEffect(() => {
     let live = true
@@ -97,7 +104,7 @@ type LoadedProps = Props & {
   onHistory: () => void
 }
 
-function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onDelete, draft, fromHistory, onHistory }: LoadedProps) {
+function LoadedPage({ id, tree, fresh, target, treeButton, onOpen, onCreate, onMove, onDelete, draft, fromHistory, onHistory }: LoadedProps) {
   const toast = useToast()
   const { text, status, conflict, problem } = useSyncExternalStore(draft.subscribe, draft.getState)
   const [deleting, setDeleting] = useState(false)
@@ -275,6 +282,7 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
               }}
               onError={fail}
               tools={tools}
+              target={target}
             />
           </Suspense>
         </ChunkBoundary>

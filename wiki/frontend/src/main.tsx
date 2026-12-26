@@ -4,11 +4,16 @@ import { ToastProvider } from '@brxsys/ui-kit'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
+import { SearchSettingsPage } from './SearchSettings'
+
+/** The settings page the system shows in the wiki's settings is `/settings`; paths are relative to
+ * wherever the app is served, so only the end is checked. */
+const isSettings = /\/settings\/?$/.test(window.location.pathname)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ToastProvider>
-      <App />
+      {isSettings ? <SearchSettingsPage /> : <App />}
     </ToastProvider>
   </StrictMode>,
 )
