@@ -1,15 +1,17 @@
 import { Banner, Button, copyText, EmptyState, Modal, useToast } from '@brxsys/ui-kit'
-import { Check, ChevronRight, Ellipsis, FileQuestion, FileText, FolderInput, Link2, Pencil, Plus, Trash2 } from '@brxsys/ui-kit/icons'
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { ChevronRight, Ellipsis, FileQuestion, FileText, FolderInput, Link2, Plus, Trash2 } from '@brxsys/ui-kit/icons'
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { ApiError } from './api'
 import type { DraftState, PageDraft } from './draft'
 import { dropDraft, getDraft, openDraft } from './drafts'
-import { Editor } from './Editor'
+import type { EditorHandle } from './editor/Editor'
 import { pageUrl } from './links'
-import { Markdown } from './Markdown'
 import { PHONE_MEDIA, useMedia } from './media'
 import { Menu, MenuItem } from './Menu'
 import type { Tree } from './tree'
+
+/** Its own chunk: the tree and the title are there before it. */
+const Editor = lazy(() => import('./editor/Editor'))
 
 type Props = {
   id: number
@@ -82,10 +84,18 @@ const STATUS: Record<DraftState['status'], string> = {
 function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onDelete, draft }: Props & { draft: PageDraft }) {
   const toast = useToast()
   const { text, status, conflict, problem } = useSyncExternalStore(draft.subscribe, draft.getState)
-  const [editing, setEditing] = useState(fresh || draft.unsaved)
   const [deleting, setDeleting] = useState(false)
   const title = useRef<HTMLTextAreaElement>(null)
-  const area = useRef<HTMLTextAreaElement>(null)
+  const editor = useRef<EditorHandle>(null)
+  /** Enter was pressed in the title before the editor was loaded. */
+  const goOn = useRef(false)
+  const setEditor = useCallback((handle: EditorHandle | null) => {
+    editor.current = handle
+    if (!handle || !goOn.current) return
+    goOn.current = false
+    handle.focus()
+  }, [])
+  const [tools, setTools] = useState<HTMLElement | null>(null)
   const fail = (message: string) => toast({ tone: 'rose', message })
   const subpages = tree.children(id)
   const under = tree.countUnder(id)
@@ -111,16 +121,6 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
     return () => window.removeEventListener('resize', fit)
   }, [text.title])
 
-  const edit = () => {
-    setEditing(true)
-    // Once the text box is there.
-    window.setTimeout(() => area.current?.focus({ preventScroll: true }))
-  }
-  const done = () => {
-    setEditing(false)
-    void draft.flush()
-  }
-
   // Deleted elsewhere, and nothing of it here that isn't in its history.
   if (status === 'deleted' && !draft.unsaved) {
     return (
@@ -143,9 +143,7 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
         {treeButton}
         <Crumbs tree={tree} id={id} title={name} onOpen={onOpen} />
         <span className={`wk-status wk-status--${status}`}>{STATUS[status]}</span>
-        <Button size="sm" variant={editing ? 'primary' : 'soft'} icon={editing ? <Check /> : <Pencil />} onClick={editing ? done : edit}>
-          {editing ? 'Done' : 'Edit'}
-        </Button>
+        <span ref={setTools} className="wk-tools" />
         {status !== 'deleted' && (
           <Menu label="Page actions" button={<Ellipsis aria-hidden />} buttonClassName="wk-menu-button">
             {(close) => (
@@ -239,19 +237,25 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
             event.preventDefault()
-            if (editing) area.current?.focus()
-            else event.currentTarget.blur()
+            if (editor.current) editor.current.focus()
+            else goOn.current = true
           }}
         />
-        {editing ? (
-          <Editor value={text.content} onChange={(content) => draft.edit({ content })} onError={fail} onDone={done} area={area} />
-        ) : text.content.trim() ? (
-          <Markdown text={text.content} />
-        ) : (
-          <button type="button" className="wk-empty" onClick={edit}>
-            This page is empty. Write something…
-          </button>
-        )}
+        <EditorBoundary>
+          <Suspense fallback={<div className="wk-loading" role="status" aria-label="Loading the text" />}>
+            <Editor
+              ref={setEditor}
+              value={text.content}
+              onChange={(content) => draft.edit({ content })}
+              onLate={(markdown) => {
+                const { content } = draft.getState().text
+                draft.edit({ content: content.trim() ? `${content.trimEnd()}\n\n${markdown}\n` : markdown })
+              }}
+              onError={fail}
+              tools={tools}
+            />
+          </Suspense>
+        </EditorBoundary>
 
         {status !== 'deleted' && (
           <section className="wk-subpages">
@@ -308,6 +312,24 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
       />
     </main>
   )
+}
+
+/** Says so when the editor didn't load, e.g. offline, or failed: the page's text is as it's saved. */
+class EditorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <Banner title="Couldn't show the text" actions={<Button size="sm" onClick={() => window.location.reload()}>Reload</Button>}>
+        The editor didn't load. What you typed is kept.
+      </Banner>
+    )
+  }
 }
 
 /** The pages this one is under, with those in the middle in a menu when there's no room for all. */

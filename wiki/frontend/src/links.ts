@@ -12,6 +12,9 @@ export function pageOfHash(hash: string): number | null {
   return match ? Math.min(Number(match[1]), Number.MAX_SAFE_INTEGER) : null
 }
 
+/** The page the wiki's own URL names. One with a wrong id names page 0, which there never is. */
+export const pageOfRoute = (hash: string) => pageOfHash(hash) ?? (/^#\/page\/./.test(hash) ? 0 : null)
+
 type Place = Pick<Location, 'origin' | 'pathname'>
 
 /** The package's name, from where this page is served: `/pkg/<name>/`. */
@@ -46,3 +49,10 @@ export function linkedFile(href: string | undefined): number | null {
 
 /** A name as a Markdown link's text: what would end the link early is escaped. */
 export const linkText = (name: string) => name.replace(/[\\[\]]/g, '\\$&')
+
+/** What a link's address may be to be opened: one with another scheme (`javascript:`) would run here. */
+export function safeHref(href: string): string | null {
+  // Browsers drop control characters from an address, also those within the scheme.
+  const scheme = /^([a-z][a-z\d+.-]*):/i.exec(href.replace(/[\s\p{Cc}]+/gu, ''))?.[1].toLowerCase()
+  return scheme === undefined || ['http', 'https', 'mailto', 'tel', 'xmpp', 'irc', 'ircs'].includes(scheme) ? href : null
+}

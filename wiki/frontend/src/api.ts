@@ -80,7 +80,7 @@ const MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 /** Uploads a file, telling how far it got (0 to 1) as it goes. */
 export async function upload(file: File, onProgress: (done: number) => void): Promise<StoredFile> {
   if (file.size > MAX_UPLOAD_BYTES) {
-    throw new Error(`“${file.name || 'The file'}” is too large: files can be at most ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`)
+    throw new Error(`files can be at most ${MAX_UPLOAD_BYTES / 1024 / 1024} MB`)
   }
   const token = await session.token()
   return new Promise((resolve, reject) => {

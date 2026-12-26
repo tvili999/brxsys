@@ -13,6 +13,22 @@ their agent sessions, through the HTTP API below. Every change is kept as a vers
   older versions may show them.
 - Deleting a page hides it with its subpages. Restoring it brings back exactly those.
 
+## The editor
+
+The page is edited as it looks, with no separate mode. It's built on ProseMirror, and its document is
+read from Markdown and written back with every change (`frontend/src/editor/`).
+
+- **What isn't edited keeps its source**, character by character: every block, and within lists and
+  tables every top-level item and row. Opening a page never changes it. An edited block is written
+  anew, with the page's own markers (`*` or `_`, `-` or `*`, …).
+- Markdown works while typing: `## `, `- `, `1. `, `[ ] `, `> `, ```` ``` ````, `---`, `**bold**`,
+  `| a | b |` and Enter. `[[` finds a page to link to. The "+" in the header inserts everything else.
+- Selected text gets a toolbar, also reached with Alt+F10. Ctrl/Cmd+K is for links, Ctrl/Cmd+Alt+0 to 6
+  for text and headings. Tab indents and goes through a table's cells; after Escape it leaves the text.
+- Raw HTML and link definitions are shown and edited as their source, and never run. Images from
+  elsewhere aren't loaded.
+- Empty lines, and spaces at the end of one, aren't kept: Markdown has no place for them.
+
 ## Versions
 
 - Creating, editing, renaming, moving, deleting and restoring each leave a version: who, when, a

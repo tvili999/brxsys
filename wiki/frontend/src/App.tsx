@@ -3,7 +3,7 @@ import { BookOpen, LockKeyhole, PanelLeft, Plus } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, watch } from './api'
 import { anyUnsaved, flushDrafts, getDraft, getStuck, openDraft, refreshUnsaved, resumeDrafts, subscribeStuck } from './drafts'
-import { pageHash, pageOfHash } from './links'
+import { pageHash, pageOfRoute } from './links'
 import { MoveDialog } from './MoveDialog'
 import { PageView } from './PageView'
 import { session } from './session'
@@ -13,9 +13,9 @@ import { Wiki } from './wiki'
 
 /** The page the URL names, `#/page/<id>`. The shell keeps it in its own URL. */
 function useRoute() {
-  const [page, setPage] = useState(() => pageOfHash(window.location.hash))
+  const [page, setPage] = useState(() => pageOfRoute(window.location.hash))
   useEffect(() => {
-    const onChange = () => setPage(pageOfHash(window.location.hash))
+    const onChange = () => setPage(pageOfRoute(window.location.hash))
     window.addEventListener('hashchange', onChange)
     return () => window.removeEventListener('hashchange', onChange)
   }, [])
