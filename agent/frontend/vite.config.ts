@@ -45,6 +45,7 @@ export default defineConfig(({ command }) => ({
     proxy: {
       [`${publicPath}api`]: {
         target: backendUrl,
+        ws: true,
         rewrite: (path) => path.slice(publicPath.length - 1),
       },
       // The skills it serves to agents (see the backend's package_skills.rs).

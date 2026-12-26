@@ -1,0 +1,162 @@
+/* App-specific layout. Tokens, base styles and components come from @brxsys/ui-kit. */
+
+/* Inside the system's settings column, which already sets the margins. A little room is kept for
+   the cards' shadows, which the iframe would cut off at its edges. */
+.settings {
+  padding: 2px 2px 16px;
+}
+
+/* Errors can quote long URLs: they wrap instead of widening the page. */
+.settings .bx-banner-text {
+  overflow-wrap: anywhere;
+}
+
+.models-error {
+  margin-top: var(--bx-space-4);
+}
+
+.models-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--bx-space-2);
+  margin-top: var(--bx-space-4);
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.models {
+  margin: var(--bx-space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.model {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px 0;
+  border-top: 1px solid var(--bx-line);
+}
+
+.model:last-child {
+  padding-bottom: 0;
+}
+
+.model-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bx-space-2) 14px;
+}
+
+/* On phones the actions move under the text when they don't fit beside it. */
+.model-text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.model-name {
+  margin: 0;
+  font-size: var(--bx-text-lead);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.model-description {
+  margin: 2px 0 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.model-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.model-progress {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.model-progress progress {
+  flex: 1;
+  min-width: 0;
+  height: 7px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--bx-surface-3);
+  overflow: hidden;
+  appearance: none;
+}
+
+.model-progress progress::-webkit-progress-bar {
+  background: var(--bx-surface-3);
+}
+
+.model-progress progress::-webkit-progress-value {
+  border-radius: 4px;
+  background: var(--bx-accent);
+  transition: width 0.3s;
+}
+
+.model-progress progress::-moz-progress-bar {
+  border-radius: 4px;
+  background: var(--bx-accent);
+}
+
+.settings > * + * {
+  margin-top: var(--bx-space-4);
+}
+
+.test {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: var(--bx-space-4);
+}
+
+.test-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bx-space-2) 14px;
+}
+
+.test-note {
+  margin: 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.phrases {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phrases li {
+  padding: 11px 0;
+  border-top: 1px solid var(--bx-line);
+}
+
+.phrases li:last-child {
+  padding-bottom: 0;
+}
+
+.phrases p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.phrases .phrase-times {
+  margin-top: 2px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-caption);
+  font-variant-numeric: tabular-nums;
+}

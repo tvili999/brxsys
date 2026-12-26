@@ -1,0 +1,60 @@
+# Development image: Rust toolchain + Node, sources are bind-mounted at runtime.
+FROM node:24-trixie-slim AS node
+
+FROM rust:1-trixie
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+# Keep in sync with packageManager in the repo root package.json.
+ARG PNPM_VERSION=10.30.3
+RUN npm install -g pnpm@${PNPM_VERSION}
+
+RUN rustup component add rustfmt clippy \
+ && cargo install --locked watchexec-cli \
+ && rm -rf /usr/local/cargo/registry/*
+
+# sherpa-onnx, which runs the models. Keep in sync with the release Dockerfile.
+ARG SHERPA_ONNX_VERSION=2.0.4
+RUN case "$(dpkg --print-architecture)" in \
+        amd64) build=linux-x64-shared-lib sha256=aa6c181dc00285bb56ad0c9d7dcce77e536d44e265f96cb87da29cc8761ab242 ;; \
+        arm64) build=linux-aarch64-shared-cpu-lib sha256=1d2aa0aa974438cca101bb7cbf54995bf305ac0f6992d058f2b3fe29b5c2008c ;; \
+        *) echo "unsupported platform: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/sherpa.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_ONNX_VERSION}/sherpa-onnx-v${SHERPA_ONNX_VERSION}-${build}.tar.bz2" \
+ && echo "${sha256}  /tmp/sherpa.tar.bz2" | sha256sum -c - \
+ && mkdir /tmp/sherpa \
+ && tar -xjf /tmp/sherpa.tar.bz2 -C /tmp/sherpa --strip-components=1 \
+ && install -D -m 755 -t /usr/local/lib/sherpa-onnx /tmp/sherpa/lib/libsherpa-onnx-c-api.so /tmp/sherpa/lib/libonnxruntime.so \
+ && rm -rf /tmp/sherpa /tmp/sherpa.tar.bz2
+
+# Run as a user matching the host so files written to bind mounts keep host ownership.
+# /data stands in for the data dir the system mounts into an installed package. It's a volume in
+# dev, which takes its owner from here.
+ARG UID=1000
+ARG GID=1000
+RUN groupadd -g "${GID}" dev \
+ && useradd -m -u "${UID}" -g "${GID}" -s /bin/bash dev \
+ && mkdir -p /app/node_modules /app/ui-kit/node_modules /app/provider-stt/frontend/node_modules \
+    /home/dev/.local/share/pnpm /home/dev/target /usr/local/cargo/registry /data \
+ && chown -R dev:dev /app /home/dev /usr/local/cargo /data
+
+COPY --chmod=755 dev-entrypoint.sh /usr/local/bin/dev-entrypoint.sh
+
+# Vite serves on 8080 (the manifest's port) and proxies api/ to the backend on 3000.
+# The pnpm store is pinned to its volume; otherwise pnpm puts it next to the project, i.e. in the repo.
+ENV CARGO_TARGET_DIR=/home/dev/target \
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
+    NPM_CONFIG_STORE_DIR=/home/dev/.local/share/pnpm/store \
+    LISTEN_ADDR=127.0.0.1:3000 \
+    BACKEND_URL=http://127.0.0.1:3000 \
+    FRONTEND_PORT=8080 \
+    SHERPA_ONNX_LIB_DIR=/usr/local/lib/sherpa-onnx \
+    LD_LIBRARY_PATH=/usr/local/lib/sherpa-onnx
+
+USER dev
+WORKDIR /app
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/dev-entrypoint.sh"]

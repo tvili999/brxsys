@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { api, type ModelChoice, type Provider, type VoicePurpose } from '../api'
 import { VoiceConversation, type Sent } from './conversation'
 import { Debug } from './Debug'
+import { knowsAll } from './provider'
 import type { Language, Problem } from './recognition'
 import { splitReply } from './state'
 import './voice.css'
@@ -19,6 +20,10 @@ const PROBLEMS: Record<Problem, string> = {
   network: 'The browser can’t reach its speech recognition service. Check your connection, then try again.',
   'no-service': 'This browser’s speech recognition doesn’t work here. Try Chrome, Edge or Safari.',
   language: 'This browser’s speech recognition doesn’t know this language.',
+  insecure: 'The browser gives the microphone only to pages opened over HTTPS.',
+  lost: 'The connection was lost. What you said last may be missing. Try again.',
+  provider: 'The speech-to-text model chosen in the settings doesn’t work now.',
+  setting: 'Couldn’t read which speech recognition the settings choose.',
 }
 
 /** Which calls failed, as the banner's title says it. */
@@ -132,7 +137,7 @@ function Talk({
   onClose: () => void
 }) {
   const view = useSyncExternalStore(conversation.subscribe, conversation.getView)
-  const { state, listening, problem, interim, unsent, edit, sending, error, offline, ready, skew } = view
+  const { state, listening, problem, problemMessage, recognizer, pending, interim, unsent, edit, sending, error, offline, ready, skew } = view
   useEffect(() => conversation.sendWith(model, onSent))
   /** Null until it's known: listening starts then. */
   const [language, setLanguage] = useState<Language | null>(null)
@@ -189,20 +194,23 @@ function Talk({
       <header className="chat-panel-header voice-header">
         <IconButton className="chat-panel-back" label="Back" variant="ghost" icon={<ArrowLeft />} onClick={onClose} />
         <h2 className="voice-title">Voice</h2>
-        <div className="voice-languages" role="radiogroup" aria-label="Language you speak">
-          {LANGUAGES.map(({ code, short, name }) => (
-            <label key={code} className="voice-language" title={name}>
-              <input
-                type="radio"
-                name="voice-language"
-                aria-label={name}
-                checked={language === code}
-                onChange={() => choose(code)}
-              />
-              <span aria-hidden>{short}</span>
-            </label>
-          ))}
-        </div>
+        {/* Not before it's known, as it would come and go. */}
+        {recognizer !== undefined && !knowsAll(recognizer?.ready?.languages ?? []) && (
+          <div className="voice-languages" role="radiogroup" aria-label="Language you speak">
+            {LANGUAGES.map(({ code, short, name }) => (
+              <label key={code} className="voice-language" title={name}>
+                <input
+                  type="radio"
+                  name="voice-language"
+                  aria-label={name}
+                  checked={language === code}
+                  onChange={() => choose(code)}
+                />
+                <span aria-hidden>{short}</span>
+              </label>
+            ))}
+          </div>
+        )}
         <IconButton
           className={cx('voice-debug-button', debugOpen && 'voice-debug-button--open')}
           label="Debug view"
@@ -284,6 +292,11 @@ function Talk({
               {interim}
             </p>
           )}
+          {pending && !interim && (
+            <p className="voice-interim" aria-label="Speech is being recognized">
+              …
+            </p>
+          )}
         </div>
         {offline && (
           <p className="voice-note" role="status">
@@ -292,10 +305,11 @@ function Talk({
         )}
         {problem && (
           <Banner className="voice-banner" title="Not listening">
-            {PROBLEMS[problem]}
+            {problem === 'provider' && problemMessage ? problemMessage : PROBLEMS[problem]}
+            {problem === 'setting' && problemMessage && ` ${problemMessage}`}
           </Banner>
         )}
-        {!noticeSeen && (
+        {!noticeSeen && recognizer === null && (
           <p className="voice-note">
             Your browser recognizes the speech. The audio usually goes to its vendor, such as Google, Microsoft or
             Apple.

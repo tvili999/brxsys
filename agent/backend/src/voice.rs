@@ -4,8 +4,8 @@
 //!
 //! Everything that happens is an event, stored in order with its time (`voice_events`): the page
 //! builds what it shows from them alone, and gets them as a stream ([`events`]). The kinds:
-//! - `heard`: a phrase the user said (`text`, `language`, the page's `key` for it, and its
-//!   `timing`, see [`Timing`]);
+//! - `heard`: a phrase the user said (`text`, its `language` if that's known, the page's `key` for
+//!   it, and its `timing`, see [`Timing`]);
 //! - `turn_ended`: the user stopped speaking, and calls start;
 //! - `call_started`: a call of the model, for its `purpose` (see [`Purpose`]), which reads the
 //!   phrases up to the event `through`. What it was sent is kept beside it;
@@ -1005,8 +1005,9 @@ impl Conversation {
         }
         task.push_str(&format!("\n\n{DRAFT_TASK}"));
         // Said last too: with only a rule above, a fast model at times wrote it in the prompt's own.
-        if let Some(name) = self.language_name() {
-            task.push_str(&format!(" Write it in {name}."));
+        match self.language_name() {
+            Some(name) => task.push_str(&format!(" Write it in {name}.")),
+            None => task.push_str(" Write it in the language the user spoke last."),
         }
         Prompt {
             system: format!("{DRAFT_PROMPT}\n\n{}{session}", self.language()),
@@ -1018,7 +1019,7 @@ impl Conversation {
         }
     }
 
-    /// The language the last phrase was recognized in.
+    /// The language the last phrase was recognized in, if that's known.
     fn language_name(&self) -> Option<&'static str> {
         let code = self
             .heard()
@@ -1344,7 +1345,8 @@ struct Heard {
     /// The page's own id for the phrase: sent again after a lost answer, it's kept once.
     key: String,
     text: String,
-    language: String,
+    /// Left out when the recognizer knows several and doesn't tell which it was.
+    language: Option<String>,
     #[serde(default)]
     timing: Option<Timing>,
 }
@@ -1358,6 +1360,9 @@ struct Timing {
     /// When the user started and stopped speaking, where the recognizer told.
     speech_start: Option<u32>,
     speech_end: Option<u32>,
+    /// How long recognizing it took, where the recognizer told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    took: Option<u32>,
     /// What it was understood as on the way.
     interims: Vec<Interim>,
     /// How many more of those there were than the page kept.
@@ -1387,7 +1392,9 @@ async fn heard(
     if body.key.is_empty() || body.key.len() > MAX_KEY_LEN {
         return Err(ApiError::BadRequest(format!("a key must be 1-{MAX_KEY_LEN} bytes")));
     }
-    check_language(&body.language)?;
+    if let Some(language) = &body.language {
+        check_language(language)?;
+    }
     let interims = body.timing.iter().flat_map(|timing| &timing.interims);
     if interims.clone().count() > MAX_INTERIMS
         || interims.map(|interim| interim.text.len()).sum::<usize>() > MAX_MESSAGE_LEN
@@ -1410,7 +1417,10 @@ async fn heard(
     }
     voice.cancel(&state.db, &mut running, None).await?;
     voice.stop_action(&state.db, &mut running, By::Speech).await?;
-    let mut data = json!({ "text": text, "language": body.language, "key": body.key });
+    let mut data = json!({ "text": text, "key": body.key });
+    if let Some(language) = &body.language {
+        data["language"] = json!(language);
+    }
     if let Some(timing) = &body.timing {
         data["timing"] = json!(timing);
     }

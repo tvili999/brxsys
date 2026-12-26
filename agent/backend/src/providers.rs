@@ -66,6 +66,11 @@ impl Providers {
         }
     }
 
+    /// The system they're called through.
+    pub fn system_api(&self) -> &SystemApi {
+        &self.api
+    }
+
     pub fn routes(&self) -> &Routes {
         &self.routes
     }

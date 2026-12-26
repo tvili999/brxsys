@@ -1,0 +1,36 @@
+[package]
+name = "brxsys-provider-stt"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = { version = "0.8.9", features = ["ws"] }
+brxsys-stt-provider-api = { path = "../provider-api" }
+# In Rust, so the cross-compiled release image needs no C library for it.
+bzip2 = "0.6.1"
+futures-util = "0.3.34"
+libc = "0.2.192"
+# TLS for the downloads, with ring as the dev client has it: aws-lc, reqwest's default, would add a
+# C build to the cross-compiled release image.
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+# Linked to its shared libraries, whose folder is in SHERPA_ONNX_LIB_DIR (see the Dockerfiles, which
+# pin them by hash). Without it, the build downloads the ones of this version.
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
+tar = { version = "0.4.47", default-features = false }
+tokio = { version = "1.54.1", features = ["full"] }
+tower-http = { version = "0.7.1", features = ["fs", "trace"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.30.0"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

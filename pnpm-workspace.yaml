@@ -11,6 +11,7 @@ packages:
   - provider-anthropic/frontend
   - provider-ollama/frontend
   - provider-embeddings/frontend
+  - provider-stt/frontend
   - vault/frontend
   - scripts/frontend
   - environment/frontend

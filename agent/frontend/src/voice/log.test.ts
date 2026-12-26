@@ -39,6 +39,15 @@ describe('entries', () => {
     ])
   })
 
+  it('shows how long recognizing a phrase took', () => {
+    const [entry] = entriesOf([heard(1, 5_000, 'hi', timing({ speech_start: 3_000, speech_end: 1_200, took: 541 }))])
+    expect(entry.timing).toBe('1.8 s of voice, text after 1.2 s, recognized in 541 ms')
+    expect(entry.bars).toEqual([
+      { lane: 'voice', look: 'voice', from: T + 2_000, to: T + 3_800 },
+      { lane: 'text', look: 'text', from: T + 3_800, to: T + 5_000, waiting: { from: T + 3_800, to: T + 4_459 } },
+    ])
+  })
+
   it('says it when only the texts have a time, or nothing has', () => {
     const [byText, without] = entriesOf([
       heard(1, 5_000, 'hi', timing({ interims: [{ before: 2_000, text: 'h' }, { before: 300, text: 'hi' }] })),

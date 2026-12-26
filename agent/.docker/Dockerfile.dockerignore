@@ -10,6 +10,7 @@
 !agent/tool-api
 !agent/frontend
 !agent/.docker/entrypoint.sh
+!provider-stt/provider-api
 
 **/node_modules
 **/dist

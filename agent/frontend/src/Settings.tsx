@@ -1,7 +1,16 @@
 import { Banner, Button, Card, CardHeader, EmptyState, Field, Input, Select, useToast } from '@brxsys/ui-kit'
 import { LockKeyhole } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
-import { api, type Effort, type ModelChoice, type Provider, type Settings, type Sounds } from './api'
+import {
+  api,
+  type Effort,
+  type ModelChoice,
+  type Provider,
+  type RecognizerChoice,
+  type RecognizerProvider,
+  type Settings,
+  type Sounds,
+} from './api'
 import { EFFORT_LABELS, offered, sameChoice } from './chat/models'
 import {
   checkSoundFile,
@@ -18,7 +27,7 @@ import { RoutesCard } from './Routes'
 import { session } from './session'
 
 /** The settings that are whole numbers, each a field of a limits form. */
-type Limit = Exclude<keyof Settings, 'default_model' | 'voice_model'>
+type Limit = Exclude<keyof Settings, 'default_model' | 'voice_model' | 'speech_to_text'>
 
 /** A setting's field: the default an empty field stands for (the backend's), the most it may be
  * (none: any), and the unit shown after it, singular and plural. */
@@ -43,6 +52,9 @@ const DEFAULT_MODEL_DESCRIPTION =
 
 const VOICE_MODEL_DESCRIPTION =
   "The model that answers in the voice panel and writes the draft, for everyone. A fast one suits it best. With none chosen, it's the small model of the session's provider, at its lowest effort."
+
+const SPEECH_DESCRIPTION =
+  "What turns speech into text in the voice panel, for everyone. The browser usually sends the audio to its vendor, such as Google, Microsoft or Apple. A provider's model gets it instead when you choose one here, and nothing else does while that isn't there."
 
 const SOUNDS_DESCRIPTION =
   "Sounds for when a session's run finishes or waits for your approval. When they play is set for this browser; the sounds you choose are yours on every device."
@@ -96,7 +108,7 @@ function parse(draft: string, { fallback, max = Number.MAX_SAFE_INTEGER }: Spec)
 }
 
 /** The settings page the system shows in the agent's settings (`/settings`): the default model, the
- * voice panel's, the subagent limits, how long temporary sessions are kept, and the sounds. */
+ * voice panel's and its speech recognition, the subagent limits, how long temporary sessions are kept, and the sounds. */
 export function SettingsPage() {
   const state = useSyncExternalStore(session.subscribe, session.getState)
   const anonymous = state.status === 'anonymous'
@@ -127,6 +139,10 @@ export function SettingsPage() {
       <Card>
         <CardHeader title="Voice model" description={VOICE_MODEL_DESCRIPTION} />
         <ModelForm setting="voice_model" none="The session provider's small model" missingNote="the voice panel can't answer" />
+      </Card>
+      <Card>
+        <CardHeader title="Speech to text" description={SPEECH_DESCRIPTION} />
+        <SpeechForm />
       </Card>
       <Card>
         <CardHeader title="Subagents" description={DESCRIPTION} />
@@ -520,6 +536,139 @@ function ModelForm({
           </Select>
         </Field>
       )}
+      {saveError && (
+        <Banner className="settings-banner" title="Couldn't save the settings">
+          {saveError}
+        </Banner>
+      )}
+      <div className="settings-actions">
+        <Button type="submit" variant="primary" loading={saving} disabled={!changed || saving}>
+          Save
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+/** The languages of a model, by name. */
+function languageNames(codes: readonly string[]) {
+  const names = new Intl.DisplayNames('en', { type: 'language' })
+  return codes.map((code) => names.of(code) ?? code).join(', ')
+}
+
+/** What recognizes speech: the browser, or a model of a speech-to-text provider. A saved one that isn't
+ * there now stays selected, with a warning, until the user picks another. */
+function SpeechForm() {
+  const toast = useToast()
+  const [loaded, setLoaded] = useState<{ providers: RecognizerProvider[]; saved: RecognizerChoice | null } | null>(null)
+  const [choice, setChoice] = useState<RecognizerChoice | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let current = true
+    Promise.all([api.voice.recognizers(), api.settings()])
+      .then(([providers, { speech_to_text: saved }]) => {
+        if (!current) return
+        setLoaded({ providers, saved })
+        setChoice(saved)
+      })
+      .catch((err: unknown) => current && setLoadError(err instanceof Error ? err.message : String(err)))
+    return () => {
+      current = false
+    }
+  }, [attempt])
+
+  if (loadError) {
+    return (
+      <Banner
+        className="settings-banner"
+        title="Couldn't load the settings"
+        actions={
+          <Button
+            onClick={() => {
+              setLoadError(null)
+              setAttempt((n) => n + 1)
+            }}
+          >
+            Try again
+          </Button>
+        }
+      >
+        {loadError}
+      </Banner>
+    )
+  }
+  if (!loaded) return null
+  const { providers, saved } = loaded
+
+  const keyOf = (one: RecognizerChoice | null) => (one ? modelKey(one.provider, one.model) : NONE)
+  const find = (one: RecognizerChoice | null) => {
+    const provider = providers.find(({ id }) => id === one?.provider)
+    const model = provider?.models.find(({ id }) => id === one?.model)
+    return provider && model ? { provider, model } : null
+  }
+  const chosen = find(choice)
+  /** The saved one, when it isn't there now. */
+  const missing = saved && !find(saved) ? saved : null
+  const changed = keyOf(choice) !== keyOf(saved)
+
+  const pick = (value: string) => {
+    if (value === NONE) return setChoice(null)
+    const [provider, model] = JSON.parse(value) as [string, string]
+    setChoice({ provider, model })
+  }
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!changed || saving) return
+    setSaving(true)
+    try {
+      const { speech_to_text: now } = await api.updateSettings({ speech_to_text: choice })
+      setLoaded((current) => current && { ...current, saved: now })
+      setChoice(now)
+      setSaveError(null)
+      toast({ tone: 'green', message: 'Saved' })
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const hint = chosen
+    ? `From ${chosen.provider.name}. Knows ${languageNames(chosen.model.languages)}.`
+    : providers.length === 0 && !missing
+      ? 'To choose a model, install a speech-to-text provider and download one in its settings.'
+      : undefined
+  return (
+    <form className="settings-form" noValidate onSubmit={(event) => void submit(event)}>
+      {missing && (
+        <Banner
+          tone="peach"
+          className="settings-banner"
+          title={`${missing.model} isn't there now; the voice panel can't listen`}
+        >
+          {`It works again once ${missing.provider} has it, unless you pick another.`}
+        </Banner>
+      )}
+      <Field label="Recognizer" hint={hint}>
+        <Select aria-label="Recognizer" value={keyOf(choice)} onChange={(event) => pick(event.target.value)}>
+          <option value={NONE}>The browser's</option>
+          {missing && <option value={keyOf(missing)}>{`${missing.model} (not there now)`}</option>}
+          {providers.map((provider) => (
+            <optgroup key={provider.id} label={provider.dev ? `${provider.name} (Dev)` : provider.name}>
+              {provider.models.map((model) => (
+                <option key={model.id} value={modelKey(provider.id, model.id)}>
+                  {model.name}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </Select>
+      </Field>
       {saveError && (
         <Banner className="settings-banner" title="Couldn't save the settings">
           {saveError}

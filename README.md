@@ -12,7 +12,8 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
               ├──▶ agent ──▶ provider-claude-code,      (label brxsys.ai-provider)
               │      │       provider-anthropic, provider-ollama
               │      ├────▶ environment                 (label brxsys.ai-tools)
-              │      └────▶ kanban, scripts, vault      (label brxsys.ai-skills)
+              │      ├────▶ kanban, scripts, vault      (label brxsys.ai-skills)
+              │      └────▶ provider-stt                (label brxsys.stt-provider)
               ├──▶ environment ──▶ environment-incus,   (label brxsys.environment-provider)
               │                    environment-remote
               ├──▶ file-viewer                          (label brxsys.file-viewer)
@@ -28,7 +29,7 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
 |---|---|
 | `system/` | The core. Rust (axum, SQLite) backend and React shell. Users and login, API tokens, package tokens, installs `.brx` packages and runs them through the host's Docker, proxies `/pkg/<name>/…` to them, snapshots, a file store, Web Push notifications, and dev tunnels. `system/host/` has `brx-autoupdate`, a systemd timer that keeps a host on the newest image with rollback. |
 | `ui-kit/` | `@brxsys/ui-kit`: the shared look (tokens, CSS classes, React components) for the shell and every package. See its [README](ui-kit/README.md). |
-| `client/` | `@brxsys/client`: browser helpers for package pages: the user's token, embedding other packages, shell modals, `previewFiles`. See its [README](client/README.md). |
+| `client/` | `@brxsys/client`: browser helpers for package pages: the user's token, embedding other packages, shell modals, `previewFiles`, listening to the microphone. See its [README](client/README.md). |
 | `dev-client/` | Tunnels an app under development into a running system, served at `/pkg/<name>/` as if installed. See its [README](dev-client/README.md). |
 | `demo-app/` | The smallest package, the one to copy when starting a new one. See its [README](demo-app/README.md). |
 
@@ -41,6 +42,7 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
 | `provider-anthropic/` | A model provider for the agent, backed by the Anthropic API with an API key (billed per token). |
 | `provider-ollama/` | A model provider for the agent, backed by the models on an Ollama server of yours, whose address is set in the package's settings. |
 | `provider-embeddings/` | Embedding models for search by meaning, run on this machine's CPU: download and remove them in the package's settings, and other packages turn texts into vectors with them (`provider-embeddings/provider-api`). |
+| `provider-stt/` | Speech to text on this machine's CPU, for the agent's voice panel: download and remove the model and try it with the microphone in the package's settings, and choose it in the agent's under "Speech to text". The audio is neither kept nor logged. Other packages can have speech turned into text with it too (`provider-stt/provider-api`). |
 | `environment/` | The environment core: lists every provider's environments (VMs, containers, remote machines) on one page and gives the agent the `environment_*` tools (shell, read/write files). Keeps no state. The provider API is in [`environment/provider-api`](environment/provider-api/README.md). |
 | `environment-incus/` | Environment provider: Incus VMs (runs privileged). |
 | `environment-remote/` | Environment provider: existing machines over SSH. |
@@ -182,6 +184,7 @@ Checks: `cargo test` and `cargo clippy --all-targets` in `backend/`; `npx tsc -b
 | `brxsys.ai-ui` | UIs the agent shows in its replies: a page inline or as a block, which can take an answer. See `agent/tool-api`, and [`client`](client/README.md#uis-in-the-agents-chat) for the page. | `demo-app`, `vault` |
 | `brxsys.environment-provider` | Environments for the environment core. See [`environment/provider-api`](environment/provider-api/README.md). | `environment-incus`, `environment-remote` |
 | `brxsys.embedding-provider` | Embedding models for other packages: `GET` models, `POST` texts to get their vectors. See `provider-embeddings/provider-api`. | `provider-embeddings` |
+| `brxsys.stt-provider` | Speech to text for other packages: `GET` models, and a WebSocket that takes the audio as it's spoken and answers with its phrases. See `provider-stt/provider-api`. | `provider-stt` |
 | `brxsys.file-viewer` | A `/view` page that previews files in a shell modal. See [`client`](client/README.md#previewing-files). | `file-viewer` |
 
 ## License
