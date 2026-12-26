@@ -1,4 +1,5 @@
-import { api, ApiError, isTransient, type ModelChoice, type Queued } from '../api'
+import { api, ApiError, isTransient, type ModelChoice, type Queued, type VoiceEvent } from '../api'
+import { hearInterim, hearSpeech, timingOf, type Hearing } from './hearing'
 import { BrowserRecognizer, type Language, type Problem, type Recognizer } from './recognition'
 import { addEvent, addText, EMPTY, isDue, type VoiceState } from './state'
 
@@ -22,13 +23,26 @@ export type VoiceView = {
   /** What's being said now. */
   interim: string
   /** Phrases on their way to the backend. */
-  unsent: { key: string; text: string; language: Language }[]
+  unsent: Phrase[]
   /** The draft as the user typed it, until it's stored. */
   edit: string | null
   sending: boolean
   /** Why the backend refused something. */
   error: string | null
+  /** The events so far, for the debug view: since the last draft was sent, or, with `complete`, from
+   * the first on. */
+  events: VoiceEvent[]
+  complete: boolean
+  /** Why the events before weren't loaded. */
+  historyError: string | null
+  /** How the phrase that's being said now is heard. */
+  hearing: Hearing | null
+  /** How far the clock the events have their times from is ahead of this one, in ms. */
+  skew: number
 }
+
+/** A phrase the user said: what's known of how it was heard, and when its final text came. */
+export type Phrase = { key: string; text: string; language: Language; hearing: Hearing; at: number }
 
 /** What sending the draft gave: the queued message, or null when the answer was lost. */
 export type Sent = { item: Queued; sent: boolean } | null
@@ -57,6 +71,11 @@ export class VoiceConversation {
     edit: null,
     sending: false,
     error: null,
+    events: [],
+    complete: false,
+    historyError: null,
+    hearing: null,
+    skew: 0,
   }
   private closed = false
   private queue: Promise<void> = Promise.resolve()
@@ -81,7 +100,9 @@ export class VoiceConversation {
     this.recognizer = new BrowserRecognizer({
       onInterim: this.onInterim,
       onPhrase: this.onPhrase,
-      onListening: (listening) => this.set({ listening }),
+      onSpeech: this.onSpeech,
+      // Once it ends, what was being said came as a phrase.
+      onListening: (listening) => this.set(listening ? { listening } : { listening, hearing: null }),
       onProblem: (problem) => this.set({ problem }),
     })
   }
@@ -158,6 +179,19 @@ export class VoiceConversation {
     )
   }
 
+  /** Loads the events from before those that came with the stream. */
+  loadHistory = async () => {
+    if (this.view.complete) return
+    this.set({ historyError: null })
+    try {
+      const before = await api.voice.history(this.session)
+      const last = before.at(-1)?.id ?? 0
+      this.set({ events: [...before, ...this.view.events.filter(({ id }) => id > last)], complete: true })
+    } catch (err) {
+      this.set({ historyError: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
   /** Tries the calls that failed again. */
   retry() {
     this.set({ error: null })
@@ -170,23 +204,35 @@ export class VoiceConversation {
     this.schedule()
   }
 
+  private onSpeech = (speaking: boolean) => {
+    const { hearing } = this.view
+    // Its end may come after the final text: that's no new phrase.
+    if (speaking || hearing) this.set({ hearing: hearSpeech(hearing, speaking, Date.now()) })
+  }
+
   private onInterim = (interim: string) => {
     if (interim) this.activity()
-    this.set({ interim })
+    this.set(interim ? { interim, hearing: hearInterim(this.view.hearing, interim, Date.now()) } : { interim })
   }
 
   private onPhrase = (text: string, language: Language) => {
     this.activity()
-    const phrase = { key: newKey(), text, language }
-    this.set({ unsent: [...this.view.unsent, phrase] })
+    const at = Date.now()
+    const hearing = this.view.hearing ?? hearSpeech(null, null, at)
+    const phrase = { key: hearing.key, text, language, hearing, at }
+    this.set({ unsent: [...this.view.unsent, phrase], hearing: null })
     this.enqueue(
-      () => api.voice.heard(this.session, phrase),
+      () => this.sendPhrase(phrase),
       // Stored, it's shown from its event; refused, the error says so.
       (stored) => {
         const known = this.view.state.heard.some(({ key }) => key === phrase.key)
         if (!stored || known) this.set({ unsent: this.view.unsent.filter(({ key }) => key !== phrase.key) })
       },
     )
+  }
+
+  private sendPhrase({ key, text, language, hearing, at }: Phrase) {
+    return api.voice.heard(this.session, { key, text, language, timing: timingOf(hearing, at, Date.now()) })
   }
 
   /** The user goes on: calls that run, or are about to, don't know what they say (or type). */
@@ -285,7 +331,7 @@ export class VoiceConversation {
     this.recognizer.abort()
     this.saveEdit()
     // The queue may never get to them. A phrase that did get there is kept once.
-    for (const phrase of this.view.unsent) api.voice.heard(this.session, phrase).catch(() => {})
+    for (const phrase of this.view.unsent) this.sendPhrase(phrase).catch(() => {})
     const { edit } = this.view
     if (edit !== null) api.voice.saveDraft(this.session, edit, this.editBase).catch(() => {})
   }
@@ -299,7 +345,9 @@ export class VoiceConversation {
           // Opened again, the new stream tells all of it.
           if (signal !== this.stream.signal) return
           wait = RETRY_MIN_MS
-          if (event.type === 'ready') this.set({ ready: true, offline: false })
+          if (event.type === 'ready') {
+            this.set({ ready: true, offline: false, skew: Date.parse(event.now) - Date.now() })
+          }
           else if (event.type === 'text') this.set({ state: addText(this.view.state, event.call, event.text, event.whole) })
           else this.onEvent(event)
         }
@@ -316,8 +364,10 @@ export class VoiceConversation {
     }
   }
 
-  private onEvent(event: Parameters<typeof addEvent>[1]) {
+  private onEvent(event: VoiceEvent) {
     const changes: Partial<VoiceView> = { state: addEvent(this.view.state, event) }
+    // The history may have it already.
+    if (event.id > (this.view.events.at(-1)?.id ?? 0)) changes.events = [...this.view.events, event]
     if (event.kind === 'heard') changes.unsent = this.view.unsent.filter(({ key }) => key !== event.key)
     if (event.kind === 'call_cancelled') this.turnAsked = false
     if (event.kind === 'sent') Object.assign(changes, { edit: null, sending: false })
@@ -330,6 +380,3 @@ export class VoiceConversation {
     this.set(changes)
   }
 }
-
-/** An id for a phrase, unique in its session. (`crypto.randomUUID` needs HTTPS.) */
-const newKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`

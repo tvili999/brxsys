@@ -1,8 +1,9 @@
 import { Banner, Button, IconButton, cx } from '@brxsys/ui-kit'
-import { ArrowLeft, Mic, MicOff, X } from '@brxsys/ui-kit/icons'
+import { ArrowLeft, Bug, Mic, MicOff, X } from '@brxsys/ui-kit/icons'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { api, type ModelChoice, type VoicePurpose } from '../api'
+import { api, type ModelChoice, type Provider, type VoicePurpose } from '../api'
 import { VoiceConversation, type Sent } from './conversation'
+import { Debug } from './Debug'
 import type { Language, Problem } from './recognition'
 import { splitReply } from './state'
 import './voice.css'
@@ -26,23 +27,47 @@ function failedTitle(failed: VoicePurpose[]) {
   return failed[0] === 'reply' ? 'No answer' : 'The draft wasn’t updated'
 }
 
+/** Whether the debug view is open, on this browser. */
+const DEBUG_KEY = 'agent.voice-debug'
+
+function readDebugOpen(): boolean {
+  try {
+    return localStorage.getItem(DEBUG_KEY) === 'open'
+  } catch {
+    return false
+  }
+}
+
+function writeDebugOpen(open: boolean) {
+  try {
+    if (open) localStorage.setItem(DEBUG_KEY, 'open')
+    else localStorage.removeItem(DEBUG_KEY)
+  } catch {
+    // Only remembered for this visit.
+  }
+}
+
 /** The language to listen for until the user chose one: the browser's, if it's Hungarian. */
 const browserLanguage = (): Language => (/^hu\b/i.test(navigator.language) ? 'hu' : 'en')
 
 /**
  * The voice panel beside a session's conversation (over it on narrow frames): it listens while
  * it's open, a fast model answers what the user says and keeps a draft of a prompt, and Send sends
- * that to the session. Another session's needs a key of its own.
+ * that to the session. Another session's needs a key of its own. Its debug view goes below it and the
+ * conversation (see voice.css), so the two are siblings.
  */
 export function VoicePanel({
   session,
   model,
+  providers,
   onSent,
   onClose,
 }: {
   session: number
   /** What the draft is sent with: the session's model, as the page shows it. */
   model: ModelChoice
+  /** Those that can answer now, for the names of their models. */
+  providers: Provider[]
   onSent: (sent: Sent) => void
   onClose: () => void
 }) {
@@ -57,21 +82,51 @@ export function VoicePanel({
     panel.current?.focus({ preventScroll: true })
   }, [])
 
+  const [debugOpen, setDebugOpen] = useState(readDebugOpen)
+  const showDebug = (open: boolean) => {
+    setDebugOpen(open)
+    writeDebugOpen(open)
+  }
+
   return (
-    <aside ref={panel} className="chat-panel voice-panel" aria-label="Voice" tabIndex={-1}>
-      <Talk conversation={conversation} model={model} onSent={onSent} onClose={onClose} />
-    </aside>
+    <>
+      <aside ref={panel} className="chat-panel voice-panel" aria-label="Voice" tabIndex={-1}>
+        <Talk
+          conversation={conversation}
+          model={model}
+          debugOpen={debugOpen}
+          onDebug={showDebug}
+          onSent={onSent}
+          onClose={onClose}
+        />
+      </aside>
+      {debugOpen && (
+        <Debug
+          session={session}
+          conversation={conversation}
+          providers={providers}
+          onClose={() => {
+            showDebug(false)
+            panel.current?.focus({ preventScroll: true })
+          }}
+        />
+      )}
+    </>
   )
 }
 
 function Talk({
   conversation,
   model,
+  debugOpen,
+  onDebug,
   onSent,
   onClose,
 }: {
   conversation: VoiceConversation
   model: ModelChoice
+  debugOpen: boolean
+  onDebug: (open: boolean) => void
   onSent: (sent: Sent) => void
   onClose: () => void
 }) {
@@ -146,6 +201,14 @@ function Talk({
             </label>
           ))}
         </div>
+        <IconButton
+          className={cx('voice-debug-button', debugOpen && 'voice-debug-button--open')}
+          label="Debug view"
+          variant="ghost"
+          icon={<Bug />}
+          aria-pressed={debugOpen}
+          onClick={() => onDebug(!debugOpen)}
+        />
         <IconButton className="chat-panel-close" label="Close" variant="ghost" icon={<X />} onClick={onClose} />
       </header>
 

@@ -16,6 +16,8 @@ export type RecognizerEvents = {
   onInterim: (text: string) => void
   /** A phrase that won't change any more, and the language it was understood in. */
   onPhrase: (text: string, language: Language) => void
+  /** The user started or stopped speaking. Not every recognizer tells, nor for every phrase. */
+  onSpeech: (speaking: boolean) => void
   /** Whether it hears the user now. */
   onListening: (listening: boolean) => void
   /** It stopped by itself, and stays stopped until it's started again. */
@@ -40,6 +42,8 @@ type BrowserRecognition = {
   interimResults: boolean
   onstart: (() => void) | null
   onend: (() => void) | null
+  onspeechstart: (() => void) | null
+  onspeechend: (() => void) | null
   onresult: ((event: { results: ArrayLike<BrowserResult> }) => void) | null
   onerror: ((event: { error: string }) => void) | null
   start: () => void
@@ -151,6 +155,12 @@ export class BrowserRecognizer implements Recognizer {
     recognition.interimResults = true
     recognition.onstart = () => {
       if (this.current === recognition) this.events.onListening(true)
+    }
+    recognition.onspeechstart = () => {
+      if (this.current === recognition) this.events.onSpeech(true)
+    }
+    recognition.onspeechend = () => {
+      if (this.current === recognition) this.events.onSpeech(false)
     }
     recognition.onresult = ({ results }) => {
       if (this.current !== recognition) return

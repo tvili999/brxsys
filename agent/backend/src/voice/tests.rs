@@ -490,6 +490,58 @@ async fn talking_keeps_a_temporary_session() {
     assert!(sessions::ensure_owned(&agent.db, User(1), idle).await.is_err());
 }
 
+/// The debug view gets all that happened, also before the last draft was sent, how the phrases were
+/// heard, and what a call was sent.
+#[tokio::test]
+async fn tells_what_happened_from_the_start() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let timing = json!({
+        "waited": 20, "speech_start": 2700, "speech_end": null, "left_out": 1,
+        "interims": [{ "before": 1500, "text": "say" }, { "before": 300, "text": "say won" }],
+    });
+    let body = json!({ "key": "k", "text": "say one", "language": "en", "timing": timing });
+    assert_eq!(post(&agent, id, "heard", Some(body)).await.0, StatusCode::NO_CONTENT);
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    assert_eq!(post(&agent, id, "send", choice()).await.0, StatusCode::OK);
+    say(&agent, id, "say two").await;
+
+    let path = format!("/sessions/{id}/voice/history");
+    let (code, history) = agent.call("GET", &path, Some(1), None).await;
+    assert_eq!(code, StatusCode::OK, "{history}");
+    let events = history.as_array().unwrap();
+    assert_eq!(events.len(), stored(&agent, id).await.len());
+    assert_eq!((&events[0]["kind"], &events[0]["timing"]), (&json!("heard"), &timing));
+    assert_eq!(events.last().unwrap()["text"], "say two");
+    assert!(events.last().unwrap().get("timing").is_none());
+    let live = follow(&agent, id, "", "event: ready").await;
+    assert_eq!(live.matches(r#""kind":"heard""#).count(), 1, "since the draft was sent: {live}");
+    assert!(live.contains(r#"{"now":"2"#), "{live}");
+
+    let started = events
+        .iter()
+        .find(|event| event["kind"] == "call_started" && event["purpose"] == "draft")
+        .unwrap();
+    let call = format!("/sessions/{id}/voice/calls/{}", started["id"]);
+    let (code, sent) = agent.call("GET", &call, Some(1), None).await;
+    assert_eq!(code, StatusCode::OK, "{sent}");
+    assert_eq!(sent, json!(request(&agent, id, Purpose::Draft).await));
+    assert!(sent["system"].as_str().unwrap().starts_with(DRAFT_PROMPT));
+
+    // Not another session's or user's, and only a call was sent something.
+    let other = session(&agent, "other").await;
+    for (user, path) in [
+        (2, path),
+        (2, call),
+        (1, format!("/sessions/{other}/voice/calls/{}", started["id"])),
+        (1, format!("/sessions/{id}/voice/calls/{}", events[0]["id"])),
+    ] {
+        let (code, _) = agent.call("GET", &path, Some(user), None).await;
+        assert_eq!(code, StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
 #[tokio::test]
 async fn refuses_others_and_bad_calls() {
     let agent = Agent::new().await;
@@ -512,6 +564,12 @@ async fn refuses_others_and_bad_calls() {
         json!({ "key": "", "text": "hi", "language": "en" }),
         json!({ "key": "k", "text": "hi", "language": "de" }),
         json!({ "key": "k", "text": "x".repeat(100_001), "language": "en" }),
+        json!({ "key": "k", "text": "hi", "language": "en", "timing": {
+            "waited": 0, "interims": vec![json!({ "before": 0, "text": "h" }); MAX_INTERIMS + 1],
+        } }),
+        json!({ "key": "k", "text": "hi", "language": "en", "timing": {
+            "waited": 0, "interims": [{ "before": 0, "text": "x".repeat(100_001) }],
+        } }),
     ] {
         assert_eq!(post(&agent, id, "heard", Some(bad)).await.0, StatusCode::BAD_REQUEST);
     }
