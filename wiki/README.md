@@ -60,6 +60,24 @@ the picked one left it, with what it added and removed marked on the formatted p
   new version, so it can be undone the same way. The changes after it are undone too. When the page it
   was under is deleted, or is one of its own subpages now, the page stays where it is.
 
+## Comments
+
+Selected text gets **Comment** in its toolbar (Ctrl/Cmd+Alt+M), which starts a thread on it. The text is marked, and
+its thread is beside it on the right, or over the page on narrow screens when the text is tapped.
+
+- **They're not in the page.** They're kept beside it: never in its Markdown or its versions, nor searched.
+- **A thread stays on its text** (`frontend/src/comments/anchor.ts`). It remembers the text as it reads, with 64
+  characters from each side, as it was last seen and as it was at first. While the page is open the editor carries it
+  through the changes. After others' changes, a reload or going back in the history, it's looked for: exactly as it was,
+  then edited, by the fewest words added, removed or replaced, then moved elsewhere. The same words in a line that was
+  beside it all along aren't it.
+- **When the text is gone**, the thread is listed below the page with the text it was about. It goes back to the text
+  when that comes back.
+- The page that shows a change saved tells the backend where the texts are now (`PUT /pages/<id>/anchors`), so many
+  small changes don't lose them.
+- One's own comments can be edited and deleted, also those a session wrote for one deleted. Everyone can reply to a
+  thread, resolve it and reopen it. Resolved ones are in the page's menu.
+
 ## Search
 
 Ctrl/Cmd+K, or the box over the tree, searches all pages by words and by meaning (`backend/src/search/`).
@@ -85,7 +103,7 @@ Ctrl/Cmd+K, or the box over the tree, searches all pages by words and by meaning
   as text: each with its page, heading, place in the tree and link, and in full. It gives 5 by default and at
   most 20, and needs no approval.
 - **Two skills** (`backend/src/skills/`): `reading` for finding and linking pages, and `writing` for where
-  things go and how to change pages safely. A test runs their examples, the `http` blocks.
+  things go and how to change pages safely. Both also tell about comments. A test runs their examples, the `http` blocks.
 - Sessions change pages through the HTTP API with the agent's `brx_request`, as their user. Each change is
   in the page's history with its session.
 
@@ -107,12 +125,18 @@ Under `/pkg/wiki/api`, e.g. with the agent's `brx_request`. Bodies and answers a
 | `GET /deleted` | The deleted pages, who deleted them (`deleted_by`, `package`, `session_id`) and when, and how many subpages would come back with each. |
 | `GET /pages/<id>/versions` | Newest first, without the contents. `?limit=` (50 by default), and `?before=<version>` for the next part. Also of a deleted page. |
 | `GET /pages/<id>/versions/<version>` | The page as it was after that change, the version before it (`previous`, `null` for the first), how many came `later`, and the page's `latest`. |
+| `GET /pages/<id>/threads` | The page's threads, the oldest first: `[{ id, quote, prefix, suffix, position, original_quote, …, resolved_at, resolved_by, comments: [{ id, body, username, package, session_id, created_at, edited_at }] }]`. `quote` is the text it's about as last seen, `original_quote` as it was at first. `?resolved=false` gives only the open ones, `true` the resolved. |
+| `POST /pages/<id>/threads` | `{ quote, prefix?, suffix?, position?, body }`. `quote` is a piece of the page's text as it reads, without the Markdown. |
+| `PUT /pages/<id>/anchors` | `{ version, anchors: [{ thread_id, quote, prefix, suffix, position }] }`: where the texts are in that version. `409` when it isn't the latest. |
+| `POST /threads/<id>/comments` | `{ body }`: a reply, in plain text. `409` when the thread is resolved. |
+| `POST /threads/<id>/resolve`, `…/reopen` | |
+| `PATCH /comments/<id>`, `DELETE /comments/<id>` | `{ body }`. Only one's own (`403`). A thread goes with its last comment. |
 | `GET /search?q=<query>&limit=<n>` | The best passages, 10 by default and at most 50, up to 3 of a page: `{ results: [{ page_id, title, heading, path, snippet, link }], by_meaning, problem }`. `heading` is `null` for a page's start, `link` is `#/page/<id>?at=<heading>`, and `problem` says why it wasn't searched by meaning though a model is chosen. |
 | `GET /search/settings` | The models on offer (`providers`), the one chosen (`model`), and how far its indexing is (`done` of `total` passages). While `replacing`, search still uses the index from before, with the model `until_then`. |
 | `PUT /search/settings` | `{ model: { provider, id } }`, or `{ model: null }` to search only by words. |
 | `POST /files?filename=<name>` | The file as the raw body, with its `Content-Type`. At most 200 MB. |
 | `GET /files/<id>` | |
-| `GET /events/stream` | Server-sent events: `event` with `{ page_id, kind, version, by }` for each change. |
+| `GET /events/stream` | Server-sent events: `event` with `{ page_id, kind, version, by }` for each change. The kind is a version's, or `comment` for the page's comments. |
 
 - `PATCH` answers `409` with the page as it is now in `current` when `version` isn't the latest.
 - Each `old_text` must be in the page exactly once. Replacements are made one after the other, all of

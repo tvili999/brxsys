@@ -1,0 +1,329 @@
+/* Comments on a page's text: the marks on it, and the threads beside it. */
+
+.wk-commented {
+  background: color-mix(in srgb, var(--bx-peach-soft) 55%, transparent);
+  box-shadow: inset 0 -2px color-mix(in srgb, var(--bx-peach) 35%, transparent);
+  cursor: pointer;
+}
+
+.wk-commented--active {
+  background: var(--bx-peach-soft);
+  box-shadow: inset 0 -2px var(--bx-peach);
+}
+
+.wk-image.wk-commented {
+  border-radius: 12px;
+  outline: 2px solid color-mix(in srgb, var(--bx-peach) 50%, transparent);
+}
+
+.wk-comment-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--bx-accent-text);
+  font: inherit;
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wk-comment-button:hover {
+  background: var(--bx-accent-soft);
+}
+
+.wk-comment-button .lucide {
+  width: 15px;
+  height: 15px;
+}
+
+.wk-body {
+  position: relative;
+  flex: none;
+}
+
+/* Room beside the text, which is only taken from it where the page has none to spare. */
+.wk-body--threads {
+  padding-right: 316px;
+}
+
+.wk-threads {
+  position: absolute;
+  top: 0;
+  right: 24px;
+  width: 292px;
+}
+
+.wk-threads .wk-thread {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+}
+
+.wk-thread {
+  box-sizing: border-box;
+  padding: 13px 14px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  color: var(--bx-text);
+  font-size: var(--bx-text-body);
+  line-height: 20px;
+}
+
+.wk-thread[tabindex] {
+  cursor: pointer;
+}
+
+.wk-thread[tabindex]:hover {
+  background: var(--bx-surface-2);
+}
+
+.wk-thread--active,
+.wk-thread--active[tabindex]:hover {
+  border-color: var(--bx-line);
+  background: var(--bx-surface);
+  box-shadow: var(--bx-shadow);
+  cursor: auto;
+}
+
+.wk-threads .wk-thread--active {
+  z-index: 1;
+}
+
+.wk-thread ol {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wk-comment-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.wk-comment-who {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wk-comment-header time {
+  flex: none;
+  color: var(--bx-text-2);
+  font-size: 12px;
+}
+
+.wk-comment-header .menu {
+  margin: -4px -6px -4px auto;
+}
+
+.wk-comment-header .wk-menu-button {
+  width: 30px;
+  height: 30px;
+}
+
+.wk-comment > .wk-session {
+  width: fit-content;
+  max-width: calc(100% - 32px);
+  margin-left: 32px;
+}
+
+.wk-comment-body {
+  margin: 5px 0 0 32px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.wk-thread[tabindex]:not(.wk-thread--active) .wk-comment-body {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+}
+
+.wk-comment-body small,
+.wk-comment-more {
+  color: var(--bx-text-2);
+  font-size: 12px;
+}
+
+.wk-comment-more {
+  margin-left: 32px;
+}
+
+.wk-comment-form {
+  margin-top: 13px;
+}
+
+.wk-comment-form:first-child {
+  margin-top: 0;
+}
+
+.wk-comment > .wk-comment-form {
+  margin-top: 6px;
+}
+
+.wk-comment-form textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  max-height: min(240px, 40dvh);
+  padding: 9px 12px;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 12px;
+  background: var(--bx-surface-2);
+  color: var(--bx-text);
+  font: inherit;
+  resize: none;
+}
+
+.wk-comment-form textarea::placeholder {
+  color: var(--bx-text-2);
+}
+
+.wk-comment-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.wk-resolve {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 7px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--bx-accent-text);
+  font: inherit;
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wk-resolve:hover {
+  text-decoration: underline;
+}
+
+.wk-resolve .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.wk-quote {
+  display: -webkit-box;
+  margin: 0 0 12px;
+  padding-left: 10px;
+  overflow: hidden;
+  border-left: 3px solid var(--bx-peach);
+  color: var(--bx-text-2);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.wk-lost h2 {
+  margin: 34px 0 8px;
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.wk-lost .wk-thread {
+  margin: 0 -14px;
+}
+
+/* A thread over the page, and the resolved ones. */
+.wk-sheet .bx-modal-heading {
+  flex: 1;
+}
+
+.wk-sheet-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wk-sheet .wk-thread {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.wk-sheet .wk-thread + .wk-thread {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--bx-line);
+  border-radius: 0;
+}
+
+.wk-resolved {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  color: var(--bx-text-2);
+  font-size: 12px;
+}
+
+.wk-resolved > .bx-button {
+  flex: none;
+}
+
+/* Between the threads and the text there's enough room without the text's own. */
+@media (width < 1440px) {
+  .wk-body--threads > .wk-doc {
+    padding-right: 24px;
+  }
+}
+
+@media (pointer: coarse) {
+  .wk-comment-button {
+    height: 42px;
+  }
+
+  .wk-comment-header .wk-menu-button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .wk-resolve {
+    min-height: 40px;
+  }
+}
+
+/* iOS zooms in on a focused field under 16px. */
+@media (width < 640px), (pointer: coarse) {
+  .wk-comment-form textarea {
+    font-size: 16px;
+  }
+}
+
+@media (width < 640px) {
+  .wk-comment-button {
+    padding: 0 9px;
+  }
+
+  .wk-comment-button span {
+    display: none;
+  }
+}

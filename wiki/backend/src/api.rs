@@ -4,7 +4,7 @@
 use axum::{Json, Router, extract::DefaultBodyLimit, routing::get};
 use serde::Serialize;
 
-use crate::{AppState, error::ApiError, events, files, pages, search, versions};
+use crate::{AppState, comments, error::ApiError, events, files, pages, search, versions};
 
 /// The largest JSON body: enough for the longest page, escaped.
 const MAX_BODY: usize = 16 * 1024 * 1024;
@@ -14,6 +14,7 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .merge(pages::router())
         .merge(versions::router())
+        .merge(comments::router())
         .merge(files::router())
         .merge(search::router())
         .merge(events::router())

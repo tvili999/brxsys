@@ -180,6 +180,7 @@ async fn a_change_needs_a_user_and_reading_a_caller() {
     for path in [
         "/tree",
         &page,
+        &format!("{page}/threads"),
         "/deleted",
         "/events/stream",
         "/search?q=x",
@@ -201,6 +202,16 @@ async fn a_change_needs_a_user_and_reading_a_caller() {
         (Method::POST, format!("{page}/move"), json!({ "index": 0 })),
         (Method::DELETE, page.clone(), Value::Null),
         (Method::POST, format!("{page}/restore"), Value::Null),
+        (
+            Method::POST,
+            format!("{page}/threads"),
+            json!({ "quote": "x", "body": "x" }),
+        ),
+        (
+            Method::PUT,
+            format!("{page}/anchors"),
+            json!({ "version": 1, "anchors": [] }),
+        ),
         (
             Method::POST,
             "/files?filename=a.txt".to_owned(),
@@ -1122,4 +1133,195 @@ async fn a_summary_doesnt_describe_the_saves_before_it() {
         api.versions(id).await,
         ["edit: Only b", "edit: Edited the text", "create: Created the page"]
     );
+}
+
+/// Alice's thread on a page's text: its id.
+async fn thread(api: &Api, page: i64, quote: &str, body: &str) -> i64 {
+    let new = json!({ "quote": quote, "prefix": "The ", "suffix": " end", "position": 4, "body": body });
+    api.ok(ALICE, Method::POST, &format!("/pages/{page}/threads"), new)
+        .await["id"]
+        .as_i64()
+        .unwrap()
+}
+
+fn bodies(thread: &Value) -> Vec<&str> {
+    let comments = thread["comments"].as_array().unwrap();
+    comments.iter().map(|c| c["body"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn threads_are_started_answered_resolved_and_reopened() {
+    let api = Api::new().await;
+    let page = api.page("Home", None).await;
+    let first = thread(&api, page, "one", " Why?\n").await;
+    let second = thread(&api, page, "two", "Really?").await;
+    let threads = format!("/pages/{page}/threads");
+
+    let reply = json!({ "body": "Fixed" });
+    let path = format!("/threads/{first}/comments");
+    let answered = api.ok(SESSION, Method::POST, &path, reply.clone()).await;
+    assert_eq!(bodies(&answered), ["Why?", "Fixed"]);
+    let by_session = &answered["comments"][1];
+    assert_eq!(by_session["username"], "alice");
+    assert_eq!(by_session["package"], "agent");
+    assert_eq!(by_session["session_id"], 7);
+    assert_eq!(answered["comments"][0]["package"], Value::Null);
+
+    let resolve = format!("/threads/{first}/resolve");
+    let resolved = api.ok(SESSION, Method::POST, &resolve, Value::Null).await;
+    assert_eq!(resolved["resolved_by"], "alice");
+    assert_eq!(resolved["resolved_session"], 7);
+    // Who did it first stays.
+    let again = api.ok(BOB, Method::POST, &resolve, Value::Null).await;
+    assert_eq!(again["resolved_at"], resolved["resolved_at"]);
+    assert_eq!(again["resolved_by"], "alice");
+    let (status, _) = api.call(BOB, Method::POST, &path, reply).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let ids = async |query: &str| -> Vec<i64> {
+        let list = api.get(&format!("{threads}{query}")).await;
+        let list = list.as_array().unwrap();
+        list.iter().map(|t| t["id"].as_i64().unwrap()).collect()
+    };
+    assert_eq!(ids("").await, [first, second]);
+    assert_eq!(ids("?resolved=true").await, [first]);
+    assert_eq!(ids("?resolved=false").await, [second]);
+
+    let path = format!("/threads/{first}/reopen");
+    let open = api.ok(BOB, Method::POST, &path, Value::Null).await;
+    assert_eq!(open["resolved_at"], Value::Null);
+    assert_eq!(open["resolved_by"], Value::Null);
+    assert_eq!(bodies(&open), ["Why?", "Fixed"]);
+    assert_eq!(ids("?resolved=false").await, [first, second]);
+}
+
+#[tokio::test]
+async fn only_who_wrote_a_comment_changes_it() {
+    let api = Api::new().await;
+    let page = api.page("Home", None).await;
+    let id = thread(&api, page, "one", "mine").await;
+    let path = format!("/threads/{id}/comments");
+    let answered = api
+        .ok(SESSION, Method::POST, &path, json!({ "body": "the agent's" }))
+        .await;
+    let of = |index: usize| format!("/comments/{}", answered["comments"][index]["id"]);
+    let (mine, agents) = (of(0), of(1));
+    let new = json!({ "body": "changed" });
+    for (who, path) in [(BOB, &mine), (SESSION, &mine), (BOB, &agents), (ALICE, &agents)] {
+        let (status, _) = api.call(who, Method::PATCH, path, new.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    for (who, path) in [(BOB, &mine), (SESSION, &mine), (BOB, &agents)] {
+        let (status, _) = api.call(who, Method::DELETE, path, Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    let same = api.ok(ALICE, Method::PATCH, &mine, json!({ "body": "mine" })).await;
+    assert_eq!(same["comments"][0]["edited_at"], Value::Null);
+    let edited = api.ok(ALICE, Method::PATCH, &mine, new.clone()).await;
+    assert_eq!(bodies(&edited), ["changed", "the agent's"]);
+    assert!(edited["comments"][0]["edited_at"].is_string());
+    api.ok(SESSION, Method::PATCH, &agents, new).await;
+
+    // What the agent wrote for alice is hers to delete, and the thread goes with its last comment.
+    api.ok(ALICE, Method::DELETE, &mine, Value::Null).await;
+    let threads = api.get(&format!("/pages/{page}/threads")).await;
+    assert_eq!(bodies(&threads[0]), ["changed"]);
+    api.ok(ALICE, Method::DELETE, &agents, Value::Null).await;
+    assert_eq!(api.get(&format!("/pages/{page}/threads")).await, json!([]));
+    let (status, _) = api.call(ALICE, Method::DELETE, &agents, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_thread_follows_its_text_and_remembers_the_first() {
+    let api = Api::new().await;
+    let page = api.page("Home", None).await;
+    let id = thread(&api, page, "one", "a").await;
+    let other = api.page("Other", None).await;
+    let elsewhere = thread(&api, other, "one", "b").await;
+    let anchor = |thread: i64, quote: &str| {
+        json!({ "thread_id": thread, "quote": quote, "prefix": "", "suffix": ".", "position": 9 })
+    };
+    let anchors = format!("/pages/{page}/anchors");
+
+    // One that's gone and one of another page change nothing.
+    let all = [anchor(id, "one and a half"), anchor(999, "x"), anchor(elsewhere, "x")];
+    let body = json!({ "version": 1, "anchors": all });
+    api.ok(BOB, Method::PUT, &anchors, body).await;
+    let threads = api.get(&format!("/pages/{page}/threads")).await;
+    assert_eq!(threads[0]["quote"], "one and a half");
+    assert_eq!(threads[0]["position"], 9);
+    assert_eq!(threads[0]["original_quote"], "one");
+    assert_eq!(threads[0]["original_prefix"], "The ");
+    let threads = api.get(&format!("/pages/{other}/threads")).await;
+    assert_eq!(threads[0]["quote"], "one");
+
+    // Found in a text that isn't the page's any more.
+    api.edit(ALICE, page, json!({ "version": 1, "content": "x" })).await;
+    let stale = json!({ "version": 1, "anchors": [anchor(id, "y")] });
+    let (status, _) = api.call(ALICE, Method::PUT, &anchors, stale).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let empty = json!({ "version": 2, "anchors": [anchor(id, " ")] });
+    let (status, _) = api.call(ALICE, Method::PUT, &anchors, empty).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn comments_leave_the_page_alone() {
+    let api = Api::new().await;
+    let page = api.page("Home", None).await;
+    let path = format!("/pages/{page}");
+    let before = api.get(&path).await;
+    let mut changes = api.state.events.subscribe();
+    let id = thread(&api, page, "one", "zebra").await;
+    let event = changes.try_recv().unwrap();
+    assert_eq!((event.page_id, event.kind, event.version), (page, "comment", 1));
+    let resolve = format!("/threads/{id}/resolve");
+    api.ok(ALICE, Method::POST, &resolve, Value::Null).await;
+    assert_eq!(api.get(&path).await, before);
+    assert_eq!(api.versions(page).await, ["create: Created the page"]);
+
+    // They're hidden with a deleted page, and come back with it.
+    api.ok(ALICE, Method::DELETE, &path, Value::Null).await;
+    let threads = format!("{path}/threads");
+    for (method, path) in [(Method::GET, &threads), (Method::POST, &resolve)] {
+        let (status, _) = api.call(ALICE, method, path, Value::Null).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    api.ok(ALICE, Method::POST, &format!("{path}/restore"), Value::Null).await;
+    assert_eq!(bodies(&api.get(&threads).await[0]), ["zebra"]);
+}
+
+#[tokio::test]
+async fn refuses_comments_that_cant_be() {
+    let api = Api::new().await;
+    let page = api.page("Home", None).await;
+    let id = thread(&api, page, "one", "a").await;
+    let threads = format!("/pages/{page}/threads");
+    let long = |max: usize| "é".repeat(max + 1);
+    for body in [
+        json!({ "quote": "one", "body": " \n" }),
+        json!({ "quote": " ", "body": "a" }),
+        json!({ "quote": "one" }),
+        json!({ "quote": "one", "body": "a\u{0}b" }),
+        json!({ "quote": "one", "body": long(10_000) }),
+        json!({ "quote": long(20_000), "body": "a" }),
+        json!({ "quote": "one", "body": "a", "prefix": long(200) }),
+        json!({ "quote": "one", "body": "a", "position": -1 }),
+    ] {
+        let (status, _) = api.call(ALICE, Method::POST, &threads, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let reply = format!("/threads/{id}/comments");
+    let (status, _) = api.call(ALICE, Method::POST, &reply, json!({ "body": "" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for (method, path) in [
+        (Method::GET, "/pages/99/threads"),
+        (Method::POST, "/threads/99/resolve"),
+        (Method::DELETE, "/comments/99"),
+    ] {
+        let (status, _) = api.call(ALICE, method, path, Value::Null).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
 }

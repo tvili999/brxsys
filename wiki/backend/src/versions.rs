@@ -10,7 +10,7 @@ use sqlx::{FromRow, Sqlite, SqliteConnection, Transaction};
 use crate::{
     AppState,
     error::{ApiError, Path, Query},
-    events::Event,
+    events::{COMMENT, Event},
     user::{Author, Reader},
 };
 
@@ -297,6 +297,21 @@ impl Change {
             version,
             by: self.author.name.clone(),
         });
+    }
+
+    /// Tells who watches of a change of a page's comments, which leaves no version.
+    pub async fn commented(&mut self, page_id: i64) -> Result<(), ApiError> {
+        let version = sqlx::query_scalar("SELECT version FROM pages WHERE id = ?")
+            .bind(page_id)
+            .fetch_one(&mut *self.tx)
+            .await?;
+        self.events.push(Event {
+            page_id,
+            kind: COMMENT,
+            version,
+            by: self.author.name.clone(),
+        });
+        Ok(())
     }
 
     pub async fn commit(self, state: &AppState) -> Result<(), ApiError> {
