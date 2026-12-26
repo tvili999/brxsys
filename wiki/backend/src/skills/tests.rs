@@ -32,7 +32,7 @@ async fn send(app: &Router, method: Method, path: &str, body: Option<Value>) -> 
 }
 
 /// A wiki with what the skills' examples are about: page 41 at version 7 with a text to replace,
-/// page 12 to put things under, and page 52, deleted.
+/// page 12 to put things under, and page 52, deleted. Page 41 has threads 1 to 3.
 async fn wiki(dir: &tempfile::TempDir) -> Router {
     let state = AppState {
         db: crate::db::open(&dir.path().join("wiki.db")).await.unwrap(),
@@ -55,6 +55,10 @@ async fn wiki(dir: &tempfile::TempDir) -> Router {
         ok(Method::PATCH, "/api/pages/41", Some(edit)).await;
     }
     ok(Method::DELETE, "/api/pages/52", None).await;
+    for number in 1..=3 {
+        let thread = json!({ "quote": "recreate the container", "body": format!("Why {number}?") });
+        ok(Method::POST, "/api/pages/41/threads", Some(thread)).await;
+    }
     app
 }
 

@@ -1,3 +1,4 @@
+import type { Anchor } from './comments/anchor'
 import { session } from './session'
 
 /** A page as the tree has it. */
@@ -109,7 +110,36 @@ export type SearchSettings = {
 
 export type StoredFile = { id: number; filename: string; content_type: string; size: number }
 
-/** Who changed which page, as the live stream tells it. */
+/** A comment on a page's text. It's plain text. */
+export type Comment = {
+  id: number
+  body: string
+  user_id: number
+  username: string
+  /** The package that acted for the user, and its session. */
+  package: string | null
+  session_id: number | null
+  created_at: string
+  edited_at: string | null
+}
+
+/** Comments on a piece of a page's text (see comments/anchor.ts). */
+export type Thread = Anchor & {
+  id: number
+  page_id: number
+  original_quote: string
+  original_prefix: string
+  original_suffix: string
+  created_at: string
+  /** Null while it's open. */
+  resolved_at: string | null
+  resolved_by: string | null
+  resolved_package: string | null
+  resolved_session: number | null
+  comments: Comment[]
+}
+
+/** Who changed which page, as the live stream tells it. The kind is a version's, or `comment`. */
 export type PageEvent = { page_id: number; kind: string; version: number; by: string }
 
 /** A call the backend refused. */
@@ -156,6 +186,15 @@ export const api = {
   /** Goes back to before a change. `stays` says why the page couldn't go back to its old place. */
   revert: (id: number, before: number, version: number) =>
     send<Page & { stays: string | null }>('POST', `pages/${id}/revert`, { before, version }),
+  threads: (id: number) => request<Thread[]>(`pages/${id}/threads`),
+  startThread: (id: number, anchor: Anchor, body: string) => send<Thread>('POST', `pages/${id}/threads`, { ...anchor, body }),
+  /** Where threads' texts are in a version of the page. Refused when it isn't the latest. */
+  follow: (id: number, version: number, anchors: (Anchor & { thread_id: number })[]) => send<void>('PUT', `pages/${id}/anchors`, { version, anchors }),
+  reply: (thread: number, body: string) => send<Thread>('POST', `threads/${thread}/comments`, { body }),
+  resolve: (thread: number) => send<Thread>('POST', `threads/${thread}/resolve`),
+  reopen: (thread: number) => send<Thread>('POST', `threads/${thread}/reopen`),
+  editComment: (id: number, body: string) => send<Thread>('PATCH', `comments/${id}`, { body }),
+  deleteComment: (id: number) => send<void>('DELETE', `comments/${id}`),
   deleted: () => request<DeletedPage[]>('deleted'),
   search: (query: string, signal: AbortSignal) => request<Found>(`search?q=${encodeURIComponent(query)}&limit=20`, { signal }),
   searchSettings: () => request<SearchSettings>('search/settings'),

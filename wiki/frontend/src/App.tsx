@@ -2,6 +2,7 @@ import { Banner, Button, EmptyState, IconButton, useBackToClose, useToast } from
 import { BookOpen, LockKeyhole, PanelLeft, Plus } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, watch } from './api'
+import { commentsChanged } from './comments/threads'
 import { DeletedPages } from './DeletedPages'
 import { anyUnsaved, flushDrafts, getDraft, getStuck, openDraft, refreshUnsaved, resumeDrafts, subscribeStuck } from './drafts'
 import { isSearchKey } from './keys'
@@ -148,6 +149,9 @@ export default function App() {
       if (id !== null && getDraft(id)) openDraft(id).catch(() => {})
     }
     void watch((event) => {
+      // Not a change of the page itself.
+      if (event?.kind === 'comment') return commentsChanged(event.page_id)
+      if (event === null || event.kind === 'restore') commentsChanged(null)
       void loadTree()
       if (event === null) {
         refresh(currentRef.current)

@@ -1,5 +1,5 @@
 //! Live updates: which page changed, sent to every open wiki page once the change is committed.
-//! What changed is in the page's versions; nothing is kept here.
+//! What changed is in the page's versions, or its comments; nothing is kept here.
 
 use std::{convert::Infallible, time::Duration};
 
@@ -15,12 +15,15 @@ use tokio::sync::broadcast::{self, error::RecvError};
 
 use crate::{AppState, user::Reader};
 
+/// The kind of a change of a page's comments, not of the page.
+pub const COMMENT: &str = "comment";
+
 #[derive(Serialize, Debug, Clone)]
 pub struct Event {
     pub page_id: i64,
-    /// The version's kind, e.g. `edit`.
+    /// The version's kind, e.g. `edit`, or [`COMMENT`].
     pub kind: &'static str,
-    /// The page's version after it.
+    /// The page's version after it. A comment doesn't change it.
     pub version: i64,
     pub by: String,
 }

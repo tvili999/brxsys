@@ -178,7 +178,7 @@ async fn load(conn: &mut SqliteConnection, id: i64) -> Result<Page, ApiError> {
 }
 
 /// The pages a page is under, from the top. An error if it doesn't exist, or was deleted.
-async fn path(conn: &mut SqliteConnection, id: i64) -> Result<Vec<PageRef>, ApiError> {
+pub async fn path(conn: &mut SqliteConnection, id: i64) -> Result<Vec<PageRef>, ApiError> {
     let chain: Vec<(i64, String, bool)> = sqlx::query_as(
         "WITH RECURSIVE up (id, parent_id, title, deleted, distance) AS (
              SELECT id, parent_id, title, deleted_at IS NOT NULL, 0 FROM pages WHERE id = ?
