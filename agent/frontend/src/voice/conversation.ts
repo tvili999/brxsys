@@ -9,6 +9,7 @@ import {
   type Recognizer,
   type RecognizerEvents,
 } from './recognition'
+import { Speaker } from './speaker'
 import { addEvent, addText, EMPTY, isDue, type VoiceState } from './state'
 
 /** How long nothing more is said (or typed in the draft) before the turn is over, in ms. */
@@ -18,6 +19,8 @@ const EDIT_SAVE_MS = 500
 /** The wait before trying again what the connection failed, in ms: doubled each time. */
 const RETRY_MIN_MS = 1_000
 const RETRY_MAX_MS = 15_000
+
+const since = (at: number) => Math.max(0, Math.round(Date.now() - at))
 
 /** What the panel shows. */
 export type VoiceView = {
@@ -50,6 +53,14 @@ export type VoiceView = {
   complete: boolean
   /** Why the events before weren't loaded. */
   historyError: string | null
+  /** The answers are read aloud. Undefined until it's known. */
+  speak: boolean | undefined
+  /** An answer is read now, and it doesn't listen meanwhile. */
+  speaking: boolean
+  /** Why the last one wasn't read. */
+  speechProblem: string | null
+  /** The user wears headphones: it can listen while it speaks. */
+  headphones: boolean
   /** How the phrase that's being said now is heard. */
   hearing: Hearing | null
   /** How far the clock the events have their times from is ahead of this one, in ms. */
@@ -96,6 +107,10 @@ export class VoiceConversation {
     events: [],
     complete: false,
     historyError: null,
+    speak: undefined,
+    speaking: false,
+    speechProblem: null,
+    headphones: false,
     hearing: null,
     skew: 0,
   }
@@ -119,6 +134,31 @@ export class VoiceConversation {
   /** What the draft is sent with, and who hears that it was, when the user says to send it. */
   private model: ModelChoice
   private onSent: (sent: Sent) => void = () => {}
+  /** The phrases said here, by their keys: only what answers those is read aloud. Another page of the
+   * session's, maybe on another device in the room, reads its own. */
+  private readonly said = new Set<string>()
+
+  private readonly speaker = new Speaker({
+    onHush: async () => {
+      // Whether it's its own voice or the user's can't be told on loudspeakers: browsers' echo
+      // cancellation is no help for their own recognizer, nor for their own voices.
+      if (this.view.headphones) return
+      this.set({ speaking: true })
+      await this.recognizer?.pause()
+    },
+    onQuiet: () => {
+      if (!this.view.speaking) return
+      this.set({ speaking: false })
+      if (!this.closed) this.recognizer?.start(this.language)
+    },
+    onStart: ({ at, ...start }) =>
+      this.enqueue(() => api.voice.speaking(this.session, { ...start, waited: since(at) })),
+    onEnd: ({ at, key, ...end }) =>
+      this.enqueue(() => api.voice.speakingEnded(this.session, key, { ...end, waited: since(at) })),
+    onProblem: (speechProblem) => {
+      if (speechProblem !== this.view.speechProblem) this.set({ speechProblem })
+    },
+  })
 
   constructor(session: number, model: ModelChoice) {
     this.session = session
@@ -148,6 +188,44 @@ export class VoiceConversation {
     void this.follow(this.stream.signal)
     window.addEventListener('pagehide', this.onPageHide)
     window.addEventListener('online', this.onOnline)
+    // Taken off or unplugged, it may go on in the loudspeakers.
+    navigator.mediaDevices?.addEventListener('devicechange', this.onDevices)
+    if (this.view.speak) this.speaker.unlock()
+  }
+
+  /** Reads the answers aloud from now on, or falls silent at once. */
+  setSpeak(speak: boolean) {
+    this.set({ speak, speechProblem: null })
+    if (!speak) return this.speaker.cut('off')
+    if (this.closed) return
+    this.speaker.unlock()
+    this.readReply()
+  }
+
+  /** With headphones on it listens while it speaks, so the user can talk over it. */
+  setHeadphones(headphones: boolean) {
+    if (!headphones && this.view.headphones) this.speaker.cut('headphones')
+    this.set({ headphones })
+    if (!headphones || !this.view.speaking) return
+    this.set({ speaking: false })
+    if (!this.closed) this.recognizer?.start(this.language)
+  }
+
+  private onDevices = () => this.setHeadphones(false)
+
+  /** Falls silent, to listen to the user. */
+  interrupt() {
+    this.speaker.cut('click')
+  }
+
+  /** Reads the answer that's being written, if it's to something that was said here. */
+  private readReply() {
+    const { heard, calls } = this.view.state
+    const { reply } = calls
+    const phrase = heard.find(({ id }) => id === reply?.through)
+    if (!this.view.speak || this.closed || !reply || !phrase || !this.said.has(phrase.key)) return
+    this.speaker.begin(reply.id, this.language)
+    this.speaker.write(reply.id, reply.text, false)
   }
 
   /** What to send with, and whom to tell, from now on. */
@@ -160,6 +238,8 @@ export class VoiceConversation {
   listen(language: Language) {
     if (this.closed) return
     this.language = language
+    // It goes on in it once it's quiet.
+    if (this.recognizer && this.view.speaking) return
     if (this.recognizer) this.recognizer.start(language)
     else void this.choose()
   }
@@ -177,8 +257,8 @@ export class VoiceConversation {
       this.recognizer = chosen?.ready
         ? new ProviderRecognizer(this.heard, chosen.ready)
         : new BrowserRecognizer(this.heard)
-      // Closed meanwhile, it waits to be opened again.
-      if (!this.closed) this.recognizer.start(this.language)
+      // Closed meanwhile, it waits to be opened again; and while it speaks, until it's quiet.
+      if (!this.closed && !this.view.speaking) this.recognizer.start(this.language)
     } catch (err) {
       this.fail('setting', err instanceof Error ? err.message : String(err))
     } finally {
@@ -196,6 +276,9 @@ export class VoiceConversation {
     this.closed = true
     const { stream } = this
     window.clearTimeout(this.turnTimer)
+    navigator.mediaDevices?.removeEventListener('devicechange', this.onDevices)
+    this.speaker.close()
+    this.set({ speaking: false })
     // Nobody would see it to stop it.
     this.stopAction('left')
     await this.recognizer?.stop()
@@ -239,6 +322,7 @@ export class VoiceConversation {
   send() {
     if (this.view.sending) return
     const { model, onSent } = this
+    this.speaker.cut('sent')
     this.saveEdit()
     this.set({ sending: true, error: null })
     let again = false
@@ -290,12 +374,17 @@ export class VoiceConversation {
     // One that knows the times only tells of its text after a pause, but that the user goes on at once:
     // what runs, and above all a draft about to be sent, mustn't wait for the text.
     if (at !== undefined) this.activity('speech')
+    // One that doesn't may take a noise for speech: that only matters to what's heard now.
+    if (speaking && (at !== undefined || this.speaker.audible)) this.speaker.cut('speech')
     // Its end may come after the final text: that's no new phrase.
     if (speaking || hearing) this.set({ hearing: hearSpeech(hearing, speaking, at ?? Date.now()) })
   }
 
   private onInterim(interim: string) {
-    if (interim) this.activity('speech')
+    if (interim) {
+      this.activity('speech')
+      this.speaker.cut('speech')
+    }
     this.set(interim ? { interim, hearing: hearInterim(this.view.hearing, interim, Date.now()) } : { interim })
   }
 
@@ -308,7 +397,9 @@ export class VoiceConversation {
     if (!text) return this.set({ hearing: next })
     // With its times known, the quiet counts from when the user stopped, not from the text.
     this.activity('speech', times ? this.lastActivity : undefined)
+    this.speaker.cut('speech')
     const phrase = { key: hearing.key, text, language, hearing, at }
+    this.said.add(phrase.key)
     this.set({ unsent: [...this.view.unsent, phrase], hearing: next })
     this.enqueue(
       () => this.sendPhrase(phrase),
@@ -424,6 +515,8 @@ export class VoiceConversation {
   /** The page goes away: what's still in it is sent without waiting for an answer. */
   private onPageHide = () => {
     this.recognizer?.abort()
+    // The browser's voice would go on without the page.
+    this.speaker.cut('left')
     this.stopAction('left')
     this.saveEdit()
     // The queue may never get to them. A phrase that did get there is kept once.
@@ -444,7 +537,7 @@ export class VoiceConversation {
           if (event.type === 'ready') {
             this.set({ ready: true, offline: false, skew: Date.parse(event.now) - Date.now() })
           }
-          else if (event.type === 'text') this.set({ state: addText(this.view.state, event.call, event.text, event.whole) })
+          else if (event.type === 'text') this.onText(event.call, event.text, event.whole)
           else this.onEvent(event)
         }
       } catch (err) {
@@ -458,6 +551,12 @@ export class VoiceConversation {
       await this.pause(wait)
       wait = Math.min(wait * 2, RETRY_MAX_MS)
     }
+  }
+
+  private onText(call: number, text: string, whole: boolean) {
+    this.set({ state: addText(this.view.state, call, text, whole) })
+    const { reply } = this.view.state.calls
+    if (reply?.id === call) this.speaker.write(call, reply.text, false)
   }
 
   private onEvent(event: VoiceEvent) {
@@ -475,7 +574,32 @@ export class VoiceConversation {
       this.turnAsked = false
     }
     this.set(changes)
+    this.readAlong(event)
     // Sent just now by what the user said: no answer tells the page, as it does for Send.
     if (event.kind === 'sent' && event.action !== undefined && this.view.ready && !sending) this.onSent(null)
+  }
+
+  /** What an event means for the answer that's read. */
+  private readAlong(event: VoiceEvent) {
+    switch (event.kind) {
+      case 'call_started':
+        if (event.purpose === 'reply') this.readReply()
+        break
+      case 'call_finished':
+        if (event.purpose === 'reply') this.speaker.write(event.call, event.text, true)
+        break
+      case 'call_cancelled':
+      case 'call_failed':
+        if (event.purpose === 'reply') this.speaker.cut('cancelled')
+        break
+      // The user talks, maybe to another page.
+      case 'heard':
+        this.speaker.cut('speech')
+        break
+      // They have to be heard, to stop it by talking.
+      case 'action_started':
+      case 'sent':
+        this.speaker.cut('sent')
+    }
   }
 }

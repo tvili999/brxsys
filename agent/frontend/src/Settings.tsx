@@ -10,6 +10,9 @@ import {
   type RecognizerProvider,
   type Settings,
   type Sounds,
+  type VoiceChoice,
+  type VoicePreferences,
+  type VoiceProvider,
 } from './api'
 import { EFFORT_LABELS, offered, sameChoice } from './chat/models'
 import {
@@ -25,6 +28,9 @@ import {
 import { CUSTOM, SOUND_SETS } from './chat/soundSets'
 import { RoutesCard } from './Routes'
 import { session } from './session'
+import type { Language } from './voice/recognition'
+import { LANGUAGE_NAMES } from './voice/sentences'
+import { browserVoice } from './voice/sound'
 
 /** The settings that are whole numbers, each a field of a limits form. */
 type Limit = Exclude<keyof Settings, 'default_model' | 'voice_model' | 'speech_to_text'>
@@ -55,6 +61,9 @@ const VOICE_MODEL_DESCRIPTION =
 
 const SPEECH_DESCRIPTION =
   "What turns speech into text in the voice panel, for everyone. The browser usually sends the audio to its vendor, such as Google, Microsoft or Apple. A provider's model gets it instead when you choose one here, and nothing else does while that isn't there."
+
+const SPOKEN_DESCRIPTION =
+  "The voices that read the voice panel's answers aloud, for you, on every device. Turn it on and off with the speaker button in the panel. Each language has its own voice, and no other one reads while that isn't there. Some of the browser's voices send the text to its vendor."
 
 const SOUNDS_DESCRIPTION =
   "Sounds for when a session's run finishes or waits for your approval. When they play is set for this browser; the sounds you choose are yours on every device."
@@ -108,7 +117,7 @@ function parse(draft: string, { fallback, max = Number.MAX_SAFE_INTEGER }: Spec)
 }
 
 /** The settings page the system shows in the agent's settings (`/settings`): the default model, the
- * voice panel's and its speech recognition, the subagent limits, how long temporary sessions are kept, and the sounds. */
+ * voice panel's, its speech recognition and its voices, the subagent limits, how long temporary sessions are kept, and the sounds. */
 export function SettingsPage() {
   const state = useSyncExternalStore(session.subscribe, session.getState)
   const anonymous = state.status === 'anonymous'
@@ -143,6 +152,10 @@ export function SettingsPage() {
       <Card>
         <CardHeader title="Speech to text" description={SPEECH_DESCRIPTION} />
         <SpeechForm />
+      </Card>
+      <Card>
+        <CardHeader title="Spoken answers" description={SPOKEN_DESCRIPTION} />
+        <VoicesForm />
       </Card>
       <Card>
         <CardHeader title="Subagents" description={DESCRIPTION} />
@@ -676,6 +689,150 @@ function SpeechForm() {
       )}
       <div className="settings-actions">
         <Button type="submit" variant="primary" loading={saving} disabled={!changed || saving}>
+          Save
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+const SPOKEN_LANGUAGES: readonly Language[] = ['hu', 'en']
+
+/** What reads the voice panel's answers aloud, in each language: the browser, or a voice of a
+ * text-to-speech provider. A saved one that isn't there now stays selected, with a warning. */
+function VoicesForm() {
+  const toast = useToast()
+  const [loaded, setLoaded] = useState<{ providers: VoiceProvider[]; saved: VoicePreferences['voices'] } | null>(null)
+  const [choice, setChoice] = useState<VoicePreferences['voices']>({ hu: null, en: null })
+  /** The languages this browser has no voice for. */
+  const [silent, setSilent] = useState<readonly Language[]>([])
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let current = true
+    Promise.all([api.voice.voices(), api.voice.preferences()])
+      .then(([providers, { voices: saved }]) => {
+        if (!current) return
+        setLoaded({ providers, saved })
+        setChoice(saved)
+      })
+      .catch((err: unknown) => current && setLoadError(err instanceof Error ? err.message : String(err)))
+    return () => {
+      current = false
+    }
+  }, [attempt])
+  useEffect(() => {
+    let current = true
+    void Promise.all(SPOKEN_LANGUAGES.map(browserVoice)).then((voices) => {
+      if (current) setSilent(SPOKEN_LANGUAGES.filter((_, index) => !voices[index]))
+    })
+    return () => {
+      current = false
+    }
+  }, [])
+
+  if (loadError) {
+    return (
+      <Banner
+        className="settings-banner"
+        title="Couldn't load the settings"
+        actions={
+          <Button
+            onClick={() => {
+              setLoadError(null)
+              setAttempt((n) => n + 1)
+            }}
+          >
+            Try again
+          </Button>
+        }
+      >
+        {loadError}
+      </Banner>
+    )
+  }
+  if (!loaded) return null
+  const { providers, saved } = loaded
+
+  const keyOf = (one: VoiceChoice | null) => (one ? modelKey(one.provider, one.voice) : NONE)
+  const find = (one: VoiceChoice | null) => {
+    const provider = providers.find(({ id }) => id === one?.provider)
+    const voice = provider?.voices.find(({ id }) => id === one?.voice)
+    return provider && voice ? { provider, voice } : null
+  }
+  const changed = SPOKEN_LANGUAGES.filter((language) => keyOf(choice[language]) !== keyOf(saved[language]))
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (changed.length === 0 || saving) return
+    setSaving(true)
+    try {
+      // Only those: one that isn't there now couldn't be saved again.
+      const voices = Object.fromEntries(changed.map((language) => [language, choice[language]]))
+      const { voices: now } = await api.voice.prefer({ voices })
+      setLoaded((current) => current && { ...current, saved: now })
+      setChoice(now)
+      setSaveError(null)
+      toast({ tone: 'green', message: 'Saved' })
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form className="settings-form" noValidate onSubmit={(event) => void submit(event)}>
+      {SPOKEN_LANGUAGES.map((language) => {
+        const name = LANGUAGE_NAMES[language]
+        const chosen = find(choice[language])
+        const before = saved[language]
+        const missing = before && !find(before) ? before : null
+        const hint = chosen
+          ? `From ${chosen.provider.name}.`
+          : missing && keyOf(choice[language]) === keyOf(missing)
+            ? `It isn't there now, so ${name} answers aren't read. It works again once ${missing.provider} has it.`
+            : choice[language] === null && silent.includes(language)
+              ? `This browser has no ${name} voice. Install a text-to-speech provider and download one in its settings, or choose one here.`
+              : undefined
+        const offered = providers
+          .map((provider) => ({ ...provider, voices: provider.voices.filter(({ languages }) => languages.includes(language)) }))
+          .filter(({ voices }) => voices.length > 0)
+        return (
+          <Field key={language} label={name} hint={hint}>
+            <Select
+              aria-label={`${name} voice`}
+              value={keyOf(choice[language])}
+              onChange={({ target: { value } }) => {
+                const [provider, voice] = value === NONE ? [] : (JSON.parse(value) as [string, string])
+                setChoice({ ...choice, [language]: provider && voice ? { provider, voice } : null })
+              }}
+            >
+              <option value={NONE}>The browser's</option>
+              {missing && <option value={keyOf(missing)}>{`${missing.voice} (not there now)`}</option>}
+              {offered.map(({ id, name, dev, voices }) => (
+                <optgroup key={id} label={dev ? `${name} (Dev)` : name}>
+                  {voices.map((voice) => (
+                    <option key={voice.id} value={modelKey(id, voice.id)}>
+                      {voice.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </Select>
+          </Field>
+        )
+      })}
+      {saveError && (
+        <Banner className="settings-banner" title="Couldn't save the settings">
+          {saveError}
+        </Banner>
+      )}
+      <div className="settings-actions">
+        <Button type="submit" variant="primary" loading={saving} disabled={changed.length === 0 || saving}>
           Save
         </Button>
       </div>

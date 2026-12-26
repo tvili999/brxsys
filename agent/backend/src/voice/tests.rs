@@ -596,12 +596,23 @@ async fn refuses_others_and_bad_calls() {
 
     // What each user chose.
     let get = async |user| agent.call("GET", "/voice/preferences", Some(user), None).await.1;
-    assert_eq!(get(1).await, json!({ "language": null, "audio_notice_seen": false }));
-    for change in [json!({ "audio_notice_seen": true }), json!({ "language": "hu" })] {
+    let browser = json!({ "hu": null, "en": null });
+    assert_eq!(
+        get(1).await,
+        json!({ "language": null, "audio_notice_seen": false, "speak": false, "voices": browser })
+    );
+    for change in [
+        json!({ "audio_notice_seen": true }),
+        json!({ "language": "hu" }),
+        json!({ "speak": true }),
+    ] {
         let (code, _) = agent.call("PATCH", "/voice/preferences", Some(1), Some(change)).await;
         assert_eq!(code, StatusCode::OK);
     }
-    assert_eq!(get(1).await, json!({ "language": "hu", "audio_notice_seen": true }));
+    assert_eq!(
+        get(1).await,
+        json!({ "language": "hu", "audio_notice_seen": true, "speak": true, "voices": browser })
+    );
     assert_eq!(get(2).await["language"], Value::Null);
     let bad = json!({ "language": "xx" });
     let (code, _) = agent.call("PATCH", "/voice/preferences", Some(1), Some(bad)).await;
@@ -825,4 +836,48 @@ async fn an_action_ends_once() {
     mark_cut_off(&agent.db).await.unwrap();
     let events = stored(&agent, id).await;
     assert_eq!(end(&events), ("action_cancelled", &json!({ "action": action, "by": "restart" })));
+}
+
+/// Reading an answer aloud, and what cut it off, are events, kept once each.
+#[tokio::test]
+async fn keeps_what_was_spoken() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let start = |call: i64| json!({
+        "key": "s1", "call": call, "language": "hu", "waited": 5,
+        "voice": { "provider": "speaks", "voice": "anna" },
+    });
+    let code = async |what: &str, body: Value| post(&agent, id, what, Some(body)).await.0;
+    say(&agent, id, "say hello").await;
+    let heard = stored(&agent, id).await[0].id;
+    assert_eq!(code("speaking", start(heard)).await, StatusCode::NOT_FOUND, "not a call");
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    let call = events.iter().find(|event| event.kind == "call_started").unwrap().id;
+    let drafted = draft(&agent, id).await;
+
+    let end = json!({ "text": "Hello.", "by": "speech", "waited": 0 });
+    assert_eq!(code("speaking/s1/end", end.clone()).await, StatusCode::NOT_FOUND);
+    for _ in 0..2 {
+        assert_eq!(code("speaking", start(call)).await, StatusCode::NO_CONTENT);
+    }
+    for _ in 0..2 {
+        assert_eq!(code("speaking/s1/end", end.clone()).await, StatusCode::NO_CONTENT);
+    }
+    let bad = json!({ "text": "", "by": "boredom", "waited": 0 });
+    assert!(code("speaking/s1/end", bad).await.is_client_error());
+
+    let spoken = stored(&agent, id).await.split_off(events.len());
+    assert_eq!(kinds(&spoken), ["speaking_started", "speaking_ended"]);
+    let (started, ended) = (spoken[0].json(), spoken[1].json());
+    assert_eq!((&started["call"], &started["voice"]["voice"]), (&json!(call), &json!("anna")));
+    assert_eq!((&ended["speaking"], &ended["by"]), (&json!(spoken[0].id), &json!("speech")));
+    // It changes nothing of the conversation.
+    end_turn(&agent, id).await;
+    assert_eq!(settled(&agent, id).await.len(), events.len() + 2);
+    assert_eq!(draft(&agent, id).await, drafted);
+
+    let path = format!("/sessions/{id}/voice/speaking");
+    let (code, _) = agent.call("POST", &path, Some(2), Some(start(call))).await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "another user's");
 }

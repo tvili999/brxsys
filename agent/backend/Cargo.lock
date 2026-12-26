@@ -205,6 +205,7 @@ dependencies = [
  "brxsys-provider-api",
  "brxsys-stt-provider-api",
  "brxsys-tool-api",
+ "brxsys-tts-provider-api",
  "futures-util",
  "image",
  "jsonschema",
@@ -244,6 +245,13 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "brxsys-tts-provider-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

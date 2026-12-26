@@ -208,6 +208,7 @@ const listening = listen({
   },
   onEnd: (problem) => {}, // once; null when it was stopped, else why it ended
 })
+listening.mute(true) // it hears only silence, e.g. while the page itself speaks, until `mute(false)`
 listening.stop() // the microphone is off at once, and the last phrases still come
 ```
 

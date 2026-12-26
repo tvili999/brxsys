@@ -26,6 +26,7 @@ mod system;
 mod system_api;
 mod tools;
 mod transcripts;
+mod tts;
 mod uis;
 mod user;
 mod voice;
@@ -121,6 +122,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .merge(settings::router())
         .merge(sounds::router())
         .merge(stt::router())
+        .merge(tts::router())
         .merge(uis::router())
         .merge(voice::router())
         .layer(axum::middleware::from_fn_with_state(

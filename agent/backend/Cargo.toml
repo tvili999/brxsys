@@ -9,6 +9,7 @@ base64 = "0.22.1"
 brxsys-provider-api = { path = "../provider-api" }
 brxsys-stt-provider-api = { path = "../../provider-stt/provider-api" }
 brxsys-tool-api = { path = "../tool-api" }
+brxsys-tts-provider-api = { path = "../../provider-tts/provider-api" }
 futures-util = "0.3.34"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 jsonschema = { version = "0.61", default-features = false }
