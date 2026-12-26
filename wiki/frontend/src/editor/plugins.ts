@@ -134,7 +134,7 @@ const states = new Plugin({
 })
 
 /** Links to pages that are gone, and those that are only an address, shown as the page's title. */
-function pageLinks(tree: () => Tree | null): Plugin {
+export function pageLinks(tree: () => Tree | null): Plugin {
   let last: { doc: Node; tree: Tree | null; set: DecorationSet } | null = null
   return new Plugin({
     props: {

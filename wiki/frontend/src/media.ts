@@ -3,6 +3,9 @@ import { useCallback, useSyncExternalStore } from 'react'
 /** The kit's phone breakpoint (see ui-kit's tokens.css). */
 export const PHONE_MEDIA = '(width < 640px)'
 
+/** Under the kit's tablet breakpoint the tree and a page's history are panels over the page (see index.css). */
+export const NARROW_MEDIA = '(width < 960px)'
+
 /** Whether a media query matches, following its changes (a rotation, a resized frame). */
 export function useMedia(query: string) {
   const subscribe = useCallback(

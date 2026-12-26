@@ -1,10 +1,12 @@
-import { Banner, Button, copyText, EmptyState, Modal, useToast } from '@brxsys/ui-kit'
-import { ChevronRight, Ellipsis, FileQuestion, FileText, FolderInput, Link2, Plus, Trash2 } from '@brxsys/ui-kit/icons'
-import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Banner, Button, copyText, EmptyState, IconButton, Modal, useToast } from '@brxsys/ui-kit'
+import { ChevronRight, Ellipsis, FileQuestion, FileText, FolderInput, History, Link2, Plus, Trash2 } from '@brxsys/ui-kit/icons'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { ApiError } from './api'
+import { ChunkBoundary } from './ChunkBoundary'
 import type { DraftState, PageDraft } from './draft'
 import { dropDraft, getDraft, openDraft } from './drafts'
 import type { EditorHandle } from './editor/Editor'
+import { PageHistory } from './history/PageHistory'
 import { pageUrl } from './links'
 import { PHONE_MEDIA, useMedia } from './media'
 import { Menu, MenuItem } from './Menu'
@@ -32,6 +34,8 @@ export function PageView(props: Props) {
   const [draft, setDraft] = useState<PageDraft | null>(() => getDraft(id) ?? null)
   const [error, setError] = useState<{ missing: boolean; message: string } | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [history, setHistory] = useState<'closed' | 'open' | 'left'>('closed')
+  const leaveHistory = useCallback(() => setHistory('left'), [])
 
   useEffect(() => {
     let live = true
@@ -45,7 +49,12 @@ export function PageView(props: Props) {
     }
   }, [id, attempt])
 
-  if (draft) return <LoadedPage {...props} draft={draft} />
+  if (draft && history === 'open') {
+    const { tree, onOpen } = props
+    const crumbs = <Crumbs tree={tree} id={id} title={draft.getState().base.title} onOpen={onOpen} />
+    return <PageHistory id={id} version={tree.get(id)?.version} treeButton={treeButton} crumbs={crumbs} onClose={leaveHistory} />
+  }
+  if (draft) return <LoadedPage {...props} draft={draft} fromHistory={history === 'left'} onHistory={() => setHistory('open')} />
   const retry = () => {
     setError(null)
     setAttempt(attempt + 1)
@@ -68,7 +77,7 @@ const Missing = () => (
     className="wk-message"
     icon={<FileQuestion />}
     title="There's no such page"
-    description="It was deleted, or never existed. Pick another one in the tree."
+    description="It was deleted, or never existed. Pick another one in the tree, or look in the deleted pages below it."
   />
 )
 
@@ -81,7 +90,14 @@ const STATUS: Record<DraftState['status'], string> = {
   deleted: 'Deleted',
 }
 
-function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onDelete, draft }: Props & { draft: PageDraft }) {
+type LoadedProps = Props & {
+  draft: PageDraft
+  /** Shown after the history was closed: the focus goes back to its button. */
+  fromHistory: boolean
+  onHistory: () => void
+}
+
+function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onDelete, draft, fromHistory, onHistory }: LoadedProps) {
   const toast = useToast()
   const { text, status, conflict, problem } = useSyncExternalStore(draft.subscribe, draft.getState)
   const [deleting, setDeleting] = useState(false)
@@ -95,6 +111,7 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
     goOn.current = false
     handle.focus()
   }, [])
+  const historyButton = useRef<HTMLButtonElement>(null)
   const [tools, setTools] = useState<HTMLElement | null>(null)
   const fail = (message: string) => toast({ tone: 'rose', message })
   const subpages = tree.children(id)
@@ -104,6 +121,10 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
   useEffect(() => {
     if (fresh) title.current?.select()
   }, [fresh])
+
+  useEffect(() => {
+    if (fromHistory) historyButton.current?.focus()
+  }, [fromHistory])
 
   // What's typed is saved when leaving the page, too.
   useEffect(() => () => void draft.flush(), [draft])
@@ -144,6 +165,7 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
         <Crumbs tree={tree} id={id} title={name} onOpen={onOpen} />
         <span className={`wk-status wk-status--${status}`}>{STATUS[status]}</span>
         <span ref={setTools} className="wk-tools" />
+        {status !== 'deleted' && <IconButton ref={historyButton} className="wk-history-button" variant="ghost" label="History" icon={<History />} onClick={onHistory} />}
         {status !== 'deleted' && (
           <Menu label="Page actions" button={<Ellipsis aria-hidden />} buttonClassName="wk-menu-button">
             {(close) => (
@@ -186,7 +208,7 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
             </div>
           }
         >
-          Your text is still here, but not saved. Loading the other version drops it; saving it keeps the other one in the page's versions.
+          Your text is still here, but not saved. Loading the other version drops it; saving it keeps the other one in the page's history.
         </Banner>
       )}
       {status === 'deleted' && (
@@ -241,7 +263,7 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
             else goOn.current = true
           }}
         />
-        <EditorBoundary>
+        <ChunkBoundary note="The editor didn't load. What you typed is kept.">
           <Suspense fallback={<div className="wk-loading" role="status" aria-label="Loading the text" />}>
             <Editor
               ref={setEditor}
@@ -255,7 +277,7 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
               tools={tools}
             />
           </Suspense>
-        </EditorBoundary>
+        </ChunkBoundary>
 
         {status !== 'deleted' && (
           <section className="wk-subpages">
@@ -289,8 +311,8 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
         title={`Delete “${name}”?`}
         description={
           under
-            ? `Its ${under === 1 ? 'subpage goes' : `${under} subpages go`} with it. They're hidden, not erased: the page can be restored with them.`
-            : "It's hidden, not erased: it can be restored."
+            ? `Its ${under === 1 ? 'subpage goes' : `${under} subpages go`} with it. They're hidden, not erased: the page can be restored with them from the deleted pages.`
+            : "It's hidden, not erased: it can be restored from the deleted pages."
         }
         actions={
           <>
@@ -312,24 +334,6 @@ function LoadedPage({ id, tree, fresh, treeButton, onOpen, onCreate, onMove, onD
       />
     </main>
   )
-}
-
-/** Says so when the editor didn't load, e.g. offline, or failed: the page's text is as it's saved. */
-class EditorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
-
-  static getDerivedStateFromError() {
-    return { failed: true }
-  }
-
-  render() {
-    if (!this.state.failed) return this.props.children
-    return (
-      <Banner title="Couldn't show the text" actions={<Button size="sm" onClick={() => window.location.reload()}>Reload</Button>}>
-        The editor didn't load. What you typed is kept.
-      </Banner>
-    )
-  }
 }
 
 /** The pages this one is under, with those in the middle in a menu when there's no room for all. */

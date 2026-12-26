@@ -1,6 +1,7 @@
 /* App-specific layout. Tokens, base styles and components come from @brxsys/ui-kit. */
 @import './markdown.css';
 @import './editor/editor.css';
+@import './history/history.css';
 
 html,
 body,
@@ -223,6 +224,39 @@ button.wk-chevron:hover {
 .wk-tree-end {
   position: relative;
   flex: 1 0 36px;
+}
+
+.wk-deleted-link {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin-top: 8px;
+  padding: 0 8px 0 24px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--bx-text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wk-deleted-link:hover {
+  background: color-mix(in srgb, var(--bx-surface) 55%, transparent);
+}
+
+.wk-deleted-link[aria-current] {
+  background: var(--bx-surface);
+  color: var(--bx-text);
+  font-weight: 600;
+}
+
+.wk-deleted-link .lucide {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 
 /* The page */
@@ -612,7 +646,8 @@ button.wk-chevron:hover {
 
 /* Touch screens: rows need a finger's height. */
 @media (pointer: coarse) {
-  .wk-row {
+  .wk-row,
+  .wk-deleted-link {
     height: 42px;
   }
 

@@ -1,5 +1,5 @@
 import { cx, IconButton } from '@brxsys/ui-kit'
-import { ChevronDown, ChevronRight, FileText, Plus } from '@brxsys/ui-kit/icons'
+import { ChevronDown, ChevronRight, FileText, Plus, Trash2 } from '@brxsys/ui-kit/icons'
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import type { TreePage } from './api'
 import { pageUrl } from './links'
@@ -14,6 +14,9 @@ type Props = {
   onOpen: (id: number) => void
   onCreate: (parent: number | null) => void
   onMove: (id: number, place: Place) => void
+  /** Whether the deleted pages are shown. */
+  deleted: boolean
+  onDeleted: () => void
   id: string
   /** Shown as a panel over the page, on narrow frames. */
   drawer: boolean
@@ -23,7 +26,7 @@ type Props = {
 const SPRING_MS = 700
 
 /** The tree of pages. A page is dragged onto another to go under it, or between two. */
-export function Sidebar({ tree, current, open, onToggle, onOpen, onCreate, onMove, id, drawer }: Props) {
+export function Sidebar({ tree, current, open, onToggle, onOpen, onCreate, onMove, deleted, onDeleted, id, drawer }: Props) {
   const [dragging, setDragging] = useState<number | null>(null)
   /** Where the dragged page would land: on a row's zone, or below them all. */
   const [over, setOver] = useState<{ id: number; zone: Zone } | 'end' | null>(null)
@@ -177,6 +180,10 @@ export function Sidebar({ tree, current, open, onToggle, onOpen, onCreate, onMov
           }}
         />
       </ul>
+      <button type="button" className="wk-deleted-link" aria-current={deleted ? 'page' : undefined} onClick={onDeleted}>
+        <Trash2 aria-hidden />
+        Deleted pages
+      </button>
     </nav>
   )
 }

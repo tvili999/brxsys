@@ -796,3 +796,268 @@ async fn files_are_stored_and_served() {
     // Nothing left behind by the refused ones.
     assert_eq!(api.stored(), ["1", "2"]);
 }
+
+impl Api {
+    /// Goes back to before a version, from the page's latest.
+    async fn go_back(&self, id: i64, before: i64) -> (StatusCode, Value) {
+        let version = self.get(&format!("/pages/{id}")).await["version"].clone();
+        let body = json!({ "before": before, "version": version });
+        self.call(BOB, Method::POST, &format!("/pages/{id}/revert"), body)
+            .await
+    }
+
+    async fn delete(&self, id: i64) {
+        self.ok(ALICE, Method::DELETE, &format!("/pages/{id}"), Value::Null)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn going_back_undoes_the_later_changes_and_can_be_undone() {
+    let api = Api::new().await;
+    api.page("first", None).await;
+    let parent = api.page("Parent", None).await;
+    let id = api.page("Home", None).await;
+    api.edit(ALICE, id, json!({ "version": 1, "content": "one" }))
+        .await;
+    api.edit(SESSION, id, json!({ "version": 2, "title": "Start" }))
+        .await;
+    api.move_to(id, json!({ "parent_id": parent })).await;
+    api.edit(BOB, id, json!({ "version": 4, "content": "two" }))
+        .await;
+
+    // What the page asks about first.
+    let renamed = api.get(&format!("/pages/{id}/versions/3")).await;
+    assert_eq!(
+        (&renamed["previous"], &renamed["later"], &renamed["latest"]),
+        (&json!(2), &json!(2), &json!(5))
+    );
+
+    let (status, page) = api.go_back(id, 3).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["title"], "Home");
+    assert_eq!(page["content"], "one");
+    assert_eq!(page["parent_id"], Value::Null);
+    assert_eq!(page["position"], 2);
+    assert_eq!(page["version"], 6);
+    assert_eq!(page["stays"], Value::Null);
+    assert_eq!(page["updated_by"], "bob");
+    let versions = api.versions(id).await;
+    assert_eq!(versions.len(), 6);
+    assert_eq!(
+        versions[0],
+        "revert: Went back to before the last 3 changes, renamed from “Start” to “Home”, \
+         moved from “Parent” to the top"
+    );
+
+    // Going back to before that brings all of it back.
+    let (_, page) = api.go_back(id, 6).await;
+    assert_eq!(page["title"], "Start");
+    assert_eq!(page["content"], "two");
+    assert_eq!(page["parent_id"], parent);
+    assert_eq!(api.tree().await, ["first@0", "Parent@0", "Start@1"]);
+    assert_eq!(api.versions(id).await.len(), 7);
+}
+
+#[tokio::test]
+async fn going_back_keeps_a_place_that_wasnt_changed() {
+    let api = Api::new().await;
+    let a = api.page("a", None).await;
+    let b = api.page("b", None).await;
+    api.page("c", None).await;
+    api.edit(ALICE, b, json!({ "version": 1, "content": "text" }))
+        .await;
+    // Its siblings shift it, which is no change of its own.
+    let first = json!({ "title": "first", "index": 0 });
+    api.ok(ALICE, Method::POST, "/pages", first).await;
+    api.go_back(b, 2).await;
+    assert_eq!(api.tree().await, ["first@0", "a@0", "b@0", "c@0"]);
+    assert_eq!(
+        api.versions(b).await[0],
+        "revert: Went back to before the last change"
+    );
+
+    // A move is undone to where the page was right before it, shifted or not.
+    let (_, moved) = api.move_to(b, json!({ "parent_id": a })).await;
+    api.go_back(b, moved["version"].as_i64().unwrap()).await;
+    assert_eq!(api.tree().await, ["first@0", "a@0", "b@0", "c@0"]);
+    let (_, moved) = api.move_to(b, json!({ "index": 0 })).await;
+    assert_eq!(
+        api.versions(b).await[0],
+        "move: Moved from place 3 to 1 among its siblings"
+    );
+    api.go_back(b, moved["version"].as_i64().unwrap()).await;
+    assert_eq!(api.tree().await, ["first@0", "a@0", "b@0", "c@0"]);
+}
+
+#[tokio::test]
+async fn going_back_to_a_parent_thats_gone_keeps_the_place() {
+    let api = Api::new().await;
+    let old = api.page("Old", None).await;
+    let new = api.page("New", None).await;
+    let id = api.page("Home", Some(old)).await;
+    api.edit(ALICE, id, json!({ "version": 1, "content": "text" }))
+        .await;
+    api.move_to(id, json!({ "parent_id": new })).await;
+    api.delete(old).await;
+
+    let (status, page) = api.go_back(id, 2).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["content"], "");
+    assert_eq!(page["parent_id"], new);
+    assert_eq!(page["stays"], "the page it was under is deleted");
+    assert_eq!(
+        api.versions(id).await[0],
+        "revert: Went back to before the last 2 changes. It stays where it is, as the page it \
+         was under is deleted"
+    );
+    // Only the move is left to undo, which can't be: nothing changes, and it says why.
+    let (_, page) = api.go_back(id, 3).await;
+    assert_eq!(page["content"], "text");
+    let (_, page) = api.go_back(id, 5).await;
+    assert_eq!(page["content"], "");
+    let count = api.versions(id).await.len();
+    let (_, moved) = api.move_to(id, json!({ "parent_id": null })).await;
+    api.delete(new).await;
+    let (status, page) = api.go_back(id, moved["version"].as_i64().unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["version"], moved["version"]);
+    assert_eq!(page["stays"], "the page it was under is deleted");
+    assert_eq!(api.versions(id).await.len(), count + 1);
+}
+
+#[tokio::test]
+async fn going_back_never_puts_a_page_into_its_own_subpages() {
+    let api = Api::new().await;
+    let a = api.page("a", None).await;
+    let b = api.page("b", Some(a)).await;
+    let c = api.page("c", Some(b)).await;
+    api.move_to(b, json!({ "parent_id": null })).await;
+    api.move_to(a, json!({ "parent_id": c })).await;
+    let (status, page) = api.go_back(b, 2).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        page["stays"],
+        "the page it was under is one of its subpages now"
+    );
+    assert_eq!(api.tree().await, ["b@0", "c@1", "a@2"]);
+}
+
+#[tokio::test]
+async fn going_back_is_refused_when_it_isnt_what_was_seen() {
+    let api = Api::new().await;
+    let id = api.page("Home", None).await;
+    api.edit(ALICE, id, json!({ "version": 1, "content": "one" }))
+        .await;
+    api.edit(BOB, id, json!({ "version": 2, "content": "two" }))
+        .await;
+    let path = format!("/pages/{id}/revert");
+    let body = json!({ "before": 2, "version": 2 });
+    let (status, answer) = api.call(ALICE, Method::POST, &path, body).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(answer["current"]["content"], "two");
+    for before in [0, 1, 9] {
+        let (status, answer) = api.go_back(id, before).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{before}: {answer}");
+    }
+    let body = json!({ "before": 2, "version": 3 });
+    let (status, _) = api.call(PACKAGE, Method::POST, &path, body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(api.versions(id).await.len(), 3);
+    api.delete(id).await;
+    let (status, _) = api.call(ALICE, Method::POST, &path, body).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A restored page can go back to before it was deleted, and to the parent it lost then.
+#[tokio::test]
+async fn going_back_crosses_a_restore() {
+    let api = Api::new().await;
+    let parent = api.page("Parent", None).await;
+    let id = api.page("Home", Some(parent)).await;
+    api.edit(ALICE, id, json!({ "version": 1, "content": "text" }))
+        .await;
+    api.delete(id).await;
+    api.delete(parent).await;
+    let restore = async |id: i64| {
+        api.ok(
+            ALICE,
+            Method::POST,
+            &format!("/pages/{id}/restore"),
+            Value::Null,
+        )
+        .await
+    };
+    restore(id).await;
+    restore(parent).await;
+    let (_, page) = api.go_back(id, 2).await;
+    assert_eq!(page["content"], "");
+    assert_eq!(page["parent_id"], parent);
+}
+
+#[tokio::test]
+async fn deleted_pages_name_the_session_that_deleted_them() {
+    let api = Api::new().await;
+    let id = api.page("Home", None).await;
+    api.ok(
+        SESSION,
+        Method::DELETE,
+        &format!("/pages/{id}"),
+        Value::Null,
+    )
+    .await;
+    let deleted = api.get("/deleted").await;
+    assert_eq!(deleted[0]["deleted_by"], "alice");
+    assert_eq!(deleted[0]["package"], "agent");
+    assert_eq!(deleted[0]["session_id"], 7);
+}
+
+/// The versions made before going back was there.
+#[tokio::test]
+async fn older_versions_are_kept_with_where_their_moves_came_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.path().join("wiki.db"))
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    for sql in [
+        include_str!("../../migrations/20261225000000_pages.sql"),
+        "INSERT INTO pages (id, position, title, created_by, updated_by)
+         VALUES (1, 0, 'a', 'x', 'x'), (2, 1, 'b', 'x', 'x');
+         INSERT INTO versions (id, page_id, number, kind, summary, title, content, parent_id,
+                               position, user_id, username, package, session_id)
+         VALUES (1, 2, 1, 'create', '', 'b', '', NULL, 4, 1, 'x', NULL, NULL),
+                (2, 2, 3, 'move', '', 'b', '', 1, 0, 1, 'x', 'agent', 7),
+                (3, 2, 4, 'delete', '', 'b', '', 1, 0, 1, 'x', NULL, NULL),
+                (4, 2, 5, 'restore', '', 'b', '', 1, 0, 1, 'x', NULL, NULL),
+                (9, 1, 1, 'create', '', 'a', 'text', NULL, 0, 1, 'x', NULL, NULL);",
+        include_str!("../../migrations/20261226000000_revert.sql"),
+        "INSERT INTO versions (page_id, number, kind, summary, title, content, position, user_id,
+                               username)
+         VALUES (1, 2, 'revert', '', 'a', '', 0, 1, 'x');",
+    ] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let rows: Vec<(i64, i64, Option<i64>, Option<i64>)> =
+        sqlx::query_as("SELECT id, number, old_position, session_id FROM versions ORDER BY id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (1, 1, None, None),
+            (2, 3, Some(4), Some(7)),
+            (3, 4, None, None),
+            (4, 5, None, None),
+            (9, 1, None, None),
+            (10, 2, None, None),
+        ]
+    );
+}

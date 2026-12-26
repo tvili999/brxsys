@@ -2,8 +2,10 @@ import { Banner, Button, EmptyState, IconButton, useBackToClose, useToast } from
 import { BookOpen, LockKeyhole, PanelLeft, Plus } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, watch } from './api'
+import { DeletedPages } from './DeletedPages'
 import { anyUnsaved, flushDrafts, getDraft, getStuck, openDraft, refreshUnsaved, resumeDrafts, subscribeStuck } from './drafts'
-import { pageHash, pageOfRoute } from './links'
+import { routeHash, routeOf, type Route } from './links'
+import { NARROW_MEDIA } from './media'
 import { MoveDialog } from './MoveDialog'
 import { PageView } from './PageView'
 import { session } from './session'
@@ -11,22 +13,22 @@ import { Sidebar } from './Sidebar'
 import { Tree, type Place } from './tree'
 import { Wiki } from './wiki'
 
-/** The page the URL names, `#/page/<id>`. The shell keeps it in its own URL. */
+/** What the URL names, e.g. `#/page/<id>`. The shell keeps it in its own URL. */
 function useRoute() {
-  const [page, setPage] = useState(() => pageOfRoute(window.location.hash))
+  const [route, setRoute] = useState(() => routeOf(window.location.hash))
   useEffect(() => {
-    const onChange = () => setPage(pageOfRoute(window.location.hash))
+    const onChange = () => setRoute(routeOf(window.location.hash))
     window.addEventListener('hashchange', onChange)
     return () => window.removeEventListener('hashchange', onChange)
   }, [])
   /** `replace` doesn't add a history entry. */
-  const navigate = useCallback((next: number | null, replace = false) => {
-    const url = next === null ? window.location.pathname + window.location.search : pageHash(next)
+  const navigate = useCallback((next: Route, replace = false) => {
+    const url = next === null ? window.location.pathname + window.location.search : routeHash(next)
     if (replace) history.replaceState(null, '', url)
     else if (url !== window.location.hash) history.pushState(null, '', url)
-    setPage(next)
+    setRoute(next)
   }, [])
-  return [page, navigate] as const
+  return [route, navigate] as const
 }
 
 function read<T>(key: string, fallback: T): T {
@@ -48,15 +50,14 @@ function write(key: string, value: unknown) {
 /** The pages whose subpages are shown in the tree, and the page open last, in this browser. */
 const OPEN_KEY = 'wiki.open'
 const LAST_KEY = 'wiki.last'
-/** Under the kit's tablet breakpoint the tree is a panel over the page (see index.css). */
-const DRAWER_MEDIA = '(width < 960px)'
 
 export default function App() {
   const state = useSyncExternalStore(session.subscribe, session.getState)
   const anonymous = state.status === 'anonymous'
   const ready = state.status === 'ready'
   const toast = useToast()
-  const [current, navigate] = useRoute()
+  const [route, navigate] = useRoute()
+  const current = typeof route === 'number' ? route : null
   const [tree, setTree] = useState<Tree | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set(read<number[]>(OPEN_KEY, [])))
@@ -81,7 +82,7 @@ export default function App() {
       drawerButton.current?.focus()
     }
     // A frame grown past the breakpoint shows the tree beside the page instead.
-    const media = window.matchMedia(DRAWER_MEDIA)
+    const media = window.matchMedia(NARROW_MEDIA)
     document.addEventListener('keydown', onKeyDown)
     media.addEventListener('change', closeDrawer)
     return () => {
@@ -148,10 +149,10 @@ export default function App() {
 
   // Without a page in the URL: the one open last if it's still there, else the first.
   useEffect(() => {
-    if (current !== null || !tree) return
+    if (route !== null || !tree) return
     const next = tree.get(read<number | null>(LAST_KEY, null)) ?? tree.pages[0]
     if (next) navigate(next.id, true)
-  }, [current, tree, navigate])
+  }, [route, tree, navigate])
 
   useEffect(() => {
     if (current !== null) write(LAST_KEY, current)
@@ -233,6 +234,11 @@ export default function App() {
     }
   }
 
+  const restored = async (id: number) => {
+    await loadTree()
+    openPage(id)
+  }
+
   const stuck = useSyncExternalStore(subscribeStuck, getStuck).filter((draft) => draft.id !== current)
   const wiki = useMemo(() => ({ tree, open: openPage }), [tree, openPage])
 
@@ -274,6 +280,11 @@ export default function App() {
           onOpen={openPage}
           onCreate={(parent) => void create(parent)}
           onMove={(id, place) => void move(id, place)}
+          deleted={route === 'deleted'}
+          onDeleted={() => {
+            setDrawer(false)
+            navigate('deleted')
+          }}
         />
         {drawer && <div className="wk-backdrop" aria-hidden onClick={closeDrawer} />}
 
@@ -295,7 +306,9 @@ export default function App() {
               }
             />
           ))}
-          {tree && current !== null ? (
+          {tree && route === 'deleted' ? (
+            <DeletedPages tree={tree} treeButton={treeButton} onRestored={restored} />
+          ) : tree && current !== null ? (
             <PageView
               key={current}
               id={current}

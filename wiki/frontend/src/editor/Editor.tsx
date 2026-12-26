@@ -3,14 +3,14 @@ import { EditorState, TextSelection } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import { useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { linkedFile, linkedPage, pageHash, safeHref } from '../links'
-import { openFile } from '../preview'
+import { pageHash } from '../links'
 import { Wiki } from '../wiki'
 import { linkBefore, startBelow } from './commands'
 import { findPages } from './find'
 import { Floating } from './Floating'
 import { InsertMenu, TableMenu } from './Insert'
 import { Source } from './markdown'
+import { openLink } from './open'
 import { PageList } from './PageList'
 import { copiedText, handlePaste, markdownSlice, plainSlice } from './paste'
 import { plugins } from './plugins'
@@ -73,13 +73,7 @@ export default function Editor({ ref, value, onChange, onLate, onError, tools }:
   const picker = picking && picking.from !== dismissed ? picking : null
   const pages = picker ? findPages(tree, picker.query) : []
 
-  const open = (href: string, name: string) => {
-    const page = linkedPage(href)
-    const file = linkedFile(href)
-    if (page !== null) wiki.open(page)
-    else if (file !== null) openFile(file, name)
-    else if (safeHref(href) !== null) window.open(href, '_blank', 'noopener,noreferrer')
-  }
+  const open = (href: string, name: string) => openLink(href, name, wiki.open)
   const pick = (page: { id: number; title: string }) => {
     if (!view || !picker) return
     const link = schema.text(page.title, [schema.marks.link.create({ href: pageHash(page.id) })])
