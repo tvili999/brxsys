@@ -872,9 +872,17 @@ async fn keeps_what_was_spoken() {
     let (started, ended) = (spoken[0].json(), spoken[1].json());
     assert_eq!((&started["call"], &started["voice"]["voice"]), (&json!(call), &json!("anna")));
     assert_eq!((&ended["speaking"], &ended["by"]), (&json!(spoken[0].id), &json!("speech")));
+    // No key of another one gets in the way of an end.
+    for key in ["s2 ended", "s2"] {
+        let mut start = start(call);
+        start["key"] = json!(key);
+        assert_eq!(code("speaking", start).await, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(code("speaking/s2/end", end).await, StatusCode::NO_CONTENT);
+    assert_eq!(kinds(&stored(&agent, id).await).last(), Some(&"speaking_ended"));
     // It changes nothing of the conversation.
     end_turn(&agent, id).await;
-    assert_eq!(settled(&agent, id).await.len(), events.len() + 2);
+    assert_eq!(settled(&agent, id).await.len(), events.len() + 5);
     assert_eq!(draft(&agent, id).await, drafted);
 
     let path = format!("/sessions/{id}/voice/speaking");

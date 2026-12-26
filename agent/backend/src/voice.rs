@@ -1682,12 +1682,21 @@ async fn speaking_ended(
     if let Some(error) = error {
         data["error"] = json!(error);
     }
-    let new = Entry {
-        key: Some(&format!("{key} ended")),
-        ..Entry::new("speaking_ended", data)
-    };
+    // Held from the check on, so that it's kept once, also when it's sent again.
     let mut running = voice.running.lock().await;
-    voice.record(&state.db, &mut running, new).await?;
+    let kept: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM voice_events
+         WHERE session_id = ? AND id > ? AND kind = 'speaking_ended'
+         AND json_extract(data, '$.speaking') = ?)",
+    )
+    .bind(id)
+    .bind(started)
+    .bind(started)
+    .fetch_one(&state.db)
+    .await?;
+    if !kept {
+        voice.record(&state.db, &mut running, Entry::new("speaking_ended", data)).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

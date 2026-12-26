@@ -81,7 +81,7 @@ async fn speaks_with_the_chosen_voice() {
     assert_eq!(spoken, (StatusCode::OK, r#""anna" says "Szia!""#.into()));
     let (code, _) = say(&agent, json!({ "language": "en", "text": "Hi!" })).await;
     assert_eq!(code, StatusCode::CONFLICT, "that's the browser's");
-    for text in [" ".to_owned(), "x".repeat(MAX_TEXT_CHARS + 1)] {
+    for text in [" ".to_owned(), "?!…\u{a0}\u{200b}".to_owned(), "x".repeat(MAX_TEXT_CHARS + 1)] {
         let (code, _) = say(&agent, json!({ "language": "hu", "text": text })).await;
         assert_eq!(code, StatusCode::BAD_REQUEST);
     }

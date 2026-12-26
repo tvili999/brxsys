@@ -16,9 +16,31 @@ it('finds the sentences and the questions', () => {
   expect(sentencesOf('See [the page](https://example.com/a.b) now. Ok?', true)).toEqual(['See the page now.', 'Ok?'])
 })
 
+const markdown = [
+  '1. First item. 2. Second item.',
+  '1. Bring the images.\n2) Then wait.\n**3.** Done? A. Yes. B. No.',
+  'Run this:\n```sh\nnpm i. Now\n~~~\n```\nThen wait.\n> ~~~~\n> code. More\n> ~~~\n> ~~~~\nOk.',
+  '```npm i``` runs. It works.',
+  '| Name | Size |\n|---|:-:|\n| Notes. | 3 |\n| Images | |',
+  '> A quote. Next.\n>> - Nested',
+]
+
+it('leaves out what Markdown adds', () => {
+  expect(markdown.map((text) => sentencesOf(text, true))).toEqual([
+    ['1. First item.', '2. Second item.'],
+    ['1. Bring the images.', '2) Then wait.', '3. Done?', 'A. Yes.', 'B. No.'],
+    ['Run this:', 'Then wait.', 'Ok.'],
+    ['npm i runs.', 'It works.'],
+    ['Name, Size', 'Notes.', '3', 'Images'],
+    ['A quote.', 'Next.', 'Nested'],
+  ])
+  // A number ends a sentence as well.
+  expect(sentencesOf('It was in 2024. Then it stopped.', true)).toEqual(['It was in 2024.', 'Then it stopped.'])
+})
+
 it('gives a sentence as soon as it’s over, and never another one for it', () => {
   const long = `${'word '.repeat(100)}end. ${'x'.repeat(900)} Done. ok`
-  for (const text of [reply, long]) {
+  for (const text of [reply, long, ...markdown]) {
     const all = sentencesOf(text, true)
     for (let length = 0; length <= text.length; length++) {
       const sofar = sentencesOf(text.slice(0, length), false)

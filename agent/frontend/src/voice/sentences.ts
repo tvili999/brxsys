@@ -12,15 +12,32 @@ const MAX_CHARS = 400
 const END = /[.!?…]+["'”’»)\]*_`]*\s+(?=(\S))/gu
 /** Words with a full stop that doesn't end the sentence, also before a capital or a number. */
 const ABBREVIATION = /(?:^|[\s(])(?:e\.g|i\.e|vs|mrs?|dr|prof|pl|kb|ill|ún|ld)\.\s+$/iu
+/** The number or letter of a list's item: it's read with the item. */
+const ITEM = /^(?:\d+|\p{L})[.)]+$/u
+/** What Markdown puts before a line's text: quotes, bullets and headings. */
+const MARKERS = /^(?:\s*(?:>|(?:[-*•]|#+)(?=\s)))*\s*/
+/** The first or last line of a code block. */
+const FENCE = /^(`{3,}|~{3,})([^`]*)$/
 
-/** The reply's sentences, each question of its list too, without Markdown. Until it's `done`, only
- * those that are certainly over: more text never changes the ones it gave before. */
+/** The reply's sentences, each question of its list too, without Markdown and code blocks. Until
+ * it's `done`, only those that are certainly over: more text never changes the ones it gave before. */
 export function sentencesOf(reply: string, done: boolean): string[] {
   const lines = reply.split('\n')
+  /** What the code block that a line is in began with. */
+  let block: string | null = null
   return lines.flatMap((line, index) => {
     const whole = done || index < lines.length - 1
     const found: string[] = []
-    let rest = line.replace(/^\s*(?:[-*•]|#+)\s+/, '').trimStart()
+    let rest = line.replace(MARKERS, '')
+    const fence = FENCE.exec(rest)
+    if (block !== null) {
+      if (fence?.[1].startsWith(block) && !fence[2].trim()) block = null
+      return found
+    }
+    if (fence) {
+      block = fence[1]
+      return found
+    }
     for (let end = firstEnd(rest, whole); end > 0; end = firstEnd(rest, whole)) {
       const sentence = plain(rest.slice(0, end))
       if (/[\p{L}\p{N}]/u.test(sentence)) found.push(sentence)
@@ -35,7 +52,8 @@ function firstEnd(line: string, whole: boolean): number {
   for (const match of line.matchAll(END)) {
     const end = match.index + match[0].length
     if (end > MAX_CHARS) break
-    if (!/\p{Ll}/u.test(match[1]) && !ABBREVIATION.test(line.slice(0, end))) return end
+    const sentence = line.slice(0, end)
+    if (!/\p{Ll}/u.test(match[1]) && !ABBREVIATION.test(sentence) && !ITEM.test(plain(sentence))) return end
   }
   if (line.length > MAX_CHARS) {
     const start = line.slice(0, MAX_CHARS)
@@ -50,7 +68,9 @@ function plain(text: string): string {
   return text
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/[`*]+|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, '')
-    .trim()
+    // The cells of a table's row.
+    .replace(/^[\s|]+|[\s|]+$/g, '')
+    .replace(/\s*\|[\s|]*/g, ', ')
 }
 
 /** Common words of one language that aren't words of the other. */

@@ -169,9 +169,9 @@ async fn speak(
     Json(Speak { language, text }): Json<Speak>,
 ) -> Result<Response, ApiError> {
     check_language(&language)?;
-    if text.trim().is_empty() || text.chars().count() > MAX_TEXT_CHARS {
+    if !text.contains(char::is_alphanumeric) || text.chars().count() > MAX_TEXT_CHARS {
         return Err(ApiError::BadRequest(format!(
-            "a text to speak must be 1-{MAX_TEXT_CHARS} characters"
+            "a text to speak must be 1-{MAX_TEXT_CHARS} characters, with a letter or a number"
         )));
     }
     let Some(choice) = choices(&state.db, user).await?.remove(&language).flatten() else {
