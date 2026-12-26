@@ -316,6 +316,7 @@
 }
 
 .wk-toolbar select {
+  min-width: 0;
   height: 32px;
   padding: 0 6px;
   border: 0;
@@ -514,8 +515,11 @@
     height: 42px;
   }
 
+  /* On the narrowest phones they give way, before the text style does, so that everything fits. */
   .wk-toolbar .bx-icon-button {
+    flex-shrink: 100;
     width: 42px;
+    min-width: 34px;
   }
 
   .wk-table-button {

@@ -12,6 +12,9 @@ export function pageOfHash(hash: string): number | null {
   return match ? Math.min(Number(match[1]), Number.MAX_SAFE_INTEGER) : null
 }
 
+/** The page the wiki's own URL names. One with a wrong id names page 0, which there never is. */
+export const pageOfRoute = (hash: string) => pageOfHash(hash) ?? (/^#\/page\/./.test(hash) ? 0 : null)
+
 type Place = Pick<Location, 'origin' | 'pathname'>
 
 /** The package's name, from where this page is served: `/pkg/<name>/`. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { linkedFile, linkedPage, linkText, pageOfHash, pageUrl, safeHref } from './links'
+import { linkedFile, linkedPage, linkText, pageOfHash, pageOfRoute, pageUrl, safeHref } from './links'
 
 const shell = { origin: 'https://brxsys.example', pathname: '/pkg/dev_wiki/' }
 const alone = { origin: 'http://localhost:5173', pathname: '/' }
@@ -35,6 +35,12 @@ describe('links to pages', () => {
     ])
       expect(linkedPage(href, shell), href).toBeNull()
   })
+})
+
+it('takes a wrong id in the URL for a page there isn’t, not for no page', () => {
+  expect(pageOfRoute('#/page/12')).toBe(12)
+  for (const hash of ['#/page/abc', '#/page/-1', '#/page/1/2', '#/page/12x']) expect(pageOfRoute(hash), hash).toBe(0)
+  for (const hash of ['', '#', '#/page/', '#/other']) expect(pageOfRoute(hash), hash).toBeNull()
 })
 
 it('tells links to files', () => {

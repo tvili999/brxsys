@@ -47,7 +47,8 @@ export function Floating({ view, from, to, side, className, label, role = 'group
       // Text taller than the frame: at its edge, over the text.
       const y = Math.max(top + EDGE, Math.min(up ? above : below, bottom - EDGE - height))
       const middle = start.top === end.top ? (start.left + end.left) / 2 - width / 2 : start.left
-      const x = Math.max(frame.left + EDGE, Math.min(middle, frame.right - EDGE - width))
+      // On the narrowest phones it's wider than the page's own margins leave: then only off the screen's edge.
+      const x = Math.max(EDGE, Math.min(Math.max(frame.left + EDGE, middle), frame.right - EDGE - width))
       element.style.top = `${y}px`
       element.style.left = `${x}px`
       // Scrolled away with its text, unless it's in use.

@@ -86,7 +86,8 @@ export function uploadFiles(view: EditorView, files: File[], at: number, { onErr
       },
       (err: unknown) => {
         finish()
-        onError(err instanceof Error ? err.message : String(err))
+        const name = file.name ? `“${file.name}”` : 'the pasted image'
+        onError(`Couldn't upload ${name}: ${err instanceof Error ? err.message : String(err)}`)
       },
     )
   }
