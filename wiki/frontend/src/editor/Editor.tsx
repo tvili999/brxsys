@@ -15,6 +15,7 @@ import { PageList } from './PageList'
 import { copiedText, handlePaste, markdownSlice, plainSlice } from './paste'
 import { plugins } from './plugins'
 import { schema } from './schema'
+import { showHeading } from './showHeading'
 import { Toolbar } from './Toolbar'
 import { updateTo } from './update'
 import { uploadFiles } from './uploads'
@@ -33,6 +34,8 @@ type Props = {
   onError: (message: string) => void
   /** Where the page's header has room for the menu of what can be inserted. */
   tools: HTMLElement | null
+  /** The heading to go to, a new object each time. */
+  target: { heading: string } | null
 }
 
 /** A page being picked: `[[` and what's typed after it. */
@@ -49,7 +52,7 @@ function pickingIn(state: EditorState): Picking | null {
  * The page's text as it looks, edited in place. It's read from Markdown and written back with every
  * change; what isn't changed keeps its source (see markdown.ts).
  */
-export default function Editor({ ref, value, onChange, onLate, onError, tools }: Props) {
+export default function Editor({ ref, value, onChange, onLate, onError, tools, target }: Props) {
   const wiki = useContext(Wiki)
   const { tree } = wiki
   const mount = useRef<HTMLDivElement>(null)
@@ -194,6 +197,8 @@ export default function Editor({ ref, value, onChange, onLate, onError, tools }:
 
   // Links show the titles, and whether their pages are there.
   useEffect(() => view?.dispatch(view.state.tr.setMeta('tree', true)), [view, tree])
+
+  useEffect(() => (view && target ? showHeading(view, target.heading) : undefined), [view, target])
 
   useEffect(() => setActive(0), [picker?.query])
 

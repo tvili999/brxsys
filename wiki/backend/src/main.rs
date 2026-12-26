@@ -5,6 +5,7 @@ mod events;
 mod files;
 mod pages;
 mod patch;
+mod search;
 mod spa;
 mod system;
 mod user;
@@ -23,6 +24,7 @@ pub struct AppState {
     pub events: events::Events,
     /// The data dir, where the pages' files are kept.
     pub data_dir: Arc<PathBuf>,
+    pub search: search::Search,
 }
 
 fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
@@ -73,6 +75,7 @@ async fn main() {
         db,
         events: events::Events::new(),
         data_dir: Arc::new(data_dir.clone()),
+        search: search::Search::new(search::Providers::from_env()),
     };
 
     let listener = tokio::net::TcpListener::bind(addr)
@@ -80,6 +83,7 @@ async fn main() {
         .expect("failed to bind listener");
     tracing::info!(%addr, ?static_dir, ?data_dir, "listening");
     tokio::spawn(system::register_pages());
+    search::start(&state);
 
     axum::serve(listener, app(state, static_dir))
         .with_graceful_shutdown(shutdown_signal())

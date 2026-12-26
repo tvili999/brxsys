@@ -2,6 +2,7 @@
 @import './markdown.css';
 @import './editor/editor.css';
 @import './history/history.css';
+@import './search.css';
 
 html,
 body,

@@ -36,6 +36,8 @@ RUN case "${TARGETARCH}" in \
     esac \
  && echo "${arch}-unknown-linux-musl" > /rust-target \
  && rustup target add "$(cat /rust-target)"
+# The backend uses the embedding provider's API crate by path, so both keep their places in the repo.
+COPY provider-embeddings/provider-api/ /src/provider-embeddings/provider-api/
 COPY wiki/backend/ /src/wiki/backend/
 WORKDIR /src/wiki/backend
 # The caches are per arch, as both platforms may build at once. Cargo's own lock is outside the

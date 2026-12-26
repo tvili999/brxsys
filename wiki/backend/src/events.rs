@@ -33,6 +33,10 @@ impl Events {
         Self(broadcast::channel(512).0)
     }
 
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.0.subscribe()
+    }
+
     pub fn publish(&self, event: Event) {
         tracing::debug!(?event, "changed");
         // No receivers is fine: nobody's watching.
@@ -51,7 +55,7 @@ async fn stream_events(
     _: Reader,
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<sse::Event, Infallible>>> {
-    let events = stream::unfold(state.events.0.subscribe(), |mut events| async move {
+    let events = stream::unfold(state.events.subscribe(), |mut events| async move {
         let message = match events.recv().await {
             Ok(event) => sse::Event::default()
                 .event("event")
