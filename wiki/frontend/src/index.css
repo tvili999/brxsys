@@ -1,5 +1,6 @@
 /* App-specific layout. Tokens, base styles and components come from @brxsys/ui-kit. */
 @import './markdown.css';
+@import './editor/editor.css';
 
 html,
 body,
@@ -395,16 +396,6 @@ button.wk-chevron:hover {
   color: var(--bx-text-3);
 }
 
-.wk-empty {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--bx-text-3);
-  font: inherit;
-  font-size: 16px;
-  cursor: text;
-}
-
 .wk-subpages h2 {
   margin: 34px 0 8px;
   font-size: 16px;
@@ -457,99 +448,6 @@ button.wk-chevron:hover {
 .wk-subpages .wk-new-subpage {
   color: var(--bx-text-2);
   font-weight: 400;
-}
-
-/* The text box */
-
-.wk-editor {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--bx-line);
-  border-radius: 14px;
-}
-
-.wk-editor:focus-within {
-  border-color: var(--bx-accent);
-}
-
-.wk-editor--drop {
-  border-style: dashed;
-  background: var(--bx-accent-soft);
-}
-
-.wk-editor textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 12lh;
-  /* Where the box can't grow with its text (no field-sizing), it can be dragged larger. */
-  resize: vertical;
-  padding: 14px 16px;
-  border: 0;
-  outline: 0;
-  background: none;
-  color: var(--bx-text);
-  font-family: var(--bx-font-mono);
-  font-size: 14px;
-  line-height: 1.6;
-  field-sizing: content;
-}
-
-@supports (field-sizing: content) {
-  .wk-editor textarea {
-    resize: none;
-  }
-}
-
-.wk-editor-footer {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 44px;
-  padding: 0 8px;
-  border-top: 1px solid var(--bx-line);
-  color: var(--bx-text-3);
-  font-size: var(--bx-text-tiny);
-}
-
-.wk-editor-footer span {
-  margin-left: 8px;
-}
-
-.wk-upload {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  margin: 0 12px 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--bx-accent-soft);
-  color: var(--bx-accent-text);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.wk-upload span {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.wk-upload progress {
-  width: 160px;
-  accent-color: var(--bx-accent);
-}
-
-.wk-upload .lucide {
-  width: 15px;
-  height: 15px;
-  animation: wk-spin 900ms linear infinite;
-}
-
-@keyframes wk-spin {
-  to {
-    rotate: 1turn;
-  }
 }
 
 /* The move dialog */
@@ -712,13 +610,7 @@ button.wk-chevron:hover {
 }
 
 
-/* Touch screens: iOS zooms in on a focused field under 16px, and rows need a finger's height. */
-@media (width < 640px), (pointer: coarse) {
-  .wk-editor textarea {
-    font-size: 16px;
-  }
-}
-
+/* Touch screens: rows need a finger's height. */
 @media (pointer: coarse) {
   .wk-row {
     height: 42px;

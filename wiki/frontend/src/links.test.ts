@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { linkedFile, linkedPage, linkText, pageOfHash, pageUrl } from './links'
+import { linkedFile, linkedPage, linkText, pageOfHash, pageUrl, safeHref } from './links'
 
 const shell = { origin: 'https://brxsys.example', pathname: '/pkg/dev_wiki/' }
 const alone = { origin: 'http://localhost:5173', pathname: '/' }
@@ -45,4 +45,9 @@ it('tells links to files', () => {
 
 it('escapes names in link texts', () => {
   expect(linkText('a [b] \\ c.png')).toBe('a \\[b\\] \\\\ c.png')
+})
+
+it('opens only addresses that can’t run anything', () => {
+  for (const href of ['https://a.example', 'mailto:a@b.example', '#/page/1', 'api/files/1', 'a/b:c']) expect(safeHref(href)).toBe(href)
+  for (const href of ['javascript:alert(1)', ' JavaScript:alert(1)', '\u0001javascript:x', 'java\tscript:x', 'java\r\nscript:x', 'data:text/html,x', 'vbscript:x']) expect(safeHref(href), href).toBeNull()
 })

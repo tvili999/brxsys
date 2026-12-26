@@ -49,17 +49,24 @@
   margin-top: 4px;
 }
 
-.wk-markdown li > :is(ul, ol) {
-  margin: 4px 0 0;
-}
-
 /* Task lists: the checkbox replaces the bullet. */
-.wk-markdown li:has(> input[type='checkbox'], > p > input[type='checkbox']) {
+.wk-markdown .wk-task {
+  position: relative;
   list-style: none;
 }
 
-.wk-markdown li input[type='checkbox'] {
-  margin: 0 8px 0 -22px;
+.wk-task > input[type='checkbox'] {
+  position: absolute;
+  top: calc((1lh - 16px) / 2);
+  left: -24px;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--bx-accent);
+}
+
+.wk-task:has(> input:checked) > div > p {
+  color: var(--bx-text-2);
 }
 
 .wk-markdown code {
@@ -121,29 +128,20 @@
   font-weight: 600;
 }
 
-/* A stored image: a click opens it in the file viewer. */
+/* A stored image. */
 .wk-image {
-  display: block;
+  display: inline-block;
   max-width: 100%;
-  margin: 6px 0;
-  padding: 0;
-  border: 0;
-  border-radius: 12px;
-  background: none;
-  cursor: zoom-in;
+  vertical-align: top;
 }
 
 .wk-image img {
   display: block;
+  box-sizing: border-box;
   max-width: 100%;
   max-height: 560px;
   border: 1px solid var(--bx-line);
   border-radius: 12px;
-}
-
-.wk-image:focus-visible {
-  outline: 2px solid var(--bx-accent);
-  outline-offset: 2px;
 }
 
 .wk-loading {
@@ -154,20 +152,53 @@
   background: var(--bx-surface-2);
 }
 
+.wk-image .wk-loading {
+  width: 240px;
+  max-width: 100%;
+}
+
 .wk-missing {
   color: var(--bx-text-3);
   font-style: italic;
 }
 
 /* A link to a page or a file. */
-.wk-link .lucide {
+.wk-markdown a {
+  cursor: pointer;
+}
+
+.wk-link--page::before,
+.wk-link--file::before {
+  content: '';
+  display: inline-block;
   width: 0.9em;
   height: 0.9em;
   margin-right: 4px;
+  background: currentColor;
+  mask: var(--wk-link-icon) center / contain no-repeat;
   vertical-align: -0.08em;
+}
+
+/* Lucide's file-text and paperclip. */
+.wk-link--page {
+  --wk-link-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8'/%3E%3C/svg%3E");
+}
+
+.wk-link--file {
+  --wk-link-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551'/%3E%3C/svg%3E");
 }
 
 .wk-link--gone {
   color: var(--bx-text-3);
   text-decoration: line-through;
+}
+
+/* A page's bare address reads as its title. */
+.wk-link--titled {
+  font-size: 0;
+}
+
+.wk-link--titled::after {
+  content: attr(data-title);
+  font-size: 16px;
 }

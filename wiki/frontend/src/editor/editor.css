@@ -1,0 +1,541 @@
+/* The page's text while it's edited, which is always. */
+
+.wk-editor {
+  position: relative;
+  min-height: 200px;
+}
+
+.wk-editor .ProseMirror {
+  position: relative;
+  /* A place to click below the last block, for going on there. */
+  min-height: 160px;
+  padding-bottom: 48px;
+  outline: 0;
+  white-space: pre-wrap;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  font-variant-ligatures: none;
+}
+
+.ProseMirror pre {
+  white-space: pre;
+}
+
+.ProseMirror [draggable][contenteditable='false'] {
+  user-select: text;
+}
+
+.wk-editor--drop {
+  border-radius: 14px;
+  outline: 2px dashed var(--bx-accent);
+  outline-offset: 8px;
+}
+
+.wk-drop-cursor {
+  background: var(--bx-accent);
+}
+
+.ProseMirror > .wk-placeholder::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--bx-text-3);
+  pointer-events: none;
+}
+
+.ProseMirror :is(.ProseMirror-selectednode, .ProseMirror-selectednode > img) {
+  border-radius: 12px;
+  outline: 2px solid var(--bx-accent);
+  outline-offset: 2px;
+}
+
+.ProseMirror .wk-image.ProseMirror-selectednode {
+  outline: 0;
+}
+
+.ProseMirror .wk-image.ProseMirror-selectednode > :not(img) {
+  outline: 2px solid var(--bx-accent);
+}
+
+.ProseMirror-hideselection *::selection {
+  background: transparent;
+}
+
+.ProseMirror-hideselection {
+  caret-color: transparent;
+}
+
+/* The cursor between two blocks that have no text by them. */
+.ProseMirror-gapcursor {
+  position: absolute;
+  display: none;
+  pointer-events: none;
+}
+
+.ProseMirror-gapcursor::after {
+  content: '';
+  position: absolute;
+  top: -8px;
+  width: 24px;
+  border-top: 2px solid var(--bx-text);
+}
+
+.ProseMirror-focused .ProseMirror-gapcursor {
+  display: block;
+}
+
+/* What's in an item is apart as lines, not as blocks. */
+.wk-markdown :is(li, .wk-task > div) > * {
+  margin: 0;
+}
+
+.wk-markdown :is(li, .wk-task > div) > * + * {
+  margin-top: 4px;
+}
+
+.wk-markdown :is(li, .wk-task > div) > * + :is(p, pre, blockquote, .wk-code, .wk-table) {
+  margin-top: 8px;
+}
+
+.wk-markdown :is(blockquote, .wk-footnote) > :last-child {
+  margin-bottom: 0;
+}
+
+/* Tables */
+
+.wk-table table {
+  min-width: 160px;
+}
+
+.wk-table :is(th, td) {
+  position: relative;
+  min-width: 60px;
+  vertical-align: top;
+}
+
+.wk-markdown .wk-table p {
+  margin: 0;
+}
+
+.wk-table .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--bx-accent) 18%, transparent);
+  pointer-events: none;
+}
+
+/* Code: its language over it, and a diagram instead of it until the cursor is in it. */
+
+.wk-code {
+  position: relative;
+  margin: 0 0 12px;
+}
+
+.wk-code pre {
+  margin: 0;
+}
+
+.wk-code-bar {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  z-index: 1;
+}
+
+.wk-code-lang {
+  box-sizing: border-box;
+  width: 96px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--bx-surface-2);
+  color: var(--bx-text-2);
+  font-family: var(--bx-font-mono);
+  font-size: 12px;
+  text-align: right;
+  opacity: 0;
+}
+
+.wk-code-lang:not(:placeholder-shown),
+.wk-active .wk-code-lang,
+.wk-code-lang:focus {
+  opacity: 1;
+}
+
+.wk-code-lang:focus {
+  border-color: var(--bx-accent);
+  outline: 0;
+}
+
+@media (hover: hover) {
+  .wk-code:hover .wk-code-lang {
+    opacity: 1;
+  }
+}
+
+.wk-diagram {
+  position: relative;
+}
+
+.wk-diagram .bx-mermaid {
+  margin-bottom: 0;
+}
+
+.wk-diagram .bx-mermaid > .bx-code-block {
+  white-space: pre;
+}
+
+.wk-diagram-edit {
+  position: absolute;
+  top: 0;
+  left: 76px;
+  height: var(--bx-button-height-sm);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--bx-accent-text);
+  font: inherit;
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* The source is edited here, not only shown by the kit's block. */
+.wk-diagram .bx-mermaid-bar button[aria-label='Show source'],
+.wk-code--diagram:not(.wk-active) > :is(.wk-code-bar, pre),
+.wk-code--diagram.wk-active :is(.wk-diagram-edit, .bx-mermaid > .bx-code-block) {
+  display: none;
+}
+
+.wk-code--diagram.wk-active > .wk-diagram {
+  margin-bottom: 8px;
+}
+
+.wk-code--diagram.wk-active > .wk-code-bar {
+  top: auto;
+  bottom: 6px;
+}
+
+/* What's kept as its source. */
+
+.wk-markdown .wk-raw {
+  position: relative;
+  border: 1px dashed var(--bx-surface-3);
+  background: none;
+}
+
+.wk-raw::before {
+  content: attr(data-raw);
+  position: absolute;
+  top: 4px;
+  right: 10px;
+  color: var(--bx-text-3);
+  font-family: var(--bx-font-sans);
+  font-size: var(--bx-text-tiny);
+  font-weight: 600;
+}
+
+.wk-raw code {
+  padding-right: 80px;
+}
+
+.wk-markdown code.wk-raw-inline {
+  border: 1px dashed var(--bx-surface-3);
+  background: none;
+  color: var(--bx-text-2);
+}
+
+.wk-footnote {
+  position: relative;
+  margin: 0 0 12px;
+  padding-left: 40px;
+  color: var(--bx-text-2);
+  font-size: 14px;
+}
+
+.wk-footnote::before {
+  content: attr(data-footnote);
+  position: absolute;
+  left: 0;
+  max-width: 34px;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wk-footnote-ref {
+  color: var(--bx-accent-text);
+  font-weight: 600;
+}
+
+/* A file on its way, where it'll be. */
+.wk-upload {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 2px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.wk-upload progress {
+  width: 120px;
+  accent-color: var(--bx-accent);
+}
+
+/* What floats by the text */
+
+.wk-floating {
+  position: fixed;
+  z-index: 11;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  border: 1px solid var(--bx-line);
+  border-radius: 14px;
+  background: var(--bx-surface);
+  box-shadow: var(--bx-shadow-overlay);
+}
+
+.wk-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+  padding: 0 6px;
+}
+
+.wk-toolbar select {
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--bx-surface);
+  color: var(--bx-text);
+  font: inherit;
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wk-toolbar-line {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--bx-line);
+}
+
+.wk-toolbar .wk-pressed {
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+}
+
+.wk-address {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 260px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--bx-accent-text);
+  font: inherit;
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wk-address:hover {
+  background: var(--bx-surface-2);
+}
+
+.wk-address span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wk-address .lucide {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.wk-alt,
+.wk-link-field input {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  outline: 0;
+  background: var(--bx-surface-2);
+  color: var(--bx-text);
+  font: inherit;
+  font-size: var(--bx-text-body);
+}
+
+.wk-alt {
+  width: 200px;
+}
+
+.wk-link-form {
+  width: 340px;
+  padding: 6px;
+}
+
+.wk-link-field {
+  display: flex;
+  gap: 4px;
+}
+
+.wk-link-field input {
+  flex: 1;
+  height: 36px;
+}
+
+.wk-pick {
+  max-height: min(260px, 40dvh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  list-style: none;
+}
+
+.wk-link-field + .wk-pick {
+  margin-top: 6px;
+}
+
+.wk-pick li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.wk-pick :is(span, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wk-pick span {
+  flex: 0 1 auto;
+}
+
+.wk-pick small {
+  flex: 1 1 0;
+  min-width: 40px;
+  color: var(--bx-text-3);
+  font-size: var(--bx-text-tiny);
+  text-align: right;
+}
+
+.wk-pick li:hover {
+  background: var(--bx-surface-2);
+}
+
+.wk-pick li.wk-pick--active {
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+}
+
+.wk-pick .lucide {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.wk-pick-none {
+  margin: 0;
+  padding: 10px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.wk-table-button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--bx-text-2);
+  font: inherit;
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wk-table-button:hover {
+  background: var(--bx-surface-2);
+}
+
+.wk-table-button .lucide {
+  width: 13px;
+  height: 13px;
+}
+
+.wk-tools {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (pointer: coarse) {
+  .wk-toolbar {
+    height: 52px;
+  }
+
+  .wk-toolbar :is(.bx-icon-button, select, .wk-address, .wk-alt) {
+    height: 42px;
+  }
+
+  .wk-toolbar .bx-icon-button {
+    width: 42px;
+  }
+
+  .wk-table-button {
+    height: 40px;
+  }
+
+  .wk-pick li {
+    min-height: 44px;
+  }
+}
+
+/* iOS zooms in on a focused field under 16px. */
+@media (width < 640px), (pointer: coarse) {
+  .wk-alt,
+  .wk-link-field input,
+  .wk-code-lang {
+    font-size: 16px;
+  }
+
+  .wk-alt {
+    width: 150px;
+  }
+}
