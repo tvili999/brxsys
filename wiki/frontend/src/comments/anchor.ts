@@ -125,6 +125,28 @@ function alike(a: string, b: string, fromEnd: boolean): number {
 }
 
 /**
+ * Whether a place with the same text is one that was beside it all along: its whole line is, word for
+ * word, another of the lines around it, and not its own. Lines cut off at the ends don't count.
+ */
+function isAnother(text: string, { from, to }: Range, { quote, prefix, suffix }: Anchor): boolean {
+  if (text.slice(from, to) !== quote || quote.includes('\n')) return false
+  const lineOf = (all: string, at: number) => {
+    const end = all.indexOf('\n', at)
+    return all.slice(all.slice(0, at).lastIndexOf('\n') + 1, end === -1 ? all.length : end)
+  }
+  const all = prefix + quote + suffix
+  // A longer line than all of it can't be one of its lines, so no more of the text is looked at.
+  const start = Math.max(0, from - all.length)
+  const line = lineOf(text.slice(start, to + all.length), from - start)
+  if (lineOf(all, prefix.length) === line) return false
+  const lines = all.split('\n')
+  // One short of `AROUND` when half of a character was left out.
+  if (prefix.length >= AROUND - 1) lines.shift()
+  if (suffix.length >= AROUND - 1) lines.pop()
+  return lines.includes(line)
+}
+
+/**
  * The place with exactly this text whose surroundings are the most alike, and `share`, how much of
  * them is. Among places that are alike it's the one closest to where it was.
  */
@@ -135,6 +157,10 @@ function findExact(text: string, anchor: Anchor): (Found & { share: number }) | 
   let at = text.indexOf(quote)
   for (let count = 0; at !== -1 && count < MANY; count++) {
     const to = at + quote.length
+    if (isAnother(text, { from: at, to }, anchor)) {
+      at = text.indexOf(quote, at + 1)
+      continue
+    }
     const around =
       alike(text.slice(Math.max(0, at - prefix.length), at), prefix, true) + alike(text.slice(to, to + suffix.length), suffix, false)
     const score = quote.length + around
@@ -284,7 +310,8 @@ export function locate(text: string, anchors: Anchor[]): Range | null {
   if (near.length) return range(same ? exact[0] : near[0])
   const words = wordsOf(text)
   for (const anchor of anchors) {
-    const edited = findEdited(text, words, anchor)
+    const place = findEdited(text, words, anchor)
+    const edited = place && !isAnother(text, place, anchor) ? place : null
     // All of it is there, though not all of what was around it.
     const all = edited && exact.find(({ from, to }) => from <= edited.from && edited.to <= to)
     if (edited) return all ? range(all) : edited

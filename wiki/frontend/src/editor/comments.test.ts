@@ -1,3 +1,4 @@
+import { history, redo, undo } from 'prosemirror-history'
 import { EditorState, type Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { expect, it } from 'vitest'
@@ -7,7 +8,7 @@ import { Source } from './markdown'
 /** A page with threads on some of its texts, by the order they're given in. */
 function page(markdown: string, ...texts: string[]) {
   const source = new Source(markdown)
-  let state = EditorState.create({ doc: source.doc, plugins: [comments] })
+  let state = EditorState.create({ doc: source.doc, plugins: [history(), comments] })
   const view = {
     get state() {
       return state
@@ -35,6 +36,23 @@ it('carries the threads through what is typed', () => {
   const { from, to } = rangesIn(view.state).get(0)!
   view.dispatch(view.state.tr.delete(from - 1, to + 1))
   expect(on(0)).toBeNull()
+})
+
+it('has all of the text again when a change of it is undone', () => {
+  const { view, on } = page('one two three four five', 'two three', 'three four', 'three')
+  const { from, to } = rangesIn(view.state).get(2)!
+  view.dispatch(view.state.tr.delete(to - 1, to))
+  view.dispatch(view.state.tr.delete(to - 2, to - 1))
+  expect([on(0), on(1), on(2)]).toEqual(['two thr', 'thr four', 'thr'])
+  undo(view.state, view.dispatch)
+  expect([on(0), on(1), on(2)]).toEqual(['two three', 'three four', 'three'])
+  redo(view.state, view.dispatch)
+  expect(on(2)).toBe('thr')
+  undo(view.state, view.dispatch)
+  view.dispatch(view.state.tr.delete(from - 1, to + 1))
+  expect(on(2)).toBeNull()
+  undo(view.state, view.dispatch)
+  expect(on(2)).toBe('three')
 })
 
 it('never changes the Markdown', () => {

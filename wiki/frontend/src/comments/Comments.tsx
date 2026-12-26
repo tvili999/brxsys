@@ -5,6 +5,7 @@ import type { Thread } from '../api'
 import type { ThreadKey } from '../editor/comments'
 import { shortDate } from '../history/list'
 import { whoMade } from '../history/sessions'
+import { dropSecondClick } from './secondClick'
 import { stack, type Places } from './stack'
 import { CommentForm, Quote, ThreadCard, type ThreadTools } from './ThreadCard'
 import { commentDate } from './threads'
@@ -74,6 +75,18 @@ export function CommentColumn({ threads, places, active, tools, onActivate, star
     return () => observer.disconnect()
   })
 
+  // A thread that was just started takes the focus from its form, once it's at its text.
+  const started = useRef(false)
+  useLayoutEffect(() => {
+    if (starting) started.current = true
+    else if (started.current) {
+      const card = active === null ? undefined : cards.current.get(active)
+      if (active !== null && !card) return
+      started.current = false
+      if (document.activeElement === document.body) card?.focus({ preventScroll: true })
+    }
+  })
+
   return (
     <aside className="wk-threads" aria-label="Comments">
       {beside.map(({ card }) => card)}
@@ -93,7 +106,7 @@ export function CommentSheet({ threads, active, tools, onActivate, starting }: S
       title={
         <span className="wk-sheet-title">
           {starting ? 'New comment' : 'Comments'}
-          <IconButton size="sm" variant="ghost" label="Close" icon={<X />} onClick={close} />
+          <IconButton size="sm" variant="ghost" label="Close" icon={<X />} onClick={(event) => (dropSecondClick(event), close())} />
         </span>
       }
     >
@@ -146,7 +159,7 @@ export function ResolvedThreads({ open, onClose, threads, tools, onReopen }: Res
       icon={<MessageSquareText />}
       title="Resolved comments"
       actions={
-        <Button variant="ghost" onClick={onClose}>
+        <Button variant="ghost" onClick={(event) => (dropSecondClick(event), onClose())}>
           Close
         </Button>
       }
@@ -165,7 +178,7 @@ export function ResolvedThreads({ open, onClose, threads, tools, onReopen }: Res
                   Resolved by {whoMade(thread.resolved_by ?? '', { package: thread.resolved_package, session_id: thread.resolved_session })},{' '}
                   <time dateTime={thread.resolved_at!}>{commentDate(thread.resolved_at!, shortDate)}</time>
                 </span>
-                <Button size="sm" icon={<RotateCcw />} onClick={() => onReopen(thread)}>
+                <Button size="sm" icon={<RotateCcw />} onClick={(event) => (dropSecondClick(event), onReopen(thread))}>
                   Reopen
                 </Button>
               </div>

@@ -69,7 +69,8 @@ its thread is beside it on the right, or over the page on narrow screens when th
 - **A thread stays on its text** (`frontend/src/comments/anchor.ts`). It remembers the text as it reads, with 64
   characters from each side, as it was last seen and as it was at first. While the page is open the editor carries it
   through the changes. After others' changes, a reload or going back in the history, it's looked for: exactly as it was,
-  then edited, by the fewest words added, removed or replaced, then moved elsewhere.
+  then edited, by the fewest words added, removed or replaced, then moved elsewhere. The same words in a line that was
+  beside it all along aren't it.
 - **When the text is gone**, the thread is listed below the page with the text it was about. It goes back to the text
   when that comes back.
 - The page that shows a change saved tells the backend where the texts are now (`PUT /pages/<id>/anchors`), so many

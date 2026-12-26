@@ -15,7 +15,12 @@ type Marks = {
   ranges: ReadonlyMap<ThreadKey, Range | null>
   active: ThreadKey | null
   drawn: DecorationSet
+  /** The documents before the last changes, and where the texts were in them. */
+  past: readonly { doc: EditorState['doc']; ranges: Marks['ranges'] }[]
 }
+
+/** How many changes back an undo finds the texts as they were. */
+const PAST = 1000
 
 type Change = {
   set?: Iterable<[ThreadKey, Range | null]>
@@ -45,16 +50,20 @@ function draw(doc: EditorState['doc'], ranges: Marks['ranges'], active: ThreadKe
 export const comments = new Plugin<Marks>({
   key,
   state: {
-    init: () => ({ ranges: new Map(), active: null, drawn: DecorationSet.empty }),
+    init: () => ({ ranges: new Map(), active: null, drawn: DecorationSet.empty, past: [] }),
     apply(tr, old) {
       const change = tr.getMeta(key) as Change | undefined
       if (!change && !tr.docChanged) return old
       const ranges = new Map(old.ranges)
       if (tr.docChanged) for (const [thread, range] of ranges) ranges.set(thread, mapped(range, tr))
+      // What undo puts back at the end of a range was in it before, which the mapping can't tell.
+      const before = tr.getMeta('history$') && old.past.findLast(({ doc }) => doc.content.size === tr.doc.content.size && doc.eq(tr.doc))
+      if (before) for (const [thread, range] of before.ranges) if (range && ranges.has(thread)) ranges.set(thread, range)
       for (const [thread, range] of change?.set ?? []) ranges.set(thread, range)
       for (const thread of change?.drop ?? []) ranges.delete(thread)
       const active = change?.active === undefined ? old.active : change.active
-      return { ranges, active, drawn: draw(tr.doc, ranges, active) }
+      const past = tr.docChanged ? [...old.past.slice(1 - PAST), { doc: tr.before, ranges: old.ranges }] : old.past
+      return { ranges, active, drawn: draw(tr.doc, ranges, active), past }
     },
   },
   props: {

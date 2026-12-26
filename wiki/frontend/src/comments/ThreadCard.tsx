@@ -8,6 +8,7 @@ import { SessionLink, WhoIcon } from '../history/Who'
 import { Menu, MenuItem } from '../Menu'
 import { session } from '../session'
 import { readable } from './anchor'
+import { dropSecondClick } from './secondClick'
 import { commentDate, written } from './threads'
 
 /** What the cards of a page's threads need, and do. */
@@ -39,6 +40,9 @@ type FormProps = {
   /** Without it there's no "Cancel", and the button to send shows once something's typed. */
   onCancel?: () => void
 }
+
+/** Whether the focus is within an element, or nowhere, as when what had it went: then it can be moved. */
+const hasFocus = (element: Element | null | undefined) => document.activeElement === document.body || !!element?.contains(document.activeElement)
 
 /** A field for a comment. */
 export function CommentForm({ name, label, placeholder, initial = '', submit, autoFocus = false, onSubmit, onCancel }: FormProps) {
@@ -76,11 +80,15 @@ export function CommentForm({ name, label, placeholder, initial = '', submit, au
   const send = async () => {
     if (!body || busy.current) return
     busy.current = true
+    const { current } = field
+    const byButton = document.activeElement !== current
     setSending(true)
     try {
       await onSubmit(body)
       written.delete(name)
       setText('')
+      // The button goes with the text. A form that can be cancelled goes itself.
+      if (byButton && !onCancel && hasFocus(current?.form)) current?.focus({ preventScroll: true })
     } catch (err) {
       toast({ tone: 'rose', message: `The comment wasn't saved: ${messageOf(err)}` })
     } finally {
@@ -100,6 +108,13 @@ export function CommentForm({ name, label, placeholder, initial = '', submit, au
         event.preventDefault()
         void send()
       }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.nativeEvent.isComposing || !onCancel) return
+        event.preventDefault()
+        event.stopPropagation()
+        // Unlike with "Cancel", what's typed is kept for the next time.
+        if (!busy.current) onCancel()
+      }}
     >
       <textarea
         ref={field}
@@ -115,10 +130,6 @@ export function CommentForm({ name, label, placeholder, initial = '', submit, au
           if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
             event.preventDefault()
             void send()
-          } else if (event.key === 'Escape' && onCancel && text === initial) {
-            event.preventDefault()
-            event.stopPropagation()
-            cancel()
           }
         }}
       />
@@ -142,9 +153,15 @@ function CommentItem({ comment, last, active, tools }: { comment: Comment; last:
   const toast = useToast()
   const [editing, setEditing] = useState(() => written.has(`edit:${comment.id}`))
   const [deleting, setDeleting] = useState(false)
+  const item = useRef<HTMLLIElement>(null)
   const state = session.getState()
   const mine = state.status === 'ready' && state.grant.user.id === comment.user_id
   const who = whoMade(comment.username, comment)
+
+  const endEdit = () => {
+    if (hasFocus(item.current)) item.current?.closest<HTMLElement>('.wk-thread')?.focus({ preventScroll: true })
+    setEditing(false)
+  }
 
   const remove = async () => {
     setDeleting(false)
@@ -157,7 +174,7 @@ function CommentItem({ comment, last, active, tools }: { comment: Comment; last:
   }
 
   return (
-    <li className="wk-comment">
+    <li ref={item} className="wk-comment">
       <div className="wk-comment-header">
         <WhoIcon username={comment.username} made={comment} />
         <span className="wk-comment-who">{who}</span>
@@ -193,9 +210,9 @@ function CommentItem({ comment, last, active, tools }: { comment: Comment; last:
           autoFocus
           onSubmit={async (body) => {
             tools.put(await api.editComment(comment.id, body))
-            setEditing(false)
+            endEdit()
           }}
-          onCancel={() => setEditing(false)}
+          onCancel={endEdit}
         />
       ) : (
         <p className="wk-comment-body">
@@ -214,10 +231,10 @@ function CommentItem({ comment, last, active, tools }: { comment: Comment; last:
         description={last ? 'It’s the only one on this text. It can’t be brought back.' : 'It can’t be brought back.'}
         actions={
           <>
-            <Button variant="ghost" onClick={() => setDeleting(false)}>
+            <Button variant="ghost" onClick={(event) => (dropSecondClick(event), setDeleting(false))}>
               Keep it
             </Button>
-            <Button variant="danger" onClick={() => void remove()}>
+            <Button variant="danger" onClick={(event) => (dropSecondClick(event), void remove())}>
               Delete comment
             </Button>
           </>
@@ -267,7 +284,7 @@ export function ThreadCard({ thread, active, tools, quote, actions, onActivate, 
       className={cx('wk-thread', active && 'wk-thread--active')}
       aria-label={`Comments on “${readable(quote ?? thread.quote)}”`}
       aria-current={(onActivate && active) || undefined}
-      tabIndex={onActivate ? 0 : undefined}
+      tabIndex={onActivate ? 0 : -1}
       onFocus={onActivate}
       onClick={onActivate}
     >

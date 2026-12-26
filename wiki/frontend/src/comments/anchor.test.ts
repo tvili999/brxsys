@@ -139,6 +139,14 @@ describe('finding a text again', () => {
     expect(find('Set the name in the file, then restart the server.', short)).toBeNull()
   })
 
+  it('not on a line beside it that has the same text, once its own is deleted', () => {
+    const list = anchorIn('- one: on\n- two: on\n- three: ‹on›\n- four: on')
+    expect(find('- zero: on\n- one: on\n- two: on\n- four: on', list)).toBeNull()
+    expect(find('- one: on\n- two: on\n- third: on\n- four: on', list)).toBe('one: on\ntwo: on\nthird: ‹on›\nfour: on')
+    const long = anchorIn('- a: restart it after each change\n- b: ‹restart it after each change›')
+    expect(find('- a: restart it after each change', long)).toBeNull()
+  })
+
   it('a word that was changed a little', () => {
     const word = anchorIn('Then ‹restart› the server, and wait for it.')
     expect(find('Then restarting the server, and wait for it.', word)).toBe('Then ‹restarting› the server, and wait for it.')
