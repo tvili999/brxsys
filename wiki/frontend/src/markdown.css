@@ -1,0 +1,173 @@
+/* A page's formatted Markdown. */
+
+.wk-markdown {
+  font-size: 16px;
+  line-height: 1.625;
+  overflow-wrap: anywhere;
+}
+
+.wk-markdown > :first-child {
+  margin-top: 0;
+}
+
+.wk-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.wk-markdown :is(p, ul, ol, pre, blockquote, .wk-table) {
+  margin: 0 0 12px;
+}
+
+.wk-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 26px 0 8px;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.wk-markdown h1 {
+  font-size: 25px;
+}
+
+.wk-markdown h2 {
+  font-size: 21px;
+}
+
+.wk-markdown h3 {
+  font-size: 18px;
+}
+
+.wk-markdown :is(ul, ol) {
+  padding-left: 28px;
+}
+
+.wk-markdown li::marker {
+  color: var(--bx-text-2);
+}
+
+.wk-markdown li + li {
+  margin-top: 4px;
+}
+
+.wk-markdown li > :is(ul, ol) {
+  margin: 4px 0 0;
+}
+
+/* Task lists: the checkbox replaces the bullet. */
+.wk-markdown li:has(> input[type='checkbox'], > p > input[type='checkbox']) {
+  list-style: none;
+}
+
+.wk-markdown li input[type='checkbox'] {
+  margin: 0 8px 0 -22px;
+}
+
+.wk-markdown code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--bx-surface-2);
+  font-family: var(--bx-font-mono);
+  font-size: 0.875em;
+}
+
+/* The code scrolls, not the block, whose rounded corners then clip the scrollbar. */
+.wk-markdown pre {
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--bx-surface-2);
+}
+
+.wk-markdown pre code {
+  display: block;
+  padding: 13px 16px;
+  overflow-x: auto;
+  background: none;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: normal;
+  scrollbar-width: thin;
+}
+
+.wk-markdown blockquote {
+  padding-left: 14px;
+  border-left: 3px solid var(--bx-surface-3);
+  color: var(--bx-text-2);
+}
+
+.wk-markdown hr {
+  margin: 22px 0;
+  border: 0;
+  border-top: 1px solid var(--bx-line);
+}
+
+.wk-table {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+
+.wk-table table {
+  border-collapse: collapse;
+}
+
+.wk-table :is(th, td) {
+  padding: 7px 12px;
+  border: 1px solid var(--bx-line);
+  text-align: left;
+}
+
+.wk-table th {
+  background: var(--bx-surface-2);
+  font-weight: 600;
+}
+
+/* A stored image: a click opens it in the file viewer. */
+.wk-image {
+  display: block;
+  max-width: 100%;
+  margin: 6px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  cursor: zoom-in;
+}
+
+.wk-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 560px;
+  border: 1px solid var(--bx-line);
+  border-radius: 12px;
+}
+
+.wk-image:focus-visible {
+  outline: 2px solid var(--bx-accent);
+  outline-offset: 2px;
+}
+
+.wk-loading {
+  display: block;
+  width: 100%;
+  height: 120px;
+  border-radius: 12px;
+  background: var(--bx-surface-2);
+}
+
+.wk-missing {
+  color: var(--bx-text-3);
+  font-style: italic;
+}
+
+/* A link to a page or a file. */
+.wk-link .lucide {
+  width: 0.9em;
+  height: 0.9em;
+  margin-right: 4px;
+  vertical-align: -0.08em;
+}
+
+.wk-link--gone {
+  color: var(--bx-text-3);
+  text-decoration: line-through;
+}

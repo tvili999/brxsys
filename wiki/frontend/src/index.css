@@ -1,0 +1,821 @@
+/* App-specific layout. Tokens, base styles and components come from @brxsys/ui-kit. */
+@import './markdown.css';
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/* The tree on the left, the page on the right. */
+.wk-app {
+  display: flex;
+  gap: 12px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 4px 12px 12px;
+}
+
+.wk-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.wk-message {
+  margin: auto;
+  padding: 48px 24px;
+}
+
+/* The tree */
+
+.wk-sidebar {
+  display: flex;
+  flex: 0 0 270px;
+  flex-direction: column;
+  box-sizing: border-box;
+  /* Its names are cut off rather than widening it. */
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 8px;
+  border-radius: var(--bx-radius-card);
+  background: var(--bx-surface-2);
+}
+
+.wk-sidebar:focus {
+  outline: 0;
+}
+
+.wk-sidebar .bx-icon-button--ghost:hover {
+  background: var(--bx-surface-3);
+}
+
+.wk-sidebar-header {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 2px 0 8px;
+}
+
+.wk-sidebar-header h2 {
+  flex: 1;
+  margin: 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+}
+
+.wk-tree,
+.wk-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wk-tree {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.wk-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: 36px;
+  padding-right: 4px;
+  border-radius: 10px;
+  user-select: none;
+}
+
+.wk-row:hover {
+  background: color-mix(in srgb, var(--bx-surface) 55%, transparent);
+}
+
+.wk-row--current,
+.wk-row--current:hover {
+  background: var(--bx-surface);
+  font-weight: 600;
+}
+
+.wk-row--dragged {
+  opacity: 0.4;
+}
+
+.wk-chevron {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 28px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--bx-text-3);
+}
+
+button.wk-chevron {
+  cursor: pointer;
+}
+
+button.wk-chevron:hover {
+  background: var(--bx-surface-3);
+}
+
+.wk-chevron .lucide {
+  width: 12px;
+  height: 12px;
+}
+
+.wk-row a {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  align-self: stretch;
+  min-width: 0;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.wk-row a:focus-visible {
+  outline-offset: -2px;
+}
+
+.wk-row a .lucide {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--bx-text-2);
+}
+
+.wk-row--current a .lucide {
+  color: var(--bx-accent-text);
+}
+
+.wk-row a span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The current page's "+" always shows, the others' with the mouse over them or from the keyboard. */
+.wk-row .wk-add {
+  display: none;
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+
+.wk-row--current .wk-add,
+.wk-row:has(:focus-visible) .wk-add {
+  display: inline-flex;
+}
+
+@media (hover: hover) {
+  .wk-row:hover .wk-add {
+    display: inline-flex;
+  }
+}
+
+/* Where a dragged page would land: in a page, or on a line above or below it. */
+.wk-row--inside,
+.wk-row--inside:hover {
+  outline: 1.5px dashed var(--bx-accent);
+  outline-offset: -1.5px;
+  background: var(--bx-accent-soft);
+}
+
+.wk-row--before::before,
+.wk-row--after::before,
+.wk-tree-end--over::before {
+  content: '';
+  position: absolute;
+  right: 4px;
+  left: 8px;
+  z-index: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--bx-accent);
+  pointer-events: none;
+}
+
+.wk-row--before::before,
+.wk-tree-end--over::before {
+  top: -1px;
+}
+
+.wk-row--after::before {
+  bottom: -1px;
+}
+
+.wk-tree-end {
+  position: relative;
+  flex: 1 0 36px;
+}
+
+/* The page */
+
+.wk-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  border-radius: var(--bx-radius-card);
+  background: var(--bx-surface);
+  box-shadow: var(--bx-shadow);
+}
+
+.wk-page-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 0 20px 0 28px;
+  background: var(--bx-surface);
+}
+
+.wk-tree-button {
+  display: none;
+}
+
+.wk-crumbs {
+  flex: 1;
+  min-width: 0;
+}
+
+.wk-crumbs ol {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  list-style: none;
+}
+
+.wk-crumbs li {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 28px;
+}
+
+.wk-crumbs li.wk-crumbs-more {
+  flex: none;
+}
+
+.wk-crumbs .lucide {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--bx-text-3);
+}
+
+.wk-crumbs :is(li > button, li > span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wk-crumbs :is(li > button, .menu > button) {
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wk-crumbs .menu > button {
+  padding: 6px 8px;
+}
+
+.wk-crumbs button:hover {
+  color: var(--bx-text);
+}
+
+.wk-crumbs [aria-current] {
+  color: var(--bx-text);
+  font-weight: 600;
+}
+
+.wk-status {
+  flex: none;
+  color: var(--bx-text-3);
+  font-size: var(--bx-text-small);
+}
+
+.wk-status--failed,
+.wk-status--conflict,
+.wk-status--deleted {
+  color: var(--bx-rose);
+  font-weight: 600;
+}
+
+.wk-menu-button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--bx-text-2);
+  cursor: pointer;
+}
+
+.wk-menu-button:hover,
+.wk-menu-button.menu-button--open {
+  background: var(--bx-surface-2);
+}
+
+.wk-menu-button .lucide {
+  width: 18px;
+  height: 18px;
+}
+
+.wk-banner {
+  flex: none;
+  margin: 0 28px 12px;
+}
+
+.wk-banner-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wk-doc {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 792px;
+  padding: 22px 56px 56px;
+}
+
+.wk-title {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 16px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--bx-text);
+  font: inherit;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 42px;
+  resize: none;
+}
+
+.wk-title::placeholder {
+  color: var(--bx-text-3);
+}
+
+.wk-empty {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bx-text-3);
+  font: inherit;
+  font-size: 16px;
+  cursor: text;
+}
+
+.wk-subpages h2 {
+  margin: 34px 0 8px;
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.wk-subpages ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wk-subpages button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--bx-line);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wk-subpages button:hover span {
+  color: var(--bx-accent-text);
+}
+
+.wk-subpages button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wk-subpages .lucide {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--bx-text-2);
+}
+
+.wk-subpages .wk-new-subpage {
+  color: var(--bx-text-2);
+  font-weight: 400;
+}
+
+/* The text box */
+
+.wk-editor {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--bx-line);
+  border-radius: 14px;
+}
+
+.wk-editor:focus-within {
+  border-color: var(--bx-accent);
+}
+
+.wk-editor--drop {
+  border-style: dashed;
+  background: var(--bx-accent-soft);
+}
+
+.wk-editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 12lh;
+  /* Where the box can't grow with its text (no field-sizing), it can be dragged larger. */
+  resize: vertical;
+  padding: 14px 16px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--bx-text);
+  font-family: var(--bx-font-mono);
+  font-size: 14px;
+  line-height: 1.6;
+  field-sizing: content;
+}
+
+@supports (field-sizing: content) {
+  .wk-editor textarea {
+    resize: none;
+  }
+}
+
+.wk-editor-footer {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-top: 1px solid var(--bx-line);
+  color: var(--bx-text-3);
+  font-size: var(--bx-text-tiny);
+}
+
+.wk-editor-footer span {
+  margin-left: 8px;
+}
+
+.wk-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0 12px 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.wk-upload span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wk-upload progress {
+  width: 160px;
+  accent-color: var(--bx-accent);
+}
+
+.wk-upload .lucide {
+  width: 15px;
+  height: 15px;
+  animation: wk-spin 900ms linear infinite;
+}
+
+@keyframes wk-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+/* The move dialog */
+
+.wk-targets {
+  max-height: min(340px, 45dvh);
+  margin: 0 0 16px;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+}
+
+.wk-targets legend {
+  padding: 0 0 6px;
+  color: var(--bx-text);
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+}
+
+.wk-target {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding-right: 10px;
+  border-radius: 10px;
+  color: var(--bx-text);
+  cursor: pointer;
+}
+
+/* The row shows what's picked; the radio button is there for the keyboard and screen readers. */
+.wk-target input {
+  position: absolute;
+  opacity: 0;
+}
+
+.wk-target:hover {
+  background: var(--bx-surface-2);
+}
+
+.wk-target:has(:checked) {
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+  font-weight: 600;
+}
+
+.wk-target:has(:focus-visible) {
+  outline: 2px solid var(--bx-accent);
+  outline-offset: -2px;
+}
+
+.wk-target--disabled {
+  background: none;
+  color: var(--bx-text-3);
+  cursor: default;
+}
+
+.wk-target .lucide {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.wk-target span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wk-move-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.wk-move .bx-modal-description {
+  overflow-wrap: anywhere;
+}
+
+/* Menus */
+
+.menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.menu-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 230px;
+  max-height: min(380px, 60vh);
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  border: 1px solid var(--bx-line);
+  border-radius: 14px;
+  background: var(--bx-surface);
+  box-shadow: var(--bx-shadow-overlay);
+}
+
+.menu-popover--right {
+  right: 0;
+}
+
+.menu-popover--left {
+  left: 0;
+}
+
+/* Opened above its button when there's more room there (see Menu.tsx, which also shifts it sideways). */
+.menu-popover--up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--bx-text);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover {
+  background: var(--bx-surface-2);
+}
+
+.menu-item > .lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--bx-text-2);
+}
+
+.menu-item--danger,
+.menu-item--danger > .lucide {
+  color: var(--bx-rose);
+}
+
+.menu-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+/* Touch screens: iOS zooms in on a focused field under 16px, and rows need a finger's height. */
+@media (width < 640px), (pointer: coarse) {
+  .wk-editor textarea {
+    font-size: 16px;
+  }
+}
+
+@media (pointer: coarse) {
+  .wk-row {
+    height: 42px;
+  }
+
+  .wk-chevron {
+    width: 30px;
+    height: 40px;
+    margin-left: -8px;
+  }
+
+  .wk-row .wk-add {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* Tablets and narrow frames: the tree is a panel over the page, opened from the page's header. */
+@media (width < 960px) {
+  .wk-app {
+    padding: 4px 8px 8px;
+  }
+
+  .wk-tree-button {
+    display: inline-flex;
+    flex: none;
+  }
+
+  .wk-page-header {
+    padding: 0 12px 0 8px;
+  }
+
+  .wk-sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    width: min(320px, 85vw);
+    padding: max(12px, env(safe-area-inset-top)) 8px max(12px, env(safe-area-inset-bottom))
+      max(8px, env(safe-area-inset-left));
+    border-radius: 0;
+    box-shadow: var(--bx-shadow-overlay);
+    transform: translateX(-100%);
+    /* Hidden when closed, so its rows aren't reached with Tab; after the slide, when closing. */
+    visibility: hidden;
+    transition:
+      transform 200ms ease-out,
+      visibility 0s 200ms;
+  }
+
+  .wk-sidebar--open {
+    transform: none;
+    visibility: visible;
+    transition: transform 200ms ease-out;
+  }
+
+  .wk-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+    background: var(--bx-backdrop);
+  }
+}
+
+@media (width < 960px) and (prefers-reduced-motion: reduce) {
+  .wk-sidebar,
+  .wk-sidebar--open {
+    transition: none;
+  }
+}
+
+@media (width < 640px) {
+  .wk-page-header {
+    gap: 8px;
+  }
+
+  /* The page's own name is right below: the room is for the page it's under. */
+  .wk-crumbs li[aria-current]:not(:first-child),
+  .wk-crumbs li:nth-last-child(2) > .lucide {
+    display: none;
+  }
+
+  .wk-doc {
+    padding: 8px 16px 40px;
+  }
+
+  .wk-title {
+    font-size: 27px;
+    line-height: 34px;
+  }
+
+  .wk-banner {
+    margin: 0 12px 12px;
+  }
+
+  .bx-banner:has(.wk-banner-actions) {
+    flex-wrap: wrap;
+  }
+}
