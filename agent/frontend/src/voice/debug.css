@@ -1,5 +1,6 @@
 /* The voice panel's debug view. Beside the sessions tree it goes below the conversation and the panel,
-   which share the card's upper half; on narrow frames it's a screen of its own over the panel. */
+   which share the card's upper half; on narrow or short frames, where the halves would be too small to use,
+   it's a screen of its own over the panel (the same media query is in Debug.tsx). */
 .chat-card:has(> .voice-debug) {
   display: grid;
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
@@ -447,7 +448,7 @@
   font-size: var(--bx-text-small);
 }
 
-@media (width < 960px) {
+@media (width < 960px), (height < 800px) {
   .chat-card:has(> .voice-debug) {
     display: flex;
   }
@@ -469,6 +470,17 @@
 
 /* A phone: the text goes under the rest, and the details over the list. */
 @media (width < 640px) {
+  /* The legend has a line of its own: the header's buttons need the width. */
+  .voice-debug-header {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .voice-debug-legend {
+    flex-basis: 100%;
+    order: 1;
+  }
+
   .voice-lane-names {
     width: 54px;
   }

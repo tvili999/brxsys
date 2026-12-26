@@ -9,18 +9,18 @@ import { entriesOf, liveEntries, seconds, startOf } from './log'
 import { Timeline, type TimelineHandle } from './Timeline'
 import './debug.css'
 
-/** Under the kit's tablet breakpoint the view is a screen of its own (see debug.css). */
-const NARROW = '(width < 960px)'
+/** Under the kit's tablet breakpoint, or in a short frame, the view is a screen of its own (see debug.css). */
+const COVERS = '(width < 960px), (height < 800px)'
 const COPIED_MS = 2_000
 
-function useNarrow() {
+function useCovers() {
   return useSyncExternalStore(
     (listener) => {
-      const media = window.matchMedia(NARROW)
+      const media = window.matchMedia(COVERS)
       media.addEventListener('change', listener)
       return () => media.removeEventListener('change', listener)
     },
-    () => window.matchMedia(NARROW).matches,
+    () => window.matchMedia(COVERS).matches,
   )
 }
 
@@ -99,12 +99,12 @@ export function Debug({
   const copy = async () => setCopied((await copyText(JSON.stringify(events, null, 2))) ? 'copied' : 'failed')
 
   const section = useRef<HTMLElement>(null)
-  const narrow = useNarrow()
-  useBackToClose(narrow, onClose)
-  useBackToClose(narrow && entry !== undefined, deselect)
+  const covers = useCovers()
+  useBackToClose(covers, onClose)
+  useBackToClose(covers && entry !== undefined, deselect)
   useEffect(() => {
-    if (narrow) section.current?.focus({ preventScroll: true })
-  }, [narrow])
+    if (covers) section.current?.focus({ preventScroll: true })
+  }, [covers])
 
   return (
     <section
@@ -113,8 +113,8 @@ export function Debug({
       aria-label="Debug view"
       tabIndex={-1}
       onKeyDown={(event) => {
-        // Escape closes the details, then on narrow frames the view, before the panel.
-        if (event.key !== 'Escape' || (!entry && !narrow)) return
+        // Escape closes the details, then on small frames the view, before the panel.
+        if (event.key !== 'Escape' || (!entry && !covers)) return
         event.preventDefault()
         if (entry) deselect()
         else onClose()
