@@ -6,8 +6,10 @@ mod files;
 mod pages;
 mod patch;
 mod search;
+mod skills;
 mod spa;
 mod system;
+mod tools;
 mod user;
 mod versions;
 
@@ -28,7 +30,10 @@ pub struct AppState {
 }
 
 fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
-    let router = Router::new().nest("/api", api::router(state));
+    let router = Router::new()
+        .nest("/api", api::router(state.clone()))
+        .merge(tools::router().with_state(state))
+        .merge(skills::router());
 
     // In dev, Vite serves the frontend and proxies /api here.
     let router = match static_dir {

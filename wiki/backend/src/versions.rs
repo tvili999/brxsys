@@ -199,9 +199,14 @@ impl Change {
 
     /// Records a change of a page's title or content: as a version of its own, or as part of the
     /// latest one when that's the same person's edit in the same sitting. What a package did for
-    /// a user (a session's change) always stays apart.
-    pub async fn record_edit(&mut self, page_id: i64) -> Result<(), ApiError> {
-        let own_page = self.author.package.is_none();
+    /// a user (a session's change) always stays apart, and so does a change with a `summary` of its
+    /// own from the changes before it.
+    pub async fn record_edit(
+        &mut self,
+        page_id: i64,
+        summary: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let own_page = self.author.package.is_none() && summary.is_none();
         let latest: Option<i64> = sqlx::query_scalar(
             "SELECT v.id FROM versions v JOIN pages p ON p.id = v.page_id AND p.version = v.number
              WHERE p.id = ?1 AND ?2 AND v.kind IN ('edit', 'rename') AND v.user_id = ?3
@@ -228,7 +233,7 @@ impl Change {
                 .bind(page_id)
                 .fetch_one(&mut *self.tx)
                 .await?;
-        let (kind, summary) = match (title != old_title, content != old_content) {
+        let (kind, mut described) = match (title != old_title, content != old_content) {
             (true, false) => (
                 Kind::Rename,
                 format!("Renamed from “{old_title}” to “{title}”"),
@@ -242,8 +247,16 @@ impl Change {
             (false, false) => (Kind::Edit, "Edited, and changed it back".to_owned()),
         };
 
+        if let Some(summary) = summary {
+            // A new name is told in any case: a summary may leave it out.
+            described = match title != old_title {
+                true => format!("Renamed from “{old_title}” to “{title}”: {summary}"),
+                false => summary.to_owned(),
+            };
+        }
+
         let Some(latest) = latest else {
-            return self.record(page_id, kind, &summary, None).await;
+            return self.record(page_id, kind, &described, None).await;
         };
         let number = self.next_number(page_id).await?;
         sqlx::query(
@@ -253,7 +266,7 @@ impl Change {
         )
         .bind(number)
         .bind(kind.as_str())
-        .bind(&summary)
+        .bind(&described)
         .bind(&title)
         .bind(&content)
         .bind(&self.author.name)
