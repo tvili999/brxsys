@@ -159,6 +159,7 @@ function Talk({
         <textarea
           ref={box}
           id="voice-draft"
+          dir="auto"
           className={cx('voice-draft', rewriting && !editing && edit === null && 'voice-draft--writing')}
           rows={3}
           placeholder={ready ? 'The prompt appears here as you talk.' : ''}
@@ -170,11 +171,11 @@ function Talk({
         />
 
         <div className="voice-reply" aria-live="polite">
-          {reply.text && <p>{reply.text}</p>}
+          {reply.text && <p dir="auto">{reply.text}</p>}
           {reply.questions.length > 0 && (
             <ul>
               {reply.questions.map((question, index) => (
-                <li key={index}>{question}</li>
+                <li key={index} dir="auto">{question}</li>
               ))}
             </ul>
           )}
@@ -203,12 +204,16 @@ function Talk({
         <h3 className="voice-label">Heard</h3>
         <div ref={heard} className="voice-heard">
           {state.heard.map(({ id, text }) => (
-            <p key={id}>{text}</p>
+            <p key={id} dir="auto">{text}</p>
           ))}
           {unsent.map(({ key, text }) => (
-            <p key={key}>{text}</p>
+            <p key={key} dir="auto">{text}</p>
           ))}
-          {interim && <p className="voice-interim">{interim}</p>}
+          {interim && (
+            <p className="voice-interim" dir="auto">
+              {interim}
+            </p>
+          )}
         </div>
         {offline && (
           <p className="voice-note" role="status">

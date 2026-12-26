@@ -376,6 +376,28 @@ async fn streams_the_events() {
     assert!(stored(&agent, id).await.is_empty());
 }
 
+/// What comes for a session while it's deleted leaves no conversation of it in memory, whose
+/// streams would never end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn forgets_a_session_deleted_meanwhile() {
+    let agent = Agent::new().await;
+    for _ in 0..50 {
+        let id = session(&agent, "gone").await;
+        let asks: Vec<_> = (0..16)
+            .map(|_| {
+                let state = agent.state.clone();
+                tokio::spawn(async move { voice_of(&state, User(1), id).await.is_ok() })
+            })
+            .collect();
+        sessions::remove(&agent.state, User(1), id).await.unwrap();
+        for ask in asks {
+            ask.await.unwrap();
+        }
+        let active = agent.state.runs.voices.active.lock().unwrap();
+        assert!(!active.contains_key(&id));
+    }
+}
+
 /// A summary counts for what came before it, and long conversations are cut to their ends.
 #[tokio::test]
 async fn knows_the_session_within_limits() {

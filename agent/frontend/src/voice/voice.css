@@ -127,13 +127,13 @@
 
 .voice-reply li {
   position: relative;
-  padding-left: 17px;
+  padding-inline-start: 17px;
 }
 
 .voice-reply li::before {
   position: absolute;
   top: 8px;
-  left: 0;
+  inset-inline-start: 0;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -245,6 +245,14 @@
 .voice-send {
   height: 46px;
   border-radius: var(--bx-radius-pill);
+}
+
+/* A phone on its side: the draft gets the room, and what's heard its last line. */
+@media (height < 420px) {
+  .voice-heard {
+    max-height: 22px;
+    margin-bottom: 8px;
+  }
 }
 
 /* iOS zooms in on a focused field under 16px. */

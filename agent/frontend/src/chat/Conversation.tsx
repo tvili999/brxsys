@@ -1250,6 +1250,16 @@ function Composer({
     element.style.height = `${element.scrollHeight}px`
   }, [text])
 
+  // The voice panel closed with the focus in it: it comes back to the button that opens it.
+  const voiceButton = useRef<HTMLButtonElement>(null)
+  const voiceOpen = voice?.open ?? false
+  const voiceWasOpen = useRef(voiceOpen)
+  useEffect(() => {
+    const closed = voiceWasOpen.current && !voiceOpen
+    voiceWasOpen.current = voiceOpen
+    if (closed && document.activeElement === document.body) voiceButton.current?.focus()
+  }, [voiceOpen])
+
   const send = () => {
     const message = text.trim()
     if ((!message && files.length === 0) || busy || held) return
@@ -1401,6 +1411,7 @@ function Composer({
       )}
       {voice && (
         <IconButton
+          ref={voiceButton}
           variant="ghost"
           size="sm"
           className={cx('chat-voice-button', voice.open && 'chat-voice-button--open')}

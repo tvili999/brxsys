@@ -534,7 +534,11 @@ impl Voice {
             .ok_or_else(|| format!("{provider} has no model to answer with now"))?;
         let choice = ModelChoice {
             provider: Some(provider.clone()),
-            effort: small.efforts.first().map(|effort| effort.as_str().to_owned()),
+            // The lowest, in whatever order the provider lists them.
+            effort: Effort::ALL
+                .into_iter()
+                .find(|effort| small.efforts.contains(effort))
+                .map(|effort| effort.as_str().to_owned()),
             model: Some(small.id),
         };
         *self.small.lock().unwrap() = Some((own, choice.clone(), Instant::now()));
@@ -900,7 +904,16 @@ pub fn router() -> Router<AppState> {
 /// The voice conversation of a session of the user's.
 async fn voice_of(state: &AppState, user: User, id: i64) -> Result<Arc<Voice>, ApiError> {
     sessions::ensure_owned(&state.db, user, id).await?;
-    Ok(state.runs.voices.of(id))
+    let voice = state.runs.voices.of(id);
+    // Deleted between the two, it was forgotten before it was made here: it would stay in memory,
+    // and its streams would never end.
+    if let Err(err) = sessions::ensure_owned(&state.db, user, id).await {
+        if matches!(err, ApiError::NotFound) {
+            state.runs.voices.forget(id);
+        }
+        return Err(err);
+    }
+    Ok(voice)
 }
 
 #[derive(Deserialize)]
