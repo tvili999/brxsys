@@ -49,13 +49,17 @@ const UI_ANSWER: &str = "ui_answer";
 const RUNNING: &str = "running";
 
 /// A session's last activity: its last message, reply or compaction (`updated_at`), or the start
-/// or end of its last run, whichever came later, its subagents' included (they go with it, so a
-/// subagent at work keeps its parent). A temporary session's clock runs from it.
+/// or end of its last run, or the last of its voice conversation, whichever came latest, its
+/// subagents' included (they go with it, so a subagent at work keeps its parent). A temporary
+/// session's clock runs from it.
 macro_rules! last_active {
     () => {
         "max(sessions.updated_at, COALESCE(sessions.last_end_at, sessions.updated_at),
              COALESCE((SELECT max(max(sub.updated_at, COALESCE(sub.last_end_at, sub.updated_at)))
                        FROM sessions AS sub WHERE sub.parent_id = sessions.id),
+                      sessions.updated_at),
+             COALESCE((SELECT voice.created_at FROM voice_events AS voice
+                       WHERE voice.session_id = sessions.id ORDER BY voice.id DESC LIMIT 1),
                       sessions.updated_at))"
     };
 }
@@ -503,8 +507,10 @@ pub async fn remove(state: &AppState, user: User, id: i64) -> Result<(), ApiErro
     // A run of a deleted session has nowhere to put its reply. Stopping the session's run stops
     // its subagents' too, but they may also run without it (a message sent to one).
     state.runs.stop(id);
+    state.runs.voices.forget(id);
     for subagent in subagents {
         state.runs.stop(subagent);
+        state.runs.voices.forget(subagent);
     }
     Ok(())
 }
@@ -673,6 +679,43 @@ pub async fn load_messages<'e>(db: impl SqliteExecutor<'e>, id: i64) -> Result<V
     .fetch_all(db)
     .await?;
     rows.into_iter().map(Message::try_from).collect()
+}
+
+/// The session's newest messages, at least `limit` of them if it has that many, oldest first.
+pub async fn recent_messages(
+    db: &sqlx::SqlitePool,
+    id: i64,
+    limit: i64,
+) -> Result<Vec<Message>, ApiError> {
+    let range = IdRange {
+        before: None,
+        after: None,
+    };
+    let mut conn = db.acquire().await?;
+    Ok(load_page(&mut conn, id, range, limit).await?.messages)
+}
+
+/// The summary of the session's last compaction, if it was compacted.
+pub async fn last_compaction(
+    db: &sqlx::SqlitePool,
+    id: i64,
+) -> Result<Option<Message>, ApiError> {
+    // The text finds the few that may be one (another message may quote it).
+    let rows: Vec<MessageRow> = sqlx::query_as(
+        "SELECT id, role, content, usage, served_by, created_at FROM messages
+         WHERE session_id = ? AND role = 'user' AND content LIKE '%\"compaction\":true%'
+         ORDER BY id DESC LIMIT 5",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    for row in rows {
+        let message = Message::try_from(row)?;
+        if runs::is_compaction(&message) {
+            return Ok(Some(message));
+        }
+    }
+    Ok(None)
 }
 
 #[derive(Deserialize)]
@@ -858,6 +901,16 @@ pub async fn transcript(
     ensure_owned(&mut *conn, user, id).await?;
     let title = fetch(&mut *conn, id).await?.title;
     Ok((title, load_messages(&mut *conn, id).await?))
+}
+
+/// The title of a session of the user's.
+pub async fn title_of(db: &sqlx::SqlitePool, user: User, id: i64) -> Result<String, ApiError> {
+    sqlx::query_scalar("SELECT title FROM sessions WHERE id = ? AND user_id = ?")
+        .bind(id)
+        .bind(user.0)
+        .fetch_optional(db)
+        .await?
+        .ok_or(ApiError::NotFound)
 }
 
 /// The model the session answers with, as it was last chosen; not found unless it's the user's.

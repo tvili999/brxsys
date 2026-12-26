@@ -18,7 +18,7 @@ import { RoutesCard } from './Routes'
 import { session } from './session'
 
 /** The settings that are whole numbers, each a field of a limits form. */
-type Limit = Exclude<keyof Settings, 'default_model'>
+type Limit = Exclude<keyof Settings, 'default_model' | 'voice_model'>
 
 /** A setting's field: the default an empty field stands for (the backend's), the most it may be
  * (none: any), and the unit shown after it, singular and plural. */
@@ -40,6 +40,9 @@ const DESCRIPTION =
 
 const DEFAULT_MODEL_DESCRIPTION =
   'The model new sessions start with, for everyone. You can still pick another one in a session. With no default, a new session starts with the model you used last.'
+
+const VOICE_MODEL_DESCRIPTION =
+  "The model that answers in the voice panel and writes the draft, for everyone. A fast one suits it best. With none chosen, it's the small model of the session's provider, at its lowest effort."
 
 const SOUNDS_DESCRIPTION =
   "Sounds for when a session's run finishes or waits for your approval. When they play is set for this browser; the sounds you choose are yours on every device."
@@ -93,7 +96,7 @@ function parse(draft: string, { fallback, max = Number.MAX_SAFE_INTEGER }: Spec)
 }
 
 /** The settings page the system shows in the agent's settings (`/settings`): the default model, the
- * subagent limits, how long temporary sessions are kept, and the sounds. */
+ * voice panel's, the subagent limits, how long temporary sessions are kept, and the sounds. */
 export function SettingsPage() {
   const state = useSyncExternalStore(session.subscribe, session.getState)
   const anonymous = state.status === 'anonymous'
@@ -119,7 +122,11 @@ export function SettingsPage() {
     <div className="settings">
       <Card>
         <CardHeader title="Default model" description={DEFAULT_MODEL_DESCRIPTION} />
-        <DefaultModelForm />
+        <ModelForm setting="default_model" none="None" missingNote="new sessions use the model used last" />
+      </Card>
+      <Card>
+        <CardHeader title="Voice model" description={VOICE_MODEL_DESCRIPTION} />
+        <ModelForm setting="voice_model" none="The session provider's small model" missingNote="the voice panel can't answer" />
       </Card>
       <Card>
         <CardHeader title="Subagents" description={DESCRIPTION} />
@@ -361,20 +368,30 @@ function CustomSoundRow({
   )
 }
 
-/** A model select's value for no default. */
+/** A model select's value for none chosen. */
 const NONE = ''
 
 /** A model select's value for a provider's model. */
 const modelKey = (provider: string, model: string) => JSON.stringify([provider, model])
 
 /**
- * The default model: a provider's model and its effort, or none, saved on its own. A saved default no
- * provider offers now stays selected, with a warning, until the user picks another.
+ * A setting that's a model: a provider's model and its effort, or none, saved on its own. A saved one
+ * no provider offers now stays selected, with a warning, until the user picks another.
  */
-function DefaultModelForm() {
+function ModelForm({
+  setting,
+  none,
+  missingNote,
+}: {
+  setting: 'default_model' | 'voice_model'
+  /** What choosing none means. */
+  none: string
+  /** What happens while no provider offers the saved one. */
+  missingNote: string
+}) {
   const toast = useToast()
   const [loaded, setLoaded] = useState<{ providers: Provider[]; saved: ModelChoice | null } | null>(null)
-  /** What the form shows; the saved default until the user picks another. */
+  /** What the form shows; the saved one until the user picks another. */
   const [choice, setChoice] = useState<ModelChoice | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -386,14 +403,14 @@ function DefaultModelForm() {
     Promise.all([api.providers(), api.settings()])
       .then(([providers, settings]) => {
         if (!current) return
-        setLoaded({ providers, saved: settings.default_model })
-        setChoice(settings.default_model)
+        setLoaded({ providers, saved: settings[setting] })
+        setChoice(settings[setting])
       })
       .catch((err: unknown) => current && setLoadError(err instanceof Error ? err.message : String(err)))
     return () => {
       current = false
     }
-  }, [attempt])
+  }, [attempt, setting])
 
   const retry = useCallback(() => {
     setLoadError(null)
@@ -415,7 +432,7 @@ function DefaultModelForm() {
   const { providers, saved } = loaded
 
   const chosen = offered(providers, choice)
-  /** The saved default, when no provider offers it now. */
+  /** The saved one, when no provider offers it now. */
   const missing = saved && !offered(providers, saved) ? saved : null
   const changed = !sameChoice(choice, saved)
 
@@ -424,7 +441,7 @@ function DefaultModelForm() {
     const [providerId, modelId] = JSON.parse(value) as [string, string]
     const picked = offered(providers, { provider: providerId, model: modelId, effort: null })
     if (!picked) {
-      // The saved default that isn't offered: back to it as it was.
+      // The saved one that isn't offered: back to it as it was.
       if (missing) setChoice(missing)
       return
     }
@@ -438,9 +455,9 @@ function DefaultModelForm() {
     if (!changed || saving) return
     setSaving(true)
     try {
-      const settings = await api.updateSettings({ default_model: choice })
-      setLoaded((current) => current && { ...current, saved: settings.default_model })
-      setChoice(settings.default_model)
+      const settings = await api.updateSettings({ [setting]: choice })
+      setLoaded((current) => current && { ...current, saved: settings[setting] })
+      setChoice(settings[setting])
       setSaveError(null)
       toast({ tone: 'green', message: 'Saved' })
     } catch (err) {
@@ -457,7 +474,7 @@ function DefaultModelForm() {
         <Banner
           tone="peach"
           className="settings-banner"
-          title={`${missing.model} isn't offered now; new sessions use the model used last`}
+          title={`${missing.model} isn't offered now; ${missingNote}`}
         >
           {`It applies again once ${missing.provider} offers it, unless you pick another.`}
         </Banner>
@@ -468,7 +485,7 @@ function DefaultModelForm() {
           value={choice ? modelKey(choice.provider, choice.model) : NONE}
           onChange={(event) => pickModel(event.target.value)}
         >
-          <option value={NONE}>None</option>
+          <option value={NONE}>{none}</option>
           {missing && (
             <option value={modelKey(missing.provider, missing.model)}>{`${missing.model} (not offered now)`}</option>
           )}

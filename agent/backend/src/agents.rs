@@ -717,7 +717,8 @@ mod tests {
                 "max_subagents_per_session": 3,
                 "max_subagents": 6,
                 "temporary_session_days": 3,
-                "default_model": null
+                "default_model": null,
+                "voice_model": null
             })
         );
         for bad in [
@@ -746,7 +747,8 @@ mod tests {
                 "max_subagents_per_session": 2,
                 "max_subagents": 3,
                 "temporary_session_days": 3,
-                "default_model": null
+                "default_model": null,
+                "voice_model": null
             })
         );
 
@@ -781,7 +783,8 @@ mod tests {
                 "max_subagents_per_session": 2,
                 "max_subagents": 10,
                 "temporary_session_days": 3,
-                "default_model": null
+                "default_model": null,
+                "voice_model": null
             })
         );
         start(&agent, second, "hang").await.unwrap();

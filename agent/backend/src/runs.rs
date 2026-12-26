@@ -31,7 +31,7 @@
 
 mod compact;
 
-pub use compact::has_news;
+pub use compact::{MARKER as COMPACTION, has_news, is_compaction};
 
 use compact::Trigger;
 
@@ -196,6 +196,16 @@ pub struct Runs {
     pub subagent_starts: tokio::sync::Mutex<()>,
     /// Held while a queued message is sent, so it's sent once, and in its turn (see `queue.rs`).
     pub queue: tokio::sync::Mutex<()>,
+    /// The voice conversations beside the sessions (see `voice.rs`).
+    pub voices: crate::voice::Voices,
+}
+
+/// What a session's run is doing, for the voice model.
+pub struct Doing {
+    /// The latest tool call, in one line.
+    pub activity: Option<String>,
+    /// The text of the reply it's writing, so far.
+    pub reply: String,
 }
 
 impl Default for Runs {
@@ -205,6 +215,7 @@ impl Default for Runs {
             ended: watch::Sender::new(0),
             subagent_starts: tokio::sync::Mutex::new(()),
             queue: tokio::sync::Mutex::new(()),
+            voices: Default::default(),
         }
     }
 }
@@ -401,6 +412,24 @@ impl Runs {
     pub fn is_waiting(&self, session: i64) -> bool {
         let run = self.active.lock().unwrap().get(&session).cloned();
         run.is_some_and(|run| run.progress.lock().unwrap().approval.is_some())
+    }
+
+    /// What the session's run is doing now; `None` without one.
+    pub fn doing(&self, session: i64) -> Option<Doing> {
+        let run = self.active.lock().unwrap().get(&session).cloned()?;
+        let progress = run.progress.lock().unwrap();
+        let texts: Vec<_> = progress
+            .reply
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        Some(Doing {
+            activity: progress.activity.clone(),
+            reply: texts.join("\n\n"),
+        })
     }
 
     /// Answers the call that waits for approval; false when that call doesn't wait.
