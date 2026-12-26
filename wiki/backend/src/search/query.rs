@@ -47,6 +47,9 @@ pub struct Hit {
     /// The pages it's under, from the top.
     pub path: Vec<PageRef>,
     pub snippet: String,
+    /// All of the passage, for the agent's tool: it's as long as fits a model.
+    #[serde(skip)]
+    pub passage: String,
     /// To the heading, as pages link to each other.
     pub link: String,
 }
@@ -57,8 +60,10 @@ struct Row {
     page_id: i64,
     anchor: Option<String>,
     headings: String,
-    /// The body, or what's around the words that were found in it.
-    text: String,
+    body: String,
+    /// What's around the words that were found in it, if that says more than its start.
+    #[sqlx(default)]
+    around: Option<String>,
 }
 
 pub async fn search(state: &AppState, query: &str, limit: usize) -> sqlx::Result<Found> {
@@ -106,7 +111,7 @@ pub async fn search(state: &AppState, query: &str, limit: usize) -> sqlx::Result
         rows.insert(row.id, row);
     }
     let others: Vec<Row> = sqlx::query_as(
-        "SELECT id, page_id, anchor, headings, body AS text FROM passages
+        "SELECT id, page_id, anchor, headings, body FROM passages
          WHERE id IN (SELECT value FROM json_each(?))",
     )
     .bind(serde_json::to_string(&missing).unwrap_or_default())
@@ -144,7 +149,8 @@ pub async fn search(state: &AppState, query: &str, limit: usize) -> sqlx::Result
             title: title.to_owned(),
             heading: row.anchor.as_ref().and(row.headings.lines().last()).map(str::to_owned),
             path: pages.path(row.page_id),
-            snippet: snippet(&row.text),
+            snippet: snippet(row.around.as_deref().unwrap_or(&row.body)),
+            passage: row.body,
             link: link(row.page_id, row.anchor.as_deref()),
         });
     }
@@ -260,14 +266,13 @@ async fn by_words(
     struct Scored {
         #[sqlx(flatten)]
         row: Row,
-        around: String,
         score: f64,
     }
     // A word in a title or heading says more about the passage than one in its text. `CROSS JOIN`
     // has SQLite search first: it would rather go through the index's passages, searching anew for
     // each of them, which takes many seconds.
     let rows: Vec<Scored> = sqlx::query_as(
-        "SELECT p.id, p.page_id, p.anchor, p.headings, p.body AS text,
+        "SELECT p.id, p.page_id, p.anchor, p.headings, p.body,
              snippet(passages_fts, 3, '', '', '…', 40) AS around,
              -bm25(passages_fts, 6.0, 1.0, 4.0, 1.0) AS score
          FROM passages_fts CROSS JOIN passages p ON p.id = passages_fts.rowid
@@ -280,12 +285,12 @@ async fn by_words(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|Scored { mut row, around, score }| {
+        .map(|Scored { mut row, score }| {
             // A word in a long passage scores about half of one in a short one, and is there too.
             let share = (2.0 * score / best).clamp(0.0, 1.0);
             // Around a question's `the`, the text says nothing about why it was found.
-            if share > 0.5 {
-                row.text = around;
+            if share <= 0.5 {
+                row.around = None;
             }
             (row, share)
         })

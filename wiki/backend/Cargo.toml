@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 axum = "0.8.9"
 brxsys-embedding-provider-api = { path = "../../provider-embeddings/provider-api" }
+brxsys-tool-api = { path = "../../agent/tool-api" }
 futures-util = "0.3.34"
 httpdate = "1.0.3"
 pulldown-cmark = { version = "0.13.6", default-features = false }

@@ -5,6 +5,7 @@
 !pnpm-workspace.yaml
 !ui-kit
 !client
+!agent/tool-api
 !provider-embeddings/provider-api
 !wiki/backend
 !wiki/frontend

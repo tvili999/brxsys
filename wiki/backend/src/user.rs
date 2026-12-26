@@ -79,7 +79,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Author {
 }
 
 /// This package's name where it's installed.
-fn own_name() -> String {
+pub fn own_name() -> String {
     env::var("BRXSYS_PKG_NAME")
         .ok()
         .filter(|name| !name.is_empty())

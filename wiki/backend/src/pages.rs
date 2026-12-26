@@ -21,6 +21,7 @@ use crate::{
 };
 
 const MAX_TITLE: usize = 200;
+const MAX_SUMMARY: usize = 300;
 /// The longest page, in characters.
 const MAX_CONTENT: usize = 1_000_000;
 
@@ -312,6 +313,16 @@ struct NewPage {
     parent_id: Option<i64>,
     /// The place among its siblings, from 0; the end without one.
     index: Option<usize>,
+    /// What the page is for, for its history.
+    summary: Option<String>,
+}
+
+/// What someone says about their own change; an empty one says nothing.
+fn check_summary(summary: Option<String>) -> Result<Option<String>, ApiError> {
+    summary
+        .filter(|summary| !summary.trim().is_empty())
+        .map(|summary| line("summary", &summary, MAX_SUMMARY))
+        .transpose()
 }
 
 async fn create(
@@ -321,6 +332,10 @@ async fn create(
 ) -> Result<(StatusCode, Json<Page>), ApiError> {
     let title = line("title", &new.title, MAX_TITLE)?;
     check_content(&new.content)?;
+    let summary = match check_summary(new.summary)? {
+        Some(summary) => format!("Created the page: {summary}"),
+        None => "Created the page".to_owned(),
+    };
     let mut change = Change::begin(&state, author).await?;
     check_parent(change.conn(), new.parent_id).await?;
     let by = change.author().name.clone();
@@ -337,7 +352,7 @@ async fn create(
     .await?;
     place(change.conn(), id, new.parent_id, new.index).await?;
     change
-        .record(id, Kind::Create, "Created the page", None)
+        .record(id, Kind::Create, &summary, None)
         .await?;
     let page = load(change.conn(), id).await?;
     change.commit(&state).await?;
@@ -354,6 +369,8 @@ struct Edit {
     content: Option<String>,
     /// Made one after the other, all of them or none.
     replacements: Option<Vec<Replacement>>,
+    /// What it changes, for the page's history. Without one it only says that the text was edited.
+    summary: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -388,6 +405,7 @@ async fn edit(
     if let Some(content) = &edit.content {
         check_content(content)?;
     }
+    let summary = check_summary(edit.summary)?;
 
     let mut change = Change::begin(&state, author).await?;
     let page = load(change.conn(), id).await?;
@@ -418,7 +436,7 @@ async fn edit(
         .bind(id)
         .execute(change.conn())
         .await?;
-    change.record_edit(id).await?;
+    change.record_edit(id, summary.as_deref()).await?;
     let page = load(change.conn(), id).await?;
     change.commit(&state).await?;
     Ok(Json(page))
