@@ -14,6 +14,7 @@ mod worker;
 use std::{env, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{Json, Router, routing::get};
+use brxsys_stt_provider_api::SILENT_SECONDS;
 use serde::Serialize;
 use tokio::sync::Semaphore;
 use tower_http::trace::TraceLayer;
@@ -26,6 +27,8 @@ pub struct AppState {
     pub detector: Arc<LoadDetector>,
     /// How many more can be listened to.
     pub places: Arc<Semaphore>,
+    /// How long a caller may send no audio.
+    pub silent: Duration,
 }
 
 /// Makes a voice activity detector for one speaker. An error is a message for people.
@@ -138,6 +141,7 @@ async fn main() {
         worker: worker::Worker::start(IDLE, loader(Arc::clone(&store), threads)),
         detector: detector(Arc::clone(&store)),
         places: Arc::new(Semaphore::new(LISTENERS)),
+        silent: Duration::from_secs(SILENT_SECONDS),
         store,
     };
 

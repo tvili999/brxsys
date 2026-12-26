@@ -15,7 +15,6 @@ use axum::{
 };
 use brxsys_stt_provider_api::{
     ErrorCode, Event, LISTEN_PATH, MAX_AUDIO_BYTES, MODELS_PATH, Model, ModelList, Request,
-    SILENT_SECONDS,
 };
 use futures_util::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesOrdered};
 use tokio::{sync::broadcast, time::timeout};
@@ -30,6 +29,9 @@ use crate::{
 
 /// How many phrases of one speaker may wait. With more, its audio isn't read until one is done.
 const MAX_WAITING: usize = 4;
+/// The largest message that's read at all, in bytes. One over [`MAX_AUDIO_BYTES`] is refused with an
+/// error, which needs a connection that still works; a larger one than this breaks it.
+const MAX_READ_BYTES: usize = 1 << 20;
 /// How long the caller may leave what it's told unread, once the connection holds no more.
 const UNREAD: Duration = Duration::from_secs(30);
 /// How long the caller may take to close the connection after it was told the end.
@@ -74,7 +76,8 @@ async fn listen(
         ));
     }
     Ok(upgrade
-        .max_message_size(MAX_AUDIO_BYTES)
+        .max_message_size(MAX_READ_BYTES)
+        .max_frame_size(MAX_READ_BYTES)
         .on_upgrade(|mut socket| async move {
             let end = match hear(&state, &mut socket).await {
                 Ok(()) => None,
@@ -116,7 +119,7 @@ impl End {
 
 /// Listens until the caller says to stop, and everything said until then is recognized.
 async fn hear(state: &AppState, socket: &mut WebSocket) -> Result<(), End> {
-    let Request::Start { model, .. } = request(&next(socket).await?)? else {
+    let Request::Start { model, .. } = request(&next(socket, state.silent).await?)? else {
         return Err(End::bad_request("the first message must be a start"));
     };
     let spec = state.store.find(&model).ok_or_else(|| {
@@ -164,7 +167,7 @@ async fn hear(state: &AppState, socket: &mut WebSocket) -> Result<(), End> {
                     format!("{} was removed", spec.name),
                 ));
             }
-            message = next(socket), if !stopped && waiting.len() < MAX_WAITING => match message? {
+            message = next(socket, state.silent), if !stopped && waiting.len() < MAX_WAITING => match message? {
                 Message::Binary(audio) => cutter.add(&samples(&audio)?),
                 message => match request(&message)? {
                     Request::Stop => {
@@ -231,20 +234,38 @@ async fn is_removed(removals: &mut broadcast::Receiver<&'static str>, spec: &Spe
     }
 }
 
-/// The next message with something in it.
-async fn next(socket: &mut WebSocket) -> Result<Message, End> {
-    loop {
-        match timeout(Duration::from_secs(SILENT_SECONDS), socket.recv()).await {
-            Err(_) => return Err(End::bad_request("no audio came any more")),
-            Ok(None | Some(Ok(Message::Close(_)))) => return Err(End::Gone),
-            Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {}
-            Ok(Some(Ok(message))) => return Ok(message),
-            Ok(Some(Err(err))) => {
-                tracing::debug!(%err, "the connection of a listener broke");
-                return Err(End::Gone);
+/// The next message with something in it. The others don't make the wait for it any longer: a caller
+/// that only sends those would keep its place for good.
+async fn next(socket: &mut WebSocket, silent: Duration) -> Result<Message, End> {
+    let message = async {
+        loop {
+            match socket.recv().await {
+                None | Some(Ok(Message::Close(_))) => return Err(End::Gone),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Binary(audio))) if audio.is_empty() => {}
+                Some(Ok(message)) => return Ok(message),
+                Some(Err(err)) => {
+                    tracing::debug!(%err, "the connection of a listener broke");
+                    // It's told in case it's still there, and sent what can't be read.
+                    return Err(End::bad_request("a message couldn't be read, or was too large"));
+                }
             }
         }
+    };
+    let message = timeout(silent, message)
+        .await
+        .map_err(|_| End::bad_request("no audio came any more"))??;
+    let size = match &message {
+        Message::Binary(audio) => audio.len(),
+        Message::Text(text) => text.len(),
+        _ => 0,
+    };
+    if size > MAX_AUDIO_BYTES {
+        return Err(End::bad_request(&format!(
+            "a message may have at most {MAX_AUDIO_BYTES} bytes"
+        )));
     }
+    Ok(message)
 }
 
 fn request(message: &Message) -> Result<Request, End> {

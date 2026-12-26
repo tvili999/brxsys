@@ -54,7 +54,7 @@ impl Engine for Transducer {
 
 /// Silero's voice activity detector. It also collects what was said, which the cutter does instead.
 ///
-/// It misses quiet voices, so it gets the sound louder: as if the loudest of the last seconds were as
+/// It misses quiet voices, so it gets the sound louder: as if the loudest of the last moments were as
 /// loud as [`LOUD`].
 pub struct Silero {
     detector: VoiceActivityDetector,
@@ -65,8 +65,9 @@ pub struct Silero {
 const LOUD: f32 = 0.5;
 /// Quieter sound isn't made any louder than this would be.
 const QUIETEST: f32 = 0.005;
-/// How much is left of the loudest after each window: half of it after five seconds.
-const FADING: f32 = 0.9956;
+/// How much is left of the loudest after each window: half of it after half a second. Much slower, and
+/// a cough or a slammed door would hide the quiet speech of the next seconds.
+const FADING: f32 = 0.957;
 
 impl Silero {
     pub fn load(store: &Store, spec: &'static Spec) -> Result<Self, String> {

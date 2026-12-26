@@ -19,7 +19,7 @@ use axum::{
     response::IntoResponse,
 };
 use brxsys_stt_provider_api::{
-    ErrorCode, Event, LABEL, LISTEN_PATH, MAX_AUDIO_BYTES, MODELS_PATH, SAMPLE_RATE, VERSION,
+    ErrorCode, Event, LABEL, LISTEN_PATH, MAX_AUDIO_BYTES, MODELS_PATH, SAMPLE_RATE, SILENT_SECONDS, VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -295,6 +295,7 @@ async fn eventually(condition: impl Fn() -> bool) {
 }
 
 struct Package {
+    state: AppState,
     router: Router,
     store: Arc<Store>,
     log: Log,
@@ -314,10 +315,12 @@ impl Package {
             worker: Worker::start(idle, log.load()),
             detector: Arc::new(|_| Ok(Box::new(FakeDetector::default()))),
             places: Arc::new(Semaphore::new(2)),
+            silent: Duration::from_secs(SILENT_SECONDS),
             store: Arc::clone(&store),
         };
         Self {
-            router: app(state, None),
+            router: app(state.clone(), None),
+            state,
             store,
             log,
             go_on,
@@ -330,6 +333,12 @@ impl Package {
         let package = Self::with_idle(dir, &url, idle);
         assert_eq!(package.download("tiny").await["status"], "ready");
         package
+    }
+
+    /// Gives up on callers that send no audio for this long.
+    fn silent(&mut self, silent: Duration) {
+        self.state.silent = silent;
+        self.router = app(self.state.clone(), None);
     }
 
     async fn call(&self, method: Method, path: &str) -> (StatusCode, Value) {
@@ -781,15 +790,21 @@ async fn bad_messages_are_refused_with_an_error() {
         assert_eq!(code, expected, "{message}");
         assert!(!message.is_empty());
     }
-    // The largest message is taken, and no larger one.
+    // The largest message is taken, and a larger one is refused with an error too.
     let mut speaker = package.listen().await;
     speaker.0.send(Message::binary(vec![0; MAX_AUDIO_BYTES])).await.unwrap();
     speaker.ask(json!({"type": "stop"})).await;
     assert!(matches!(speaker.rest().await[..], [] | [Event::Ready]));
     let mut speaker = package.listen().await;
-    assert_eq!(speaker.event().await, Some(Event::Ready));
     speaker.0.send(Message::binary(vec![0; MAX_AUDIO_BYTES + 2])).await.unwrap();
-    assert!(!matches!(speaker.0.next().await, Some(Ok(Message::Text(_)))));
+    // Also while it goes on speaking.
+    speaker.sound(10_000, LOUD).await;
+    let (code, message) = speaker.error().await;
+    assert_eq!(code, ErrorCode::BadRequest);
+    assert!(message.contains("at most 64000 bytes"), "{message}");
+    let mut speaker = Speaker::connect(&address).await;
+    speaker.0.send(Message::text(start(&"a".repeat(MAX_AUDIO_BYTES)))).await.unwrap();
+    assert_eq!(speaker.error().await.0, ErrorCode::BadRequest);
 
     // Nobody who isn't known.
     let url = format!("ws://{address}{LISTEN_PATH}");
@@ -797,6 +812,27 @@ async fn bad_messages_are_refused_with_an_error() {
         Err(Error::Http(response)) => assert_eq!(response.status(), StatusCode::UNAUTHORIZED),
         _ => panic!("it was let in"),
     }
+}
+
+#[tokio::test]
+async fn pings_and_empty_messages_keep_no_place() {
+    let dir = Dir::new();
+    let mut package = Package::ready(&dir, LONG).await;
+    package.silent(Duration::from_millis(500));
+    let mut speaker = package.listen().await;
+    assert_eq!(speaker.event().await, Some(Event::Ready));
+    for _ in 0..50 {
+        // Once it's told the end, they may not be taken any more.
+        let _ = speaker.0.send(Message::Ping(Bytes::new())).await;
+        let _ = speaker.0.send(Message::binary(Bytes::new())).await;
+        let next = tokio::time::timeout(Duration::from_millis(100), speaker.0.next());
+        if let Ok(Some(Ok(Message::Text(error)))) = next.await {
+            assert!(error.contains("no audio came"), "{error}");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("it still waits");
 }
 
 #[tokio::test]
@@ -922,6 +958,7 @@ async fn the_real_model_understands_clips() {
         worker: Worker::start(LONG, loader(Arc::clone(&store), 4)),
         detector: detector(Arc::clone(&store)),
         places: Arc::new(Semaphore::new(1)),
+        silent: Duration::from_secs(SILENT_SECONDS),
         store,
     };
     let address = serve(app(state, None)).await;

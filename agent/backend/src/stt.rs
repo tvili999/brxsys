@@ -28,6 +28,7 @@ use brxsys_stt_provider_api::{
 use futures_util::{SinkExt, StreamExt, future::join_all};
 use reqwest::header::AUTHORIZATION;
 use serde::Serialize;
+use sqlx::SqlitePool;
 use tokio::{net::TcpStream, time::timeout};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async,
@@ -46,6 +47,11 @@ use crate::{
 const LIST_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long it gets to take a connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often it's looked whether the settings still choose the model that listens.
+const CHECK_CHOICE: Duration = Duration::from_secs(1);
+/// The largest message that's read at all, in bytes. One over [`MAX_AUDIO_BYTES`] is refused with an
+/// error, which needs a connection that still works; a larger one than this breaks it.
+const MAX_READ_BYTES: usize = 1 << 20;
 /// How long the page may take to close the connection after it was told the end.
 const CLOSING: Duration = Duration::from_secs(5);
 
@@ -173,10 +179,11 @@ async fn listen(
     let chosen = settings::load(&state.db).await?.speech_to_text;
     let api = state.providers.system_api().clone();
     Ok(upgrade
-        .max_message_size(MAX_AUDIO_BYTES)
+        .max_message_size(MAX_READ_BYTES)
+        .max_frame_size(MAX_READ_BYTES)
         .on_upgrade(|mut page| async move {
             // A page can't read why a connection was refused, so it's told on it.
-            if let Err(error) = pass_on(&api, chosen, &mut page).await {
+            if let Err(error) = pass_on(&api, &state.db, chosen, &mut page).await {
                 close(page, error).await;
             }
         }))
@@ -189,19 +196,46 @@ fn error(code: ErrorCode, message: impl Into<String>) -> End {
     Some(Event::Error { code, message: message.into() })
 }
 
-/// Connects the page with the provider, until one of them ends it. `Ok` when the page did.
+fn too_large() -> End {
+    error(
+        ErrorCode::BadRequest,
+        format!("a message may have at most {MAX_AUDIO_BYTES} bytes"),
+    )
+}
+
+/// Comes back once the settings choose something else than this. The setting says where the audio
+/// goes, so it holds for who's listened to already, too.
+async fn is_changed(db: &SqlitePool, chosen: &Recognizer) {
+    let mut checks = tokio::time::interval(CHECK_CHOICE);
+    loop {
+        checks.tick().await;
+        match settings::load(db).await {
+            Ok(settings) if settings.speech_to_text.as_ref() != Some(chosen) => return,
+            Ok(_) => {}
+            Err(_) => tracing::warn!("couldn't check whether the speech-to-text setting changed"),
+        }
+    }
+}
+
+/// Connects the page with the provider, until one of them ends it, or the settings choose another.
+/// `Ok` when the page did.
 async fn pass_on(
     api: &SystemApi,
+    db: &SqlitePool,
     chosen: Option<Recognizer>,
     page: &mut WebSocket,
 ) -> Result<(), End> {
-    let Some(Recognizer { provider: name, model }) = chosen else {
+    let Some(chosen) = chosen else {
         return Err(error(
             ErrorCode::NotReady,
             "The settings leave speech recognition to the browser now.",
         ));
     };
+    let Recognizer { provider: name, model } = chosen.clone();
     let first = match timeout(Duration::from_secs(SILENT_SECONDS), page.recv()).await {
+        Ok(Some(Ok(Message::Text(text)))) if text.len() > MAX_AUDIO_BYTES => {
+            return Err(too_large());
+        }
         Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str(&text).ok(),
         Ok(Some(Ok(_))) | Err(_) => None,
         Ok(Some(Err(_)) | None) => return Ok(()),
@@ -230,8 +264,17 @@ async fn pass_on(
     let (mut to_page, mut from_page) = page.split();
     let stopped = AtomicBool::new(false);
     let up = async {
-        while let Some(Ok(message)) = from_page.next().await {
+        while let Some(message) = from_page.next().await {
+            // It's told in case it's still there, and sent what can't be read.
+            let Ok(message) = message else {
+                return Err(error(
+                    ErrorCode::BadRequest,
+                    "a message couldn't be read, or was too large",
+                ));
+            };
             let message = match message {
+                Message::Binary(audio) if audio.len() > MAX_AUDIO_BYTES => return Err(too_large()),
+                Message::Text(text) if text.len() > MAX_AUDIO_BYTES => return Err(too_large()),
                 Message::Binary(audio) => tungstenite::Message::Binary(audio),
                 Message::Text(text) => {
                     // Nothing else comes after the start: the page doesn't choose the model.
@@ -247,6 +290,7 @@ async fn pass_on(
             // Once the provider is gone, the other direction says so.
             let _ = to_provider.send(message).await;
         }
+        Ok(())
     };
     let down = async {
         let mut told = false;
@@ -262,8 +306,12 @@ async fn pass_on(
         if told || stopped.load(Ordering::Relaxed) { None } else { lost() }
     };
     tokio::select! {
-        () = up => Ok(()),
+        ended = up => ended,
         end = down => Err(end),
+        () = is_changed(db, &chosen) => Err(error(
+            ErrorCode::NotReady,
+            "The settings choose something else for speech to text now. Start listening again to use it.",
+        )),
     }
 }
 

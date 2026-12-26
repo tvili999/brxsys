@@ -141,3 +141,37 @@ async fn tells_why_it_stopped() {
     choose(&agent, "hears", "breaks").await;
     assert!(failed().await.contains("provider hears was lost"));
 }
+
+/// The setting says where the audio goes, so a change ends the listening that goes on.
+#[tokio::test]
+async fn a_changed_setting_ends_the_listening() {
+    let agent = Agent::new().await;
+    let url = serve(&agent).await;
+    let clear = json!({ "speech_to_text": null });
+    let other = json!({ "max_subagents": 5 });
+    choose(&agent, "hears", "counts").await;
+    let mut page = open(&url).await;
+    assert_eq!(next(&mut page).await.unwrap(), json!({ "type": "ready" }));
+    // Another setting doesn't matter.
+    agent.call("PATCH", "/settings", Some(1), Some(other)).await;
+    let waited = timeout(CHECK_CHOICE * 2, page.next()).await;
+    assert!(waited.is_err(), "{waited:?}");
+    agent.call("PATCH", "/settings", Some(1), Some(clear)).await;
+    let event = next(&mut page).await.unwrap();
+    assert_eq!((&event["type"], &event["code"]), (&json!("error"), &json!("not_ready")));
+    assert!(event["message"].as_str().unwrap().contains("choose something else"), "{event}");
+    assert_eq!(next(&mut page).await, None);
+}
+
+/// A message that's too large is refused with an error, not with a lost connection.
+#[tokio::test]
+async fn refuses_large_messages() {
+    let agent = Agent::new().await;
+    choose(&agent, "hears", "counts").await;
+    let mut page = open(&serve(&agent).await).await;
+    assert_eq!(next(&mut page).await.unwrap(), json!({ "type": "ready" }));
+    let audio = vec![0; MAX_AUDIO_BYTES + 2];
+    page.send(tungstenite::Message::binary(audio)).await.unwrap();
+    assert_eq!(next(&mut page).await.unwrap()["code"], "bad_request");
+    assert_eq!(next(&mut page).await, None);
+}

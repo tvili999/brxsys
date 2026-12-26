@@ -13,8 +13,9 @@
 //! The caller's first message is a [`Request::Start`], as text. After it come binary messages with
 //! the audio as it's spoken: 16-bit little-endian samples, one channel, [`SAMPLE_RATE`] a second, at
 //! most [`MAX_AUDIO_BYTES`] in a message (some 20 to 100 ms suit best). Audio goes on through the
-//! silences too: a provider may give up when none comes for [`SILENT_SECONDS`]. It needn't wait for
-//! [`Event::Ready`]: what's said before is recognized once the model is loaded.
+//! silences too: a provider may give up when none comes for [`SILENT_SECONDS`], also when the caller
+//! still sends pings. It needn't wait for [`Event::Ready`]: what's said before is recognized once the
+//! model is loaded.
 //!
 //! [`Request::Stop`] ends it: the provider recognizes what it still has, sends the events of that,
 //! and closes the connection. A caller that closes it instead gets nothing more.
@@ -48,7 +49,8 @@ pub const LISTEN_PATH: &str = "/stt/v1/listen";
 
 /// How many samples the audio has in a second.
 pub const SAMPLE_RATE: u32 = 16_000;
-/// The most audio in one message, in bytes: two seconds.
+/// The most audio in one message, in bytes: two seconds. A larger message is a
+/// [`ErrorCode::BadRequest`].
 pub const MAX_AUDIO_BYTES: usize = 64_000;
 /// How long a provider waits for a message at least before it gives up on the caller.
 pub const SILENT_SECONDS: u64 = 30;
