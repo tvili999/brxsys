@@ -515,3 +515,19 @@ async fn only_models_that_are_there_can_be_chosen() {
     assert_eq!(ids, HashSet::from(["small", "large"]));
     assert_eq!(settings["model"], Value::Null);
 }
+
+#[tokio::test]
+async fn only_an_explicit_null_turns_the_model_off() {
+    let wiki = Wiki::started().await;
+    wiki.use_model("small").await;
+    for body in [json!({}), json!({ "modell": null }), Value::Null] {
+        let (status, answer) = wiki
+            .call(Method::PUT, "/search/settings", body.clone())
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(answer["error"].is_string(), "{body}: {answer}");
+        assert_eq!(wiki.settings().await["model"]["id"], "small", "{body}");
+    }
+    wiki.choose(Value::Null).await;
+    assert_eq!(wiki.settings().await["model"], Value::Null);
+}

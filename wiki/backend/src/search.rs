@@ -189,7 +189,9 @@ fn gone(model: &IndexModel, providers: &[provider::Provider]) -> Option<String> 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Choice {
-    /// `null` to search only by words.
+    /// `null` to search only by words. It can't be left out: serde takes a missing `Option` for
+    /// `null`, unless the field has a function of its own.
+    #[serde(deserialize_with = "Option::deserialize")]
     model: Option<ChosenModel>,
 }
 
