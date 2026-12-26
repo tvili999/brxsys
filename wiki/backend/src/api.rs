@@ -4,7 +4,7 @@
 use axum::{Json, Router, extract::DefaultBodyLimit, routing::get};
 use serde::Serialize;
 
-use crate::{AppState, events, files, pages, versions};
+use crate::{AppState, error::ApiError, events, files, pages, versions};
 
 /// The largest JSON body: enough for the longest page, escaped.
 const MAX_BODY: usize = 16 * 1024 * 1024;
@@ -16,6 +16,9 @@ pub fn router(state: AppState) -> Router {
         .merge(versions::router())
         .merge(files::router())
         .merge(events::router())
+        // An unknown path would get the frontend's page otherwise, and a wrong method no body.
+        .fallback(async || ApiError::NotFound)
+        .method_not_allowed_fallback(async || ApiError::MethodNotAllowed)
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(state)
 }

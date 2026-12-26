@@ -38,7 +38,7 @@ Under `/pkg/wiki/api`, e.g. with the agent's `brx_request`. Bodies and answers a
 | `GET /pages/<id>` | The page: `title`, `content`, `version`, `parent_id`, `position`, `path` (the pages it's under, from the top), `subpages`, and who created and changed it when. |
 | `POST /pages` | `{ title, content?, parent_id?, index? }`. `index` is the place among its siblings, from 0; the end without it. |
 | `PATCH /pages/<id>` | `{ version, title?, content? }`, or `{ version, title?, replacements: [{ old_text, new_text }] }`. |
-| `POST /pages/<id>/move` | `{ parent_id?, index? }`. `parent_id: null` is the top; without it, the parent stays. `index` doesn't count the page itself. |
+| `POST /pages/<id>/move` | `{ parent_id?, index? }`. `parent_id: null` is the top; without it, the parent stays. `index` doesn't count the page itself; without it, the page goes to the end of a new parent, and stays where it is under the same one. |
 | `DELETE /pages/<id>` | |
 | `POST /pages/<id>/restore` | To its old place, or the top if the page it was under is deleted. |
 | `GET /deleted` | The deleted pages, and how many subpages would come back with each. |

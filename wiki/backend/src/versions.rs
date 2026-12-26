@@ -3,17 +3,13 @@
 //! A [`Change`] is one transaction by one user. Each page it changes gets a version in it, and the
 //! live updates go out only once it's committed.
 
-use axum::{
-    Json, Router,
-    extract::{Path, Query, State},
-    routing::get,
-};
+use axum::{Json, Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Sqlite, SqliteConnection, Transaction};
 
 use crate::{
     AppState,
-    error::ApiError,
+    error::{ApiError, Path, Query},
     events::Event,
     user::{Author, Reader},
 };

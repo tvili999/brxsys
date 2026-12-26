@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { linkedFile, linkedPage, linkText, pageUrl } from './links'
+import { linkedFile, linkedPage, linkText, pageOfHash, pageUrl } from './links'
 
 const shell = { origin: 'https://brxsys.example', pathname: '/pkg/dev_wiki/' }
 const alone = { origin: 'http://localhost:5173', pathname: '/' }
@@ -15,6 +15,10 @@ describe('links to pages', () => {
     expect(linkedPage(pageUrl(12, shell), shell)).toBe(12)
     expect(linkedPage('https://brxsys.example/pkg/dev_wiki/#/page/12', shell)).toBe(12)
     expect(linkedPage(pageUrl(12, alone), alone)).toBe(12)
+  })
+
+  it('have an id the API takes, however long the number', () => {
+    expect(pageOfHash('#/page/99999999999999999999999')).toBe(Number.MAX_SAFE_INTEGER)
   })
 
   it('aren’t other links', () => {

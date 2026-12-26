@@ -18,7 +18,7 @@ use std::{
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Path, Query, State, rejection::QueryRejection},
+    extract::{Query, State, rejection::QueryRejection},
     http::{
         HeaderMap, HeaderName, HeaderValue, Method, StatusCode,
         header::{
@@ -39,7 +39,7 @@ use tokio_util::io::ReaderStream;
 
 use crate::{
     AppState,
-    error::{ApiError, line},
+    error::{ApiError, Path, line},
     user::{Author, Reader},
 };
 

@@ -43,10 +43,23 @@ function place(popover: HTMLElement, button: HTMLElement) {
   if (rect.height > room) popover.style.maxHeight = `${Math.max(room, 0)}px`
 }
 
-/** A button opening a menu below it (above when there's no room). Clicking outside or Escape closes it. */
+/** Where a key moves the focus among a menu's `count` items; `at` is -1 when it's on none. */
+function step(key: string, at: number, count: number): number | null {
+  if (key === 'ArrowDown') return (at + 1) % count
+  if (key === 'ArrowUp') return at <= 0 ? count - 1 : at - 1
+  if (key === 'Home') return 0
+  if (key === 'End') return count - 1
+  return null
+}
+
+/**
+ * A button opening a menu below it (above when there's no room). The focus goes into the menu, where
+ * the arrows, Home and End move it. Clicking outside, Escape or Tab closes it.
+ */
 export function Menu({ label, button, buttonClassName, children, align = 'right' }: Props) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
   const popover = useRef<HTMLDivElement>(null)
 
   // Placed before it's painted, and again when the frame changes size (a rotation, the keyboard).
@@ -54,20 +67,33 @@ export function Menu({ label, button, buttonClassName, children, align = 'right'
     if (!open) return
     const fit = () => popover.current && root.current && place(popover.current, root.current)
     fit()
+    popover.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true })
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
   }, [open])
 
   useEffect(() => {
     if (!open) return
+    const close = () => {
+      trigger.current?.focus({ preventScroll: true })
+      setOpen(false)
+    }
     const onPointerDown = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation()
-        setOpen(false)
+        close()
+        return
       }
+      // On to what's next to the button.
+      if (event.key === 'Tab') return close()
+      const items = [...(popover.current?.querySelectorAll<HTMLElement>('[role=menuitem]') ?? [])]
+      const next = items.length ? step(event.key, items.indexOf(document.activeElement as HTMLElement), items.length) : null
+      if (next === null) return
+      event.preventDefault()
+      items[next].focus()
     }
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKeyDown, true)
@@ -80,6 +106,7 @@ export function Menu({ label, button, buttonClassName, children, align = 'right'
   return (
     <div className="menu" ref={root}>
       <button
+        ref={trigger}
         type="button"
         className={cx(buttonClassName, open && 'menu-button--open')}
         aria-label={label}
@@ -90,7 +117,14 @@ export function Menu({ label, button, buttonClassName, children, align = 'right'
         {button}
       </button>
       {open && (
-        <div ref={popover} className={cx('menu-popover', `menu-popover--${align}`)} role="menu" aria-label={label}>
+        <div
+          ref={popover}
+          className={cx('menu-popover', `menu-popover--${align}`)}
+          role="menu"
+          aria-label={label}
+          // A picked item goes away with the menu: a dialog it opens gives the focus back to the button.
+          onClickCapture={() => trigger.current?.focus({ preventScroll: true })}
+        >
           {children(() => setOpen(false))}
         </div>
       )}

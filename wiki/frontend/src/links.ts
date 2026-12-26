@@ -6,9 +6,10 @@ export const pageHash = (id: number) => `#/page/${id}`
 
 const HASH = /^#\/page\/(\d+)$/
 
+/** An id too large to be exact becomes the largest one that is: no page has either. */
 export function pageOfHash(hash: string): number | null {
   const match = HASH.exec(hash)
-  return match ? Number(match[1]) : null
+  return match ? Math.min(Number(match[1]), Number.MAX_SAFE_INTEGER) : null
 }
 
 type Place = Pick<Location, 'origin' | 'pathname'>

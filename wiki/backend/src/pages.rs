@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, post},
 };
@@ -14,7 +14,7 @@ use sqlx::{FromRow, SqliteConnection};
 
 use crate::{
     AppState,
-    error::{ApiError, Body, line},
+    error::{ApiError, Body, Path, line},
     patch::Patch,
     user::{Author, Reader},
     versions::{Change, Kind},
@@ -290,6 +290,11 @@ fn check_content(content: &str) -> Result<(), ApiError> {
             "a page can be at most {MAX_CONTENT} characters"
         )));
     }
+    if content.contains('\0') {
+        return Err(ApiError::BadRequest(
+            "a page can't have NUL characters".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -364,7 +369,8 @@ async fn edit(
             "send either the whole content or replacements, not both".into(),
         ));
     }
-    if edit.title.is_none() && edit.content.is_none() && edit.replacements.is_none() {
+    let replaces = edit.replacements.as_ref().is_some_and(|r| !r.is_empty());
+    if edit.title.is_none() && edit.content.is_none() && !replaces {
         return Err(ApiError::BadRequest(
             "nothing to change: send title, content or replacements".into(),
         ));
@@ -441,8 +447,8 @@ struct Move {
     /// `null` for the top; the parent it has when missing.
     #[serde(default)]
     parent_id: Patch<i64>,
-    /// The place among its new siblings, from 0 and not counting the page itself; the end without
-    /// one.
+    /// The place among its new siblings, from 0 and not counting the page itself. Without one it's
+    /// the end of a new parent, and where the page is now under the same one.
     index: Option<usize>,
 }
 
@@ -463,6 +469,9 @@ async fn move_page(
         return Err(ApiError::BadRequest(
             "a page can't be moved into itself or its own subpages".into(),
         ));
+    }
+    if to.index.is_none() && parent == page.parent_id {
+        return Ok(Json(page));
     }
     place(change.conn(), id, parent, to.index).await?;
     let moved = load(change.conn(), id).await?;

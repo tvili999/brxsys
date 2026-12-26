@@ -1,7 +1,7 @@
 use axum::{
     Json,
-    extract::{FromRequest, Request, rejection::JsonRejection},
-    http::StatusCode,
+    extract::{FromRequest, FromRequestParts, Request, rejection::JsonRejection},
+    http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -17,6 +17,8 @@ pub enum ApiError {
     Unauthorized,
     Forbidden(String),
     NotFound,
+    /// The path is there, but not for this method.
+    MethodNotAllowed,
     /// The page was deleted, itself or with the page it's under. A `404` that says so, and names
     /// the page to restore.
     Deleted {
@@ -66,6 +68,10 @@ impl IntoResponse for ApiError {
             ),
             Self::Forbidden(message) => (StatusCode::FORBIDDEN, message),
             Self::NotFound => (StatusCode::NOT_FOUND, "not found".into()),
+            Self::MethodNotAllowed => (
+                StatusCode::METHOD_NOT_ALLOWED,
+                "this path doesn't take that method".into(),
+            ),
             Self::Deleted { page, with } => {
                 let error = if page == with {
                     format!("page {page} was deleted")
@@ -111,6 +117,35 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Body<T> {
             {
                 Err(ApiError::TooLarge("the request is too large".into()))
             }
+            Err(err) => Err(ApiError::BadRequest(err.body_text())),
+        }
+    }
+}
+
+/// The path's ids, with errors like [`Body`]'s.
+pub struct Path<T>(pub T);
+
+impl<S: Send + Sync, T: DeserializeOwned + Send> FromRequestParts<S> for Path<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        match axum::extract::Path::from_request_parts(parts, state).await {
+            Ok(axum::extract::Path(path)) => Ok(Self(path)),
+            Err(err) if err.status().is_server_error() => Err(ApiError::internal(err.body_text())),
+            Err(err) => Err(ApiError::BadRequest(err.body_text())),
+        }
+    }
+}
+
+/// The query's parameters, with errors like [`Body`]'s.
+pub struct Query<T>(pub T);
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for Query<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        match axum::extract::Query::from_request_parts(parts, state).await {
+            Ok(axum::extract::Query(query)) => Ok(Self(query)),
             Err(err) => Err(ApiError::BadRequest(err.body_text())),
         }
     }

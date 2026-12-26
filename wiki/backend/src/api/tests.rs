@@ -262,6 +262,21 @@ async fn bad_pages_are_refused() {
             &page,
             json!({ "version": 1, "content": "x".repeat(1_000_001) }),
         ),
+        (
+            Method::PATCH,
+            &page,
+            json!({ "version": 1, "replacements": [] }),
+        ),
+        (
+            Method::POST,
+            "/pages",
+            json!({ "title": "x", "content": "a\0b" }),
+        ),
+        (
+            Method::PATCH,
+            &page,
+            json!({ "version": 1, "content": "a\0b" }),
+        ),
     ] {
         let (status, answer) = api.call(ALICE, method, path, body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
@@ -271,6 +286,28 @@ async fn bad_pages_are_refused() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(api.get(&page).await["version"], 1);
     assert_eq!(api.tree().await, ["Home@0"]);
+}
+
+/// Also those axum answers by itself, in plain text or without a body.
+#[tokio::test]
+async fn every_error_is_json() {
+    let api = Api::new().await;
+    let page = format!("/pages/{}", api.page("Home", None).await);
+    let bad = StatusCode::BAD_REQUEST;
+    for (method, path, expected) in [
+        (Method::GET, "/pages/abc", bad),
+        (Method::GET, "/pages/99999999999999999999999", bad),
+        (Method::GET, "/files/abc", bad),
+        (Method::GET, &format!("{page}/versions/x"), bad),
+        (Method::GET, &format!("{page}/versions?limit=abc"), bad),
+        (Method::GET, &format!("{page}/versions?before=abc"), bad),
+        (Method::PUT, &page, StatusCode::METHOD_NOT_ALLOWED),
+        (Method::GET, "/nope", StatusCode::NOT_FOUND),
+    ] {
+        let (status, answer) = api.call(ALICE, method, path, Value::Null).await;
+        assert_eq!(status, expected, "{path}");
+        assert!(answer["error"].is_string(), "{path}: {answer}");
+    }
 }
 
 #[tokio::test]
@@ -308,9 +345,15 @@ async fn pages_move_to_a_parent_and_a_place() {
     // The others only shifted, and a move to where it is changes nothing.
     assert_eq!(api.versions(a).await.len(), 1);
     let before = api.get(&format!("/pages/{c}")).await;
-    let (status, after) = api.move_to(c, json!({ "index": 0 })).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(after, before);
+    for to in [
+        json!({ "index": 0 }),
+        json!({}),
+        json!({ "parent_id": null }),
+    ] {
+        let (status, after) = api.move_to(c, to).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(after, before);
+    }
 }
 
 #[tokio::test]
@@ -457,6 +500,9 @@ async fn replacements_change_text_thats_there_once() {
         { "old_text": "8080\n", "new_text": "8081\n" },
         { "old_text": "ünï: aaa", "new_text": "ű" },
     ] });
+    let nul = json!({ "version": 2, "replacements": [{ "old_text": "web", "new_text": "\0" }] });
+    let (status, _) = api.call(SESSION, Method::PATCH, &path, nul).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     let page = api.edit(SESSION, id, body).await;
     assert_eq!(page["content"], "# Ports\n\n- web: 8081\n- api: 80\n- ű\n");
     assert_eq!(page["version"], 3);
