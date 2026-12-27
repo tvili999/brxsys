@@ -8,7 +8,8 @@ their agent sessions, through the HTTP API below. Every change is kept as a vers
 - A page has a title, Markdown content, a parent (or none) and a place among its siblings. They nest
   without a depth limit.
 - Its link goes by its id, so it survives renames and moves: `#/page/<id>` in the pages' Markdown,
-  `/pages/wiki/#/page/<id>` anywhere else.
+  `/pages/wiki/#/page/<id>` anywhere else. With `?at=<heading>` after it, it goes to a heading, named in
+  lowercase with `-` for spaces and without punctuation (`-2`, `-3`, … for others alike).
 - Images and files are stored by the wiki and linked as `api/files/<id>`. They're never deleted, as
   older versions may show them.
 - Deleting a page hides it with its subpages. Restoring it, from "Deleted pages" below the tree, brings
@@ -24,8 +25,9 @@ read from Markdown and written back with every change (`frontend/src/editor/`).
   anew, with the page's own markers (`*` or `_`, `-` or `*`, …).
 - Markdown works while typing: `## `, `- `, `1. `, `[ ] `, `> `, ```` ``` ````, `---`, `**bold**`,
   `| a | b |` and Enter. `[[` finds a page to link to. The "+" in the header inserts everything else.
-- Selected text gets a toolbar, also reached with Alt+F10. Ctrl/Cmd+K is for links, Ctrl/Cmd+Alt+0 to 6
-  for text and headings. Tab indents and goes through a table's cells; after Escape it leaves the text.
+- Selected text gets a toolbar, also reached with Alt+F10. Ctrl/Cmd+K is for links while text
+  is selected or the cursor is in a link, and opens the search otherwise. Ctrl/Cmd+Alt+0 to 6 are for text
+  and headings. Tab indents and goes through a table's cells; after Escape it leaves the text.
 - Raw HTML and link definitions are shown and edited as their source, and never run. Images from
   elsewhere aren't loaded.
 - Empty lines, and spaces at the end of one, aren't kept: Markdown has no place for them.
@@ -58,6 +60,25 @@ the picked one left it, with what it added and removed marked on the formatted p
   new version, so it can be undone the same way. The changes after it are undone too. When the page it
   was under is deleted, or is one of its own subpages now, the page stays where it is.
 
+## Search
+
+Ctrl/Cmd+K, or the box over the tree, searches all pages by words and by meaning (`backend/src/search/`).
+
+- **Passages** are what's searched: a page is split at its headings, and long sections further, at
+  paragraphs, to fit the model. The page's title and the pages it's under count too.
+- **By words** it's SQLite's FTS5, ignoring case and accents. A name or command with punctuation in it is
+  found as a whole. It always works.
+- **By meaning** needs a package with the label `brxsys.embedding-provider`, such as `provider-embeddings`,
+  and one of its models chosen in the wiki's settings, under "Search". Vectors are kept in the wiki's own
+  database and compared one by one. Pages and headings without a text of their own are only found by words.
+- The two lists are put together by reciprocal rank fusion. A passage found by words counts by how much of
+  the query it has. Search by meaning always has a closest passage, so with it there are nearly always
+  results.
+- **Indexing** goes on in the background, also after a restart: only passages that changed are embedded
+  again. Another model gets an index of its own, and search uses the old one until that's complete.
+- While the provider is down, search is by words, and the settings page says what's wrong. What's
+  missing is embedded once it's back.
+
 ## HTTP API
 
 Under `/pkg/wiki/api`, e.g. with the agent's `brx_request`. Bodies and answers are JSON; errors are
@@ -76,6 +97,9 @@ Under `/pkg/wiki/api`, e.g. with the agent's `brx_request`. Bodies and answers a
 | `GET /deleted` | The deleted pages, who deleted them (`deleted_by`, `package`, `session_id`) and when, and how many subpages would come back with each. |
 | `GET /pages/<id>/versions` | Newest first, without the contents. `?limit=` (50 by default), and `?before=<version>` for the next part. Also of a deleted page. |
 | `GET /pages/<id>/versions/<version>` | The page as it was after that change, the version before it (`previous`, `null` for the first), how many came `later`, and the page's `latest`. |
+| `GET /search?q=<query>&limit=<n>` | The best passages, 10 by default and at most 50, up to 3 of a page: `{ results: [{ page_id, title, heading, path, snippet, link }], by_meaning, problem }`. `heading` is `null` for a page's start, `link` is `#/page/<id>?at=<heading>`, and `problem` says why it wasn't searched by meaning though a model is chosen. |
+| `GET /search/settings` | The models on offer (`providers`), the one chosen (`model`), and how far its indexing is (`done` of `total` passages). While `replacing`, search still uses the index from before, with the model `until_then`. |
+| `PUT /search/settings` | `{ model: { provider, id } }`, or `{ model: null }` to search only by words. |
 | `POST /files?filename=<name>` | The file as the raw body, with its `Content-Type`. At most 200 MB. |
 | `GET /files/<id>` | |
 | `GET /events/stream` | Server-sent events: `event` with `{ page_id, kind, version, by }` for each change. |

@@ -1,0 +1,257 @@
+/* The search box over the tree */
+
+.wk-search-box {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  margin: 0 2px 12px;
+  padding: 0 10px 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--bx-surface);
+  color: var(--bx-text-3);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wk-search-box:hover {
+  color: var(--bx-text-2);
+}
+
+.wk-search-box span {
+  flex: 1;
+}
+
+.wk-search-box .lucide {
+  width: 15px;
+  height: 15px;
+}
+
+.wk-key {
+  flex: none;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--bx-surface-3);
+  color: var(--bx-text-2);
+  font-family: var(--bx-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 14px;
+}
+
+button.wk-key {
+  cursor: pointer;
+}
+
+/* The search window */
+
+.wk-search {
+  width: min(700px, calc(100vw - 32px));
+  /* It grows down as results come, so its top stays. */
+  max-height: calc(100dvh - 11vh - 16px);
+  margin-top: 11vh;
+  border-radius: 20px;
+}
+
+.wk-search-inner {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px;
+}
+
+.wk-search-field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 14px;
+}
+
+.wk-search-field .lucide {
+  width: 18px;
+  height: 18px;
+  color: var(--bx-accent-text);
+}
+
+.wk-search-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-size: 17px;
+}
+
+.wk-search-field input::placeholder {
+  color: var(--bx-text-3);
+}
+
+.wk-search-results {
+  min-height: 0;
+  margin-top: 6px;
+  padding-top: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--bx-line);
+}
+
+.wk-search-results ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wk-result {
+  display: flex;
+  gap: 8px;
+  padding: 13px 16px;
+  border-radius: 14px;
+  cursor: pointer;
+}
+
+.wk-result--active {
+  background: var(--bx-accent-soft);
+}
+
+.wk-result > .lucide {
+  width: 15px;
+  height: 15px;
+  margin-top: 3px;
+  color: var(--bx-text-2);
+}
+
+.wk-result--active > .lucide {
+  color: var(--bx-accent-text);
+}
+
+.wk-result > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.wk-result-title {
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.wk-result-path {
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--bx-text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wk-result-text {
+  display: -webkit-box;
+  margin-top: 5px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+
+.wk-search-none {
+  padding: 28px 16px 34px;
+  color: var(--bx-text-2);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.wk-search-note {
+  padding: 10px 16px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+@media (pointer: coarse) {
+  .wk-search-box {
+    height: 44px;
+  }
+
+  .wk-search-box .wk-key {
+    display: none;
+  }
+
+  .wk-search-field .wk-key {
+    padding: 10px;
+  }
+}
+
+/* Phones: at the top, where the keyboard leaves room, not a sheet at the bottom. */
+@media (width < 640px) {
+  .wk-search {
+    width: 100%;
+    max-height: 100dvh;
+    margin: 0;
+    padding-top: env(safe-area-inset-top);
+    border-radius: 0 0 20px 20px;
+  }
+
+  .wk-search[open] {
+    animation: none;
+  }
+
+  .wk-result {
+    padding: 12px 10px;
+  }
+}
+
+/* A heading that's scrolled to stays below the page's own header. */
+.wk-editor .wk-markdown :is(h1, h2, h3, h4, h5, h6) {
+  scroll-margin-top: 68px;
+}
+
+/* Search's settings, inside the system's settings column, which already sets the margins. A little room is
+   kept for the card's shadow, which the iframe would cut off at its edges. */
+
+.wk-settings {
+  padding: 2px 2px 16px;
+}
+
+.wk-settings .bx-banner-text {
+  overflow-wrap: anywhere;
+}
+
+.wk-settings-loading {
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.wk-indexing {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 18px;
+  border-top: 1px solid var(--bx-line);
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.wk-indexing > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wk-indexing strong {
+  color: var(--bx-text);
+  font-size: var(--bx-text-body);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

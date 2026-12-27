@@ -1,7 +1,8 @@
 import { cx, IconButton } from '@brxsys/ui-kit'
-import { ChevronDown, ChevronRight, FileText, Plus, Trash2 } from '@brxsys/ui-kit/icons'
+import { ChevronDown, ChevronRight, FileText, Plus, Search, Trash2 } from '@brxsys/ui-kit/icons'
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import type { TreePage } from './api'
+import { SEARCH_KEY } from './keys'
 import { pageUrl } from './links'
 import { dropPlace, indent, zoneAt, type Place, type Tree, type Zone } from './tree'
 
@@ -17,6 +18,7 @@ type Props = {
   /** Whether the deleted pages are shown. */
   deleted: boolean
   onDeleted: () => void
+  onSearch: () => void
   id: string
   /** Shown as a panel over the page, on narrow frames. */
   drawer: boolean
@@ -26,7 +28,7 @@ type Props = {
 const SPRING_MS = 700
 
 /** The tree of pages. A page is dragged onto another to go under it, or between two. */
-export function Sidebar({ tree, current, open, onToggle, onOpen, onCreate, onMove, deleted, onDeleted, id, drawer }: Props) {
+export function Sidebar({ tree, current, open, onToggle, onOpen, onCreate, onMove, deleted, onDeleted, onSearch, id, drawer }: Props) {
   const [dragging, setDragging] = useState<number | null>(null)
   /** Where the dragged page would land: on a row's zone, or below them all. */
   const [over, setOver] = useState<{ id: number; zone: Zone } | 'end' | null>(null)
@@ -155,6 +157,11 @@ export function Sidebar({ tree, current, open, onToggle, onOpen, onCreate, onMov
 
   return (
     <nav className={cx('wk-sidebar', drawer && 'wk-sidebar--open')} id={id} tabIndex={-1} aria-label="Pages">
+      <button type="button" className="wk-search-box" aria-haspopup="dialog" onClick={onSearch}>
+        <Search aria-hidden />
+        <span>Search</span>
+        <kbd className="wk-key">{SEARCH_KEY}</kbd>
+      </button>
       <div className="wk-sidebar-header">
         <h2>Pages</h2>
         <IconButton variant="ghost" size="sm" label="New page" icon={<Plus />} onClick={() => onCreate(null)} />
