@@ -940,8 +940,12 @@ async fn splits_off_the_agenda() {
 
     assert_eq!(split_agenda("Hi.\n="), ("Hi.\n", None));
     assert_eq!(split_agenda("Hi."), ("Hi.", None));
-    assert_eq!(split_agenda("===\nnow: a"), ("", Some("\nnow: a")));
-    assert_eq!(split_agenda("Hi.\r\n ==== \r\nnow: a"), ("Hi.\r\n", Some(" \r\nnow: a")));
+    assert_eq!(split_agenda("===\nnow: a"), ("", Some("now: a")));
+    assert_eq!(split_agenda("Hi.\r\n === \r\nnow: a"), ("Hi.\r\n", Some("now: a")));
+    // A heading's underline isn't it.
+    let heading = "Title\n=====\nBody\n";
+    assert_eq!(split_agenda(heading), (heading, None));
+    assert_eq!(split_agenda(&format!("{heading}===\nnow: a")), (heading, Some("now: a")));
 
     let topic = |state, text: &str| Some(Topic { state, text: text.into() });
     assert_eq!(Topic::parse("now: the images"), topic(TopicState::Now, "the images"));
@@ -1092,6 +1096,29 @@ async fn tells_where_it_was_cut_off() {
     assert_eq!(told(&agent, id).await[4..], ["hang", "thinking", note]);
     let drafting = request(&agent, id, Purpose::Draft).await.messages[0].text();
     assert!(drafting.contains("words): thinking\nUser: say yes"), "{drafting}");
+}
+
+/// Cut off before its first word was read, there's nothing to tell the model, and one that was still
+/// being written then counts as not said.
+#[tokio::test]
+async fn tells_nothing_when_nothing_was_read() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    say(&agent, id, "say One two.").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    read_aloud(&agent, id, "", "click").await;
+    say(&agent, id, "hang").await;
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    assert_eq!(told(&agent, id).await[1..], ["One two.", "hang"]);
+    read_aloud(&agent, id, " ", "speech").await;
+    say(&agent, id, "say yes").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    assert_eq!(told(&agent, id).await[1..], ["One two.", "hang say yes"]);
+    let drafting = request(&agent, id, Purpose::Draft).await.messages[0].text();
+    assert!(drafting.contains("User: hang\nUser: say yes"), "{drafting}");
 }
 
 /// A rewrite that finds nothing to write leaves the draft there is.

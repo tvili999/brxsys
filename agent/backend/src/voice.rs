@@ -230,7 +230,7 @@ const NOTHING_NEW: &str = "Their last words may add nothing, such as thanks, or 
 sent: the prompt then stays what the rest of the conversation makes it. Only if nothing in the \
 whole conversation is for the session, your whole answer is (none), in any language.";
 
-/// The line after which the call that answers writes its agenda, or how it starts.
+/// The line after which the call that answers writes its agenda. A longer one underlines a heading.
 const AGENDA_MARK: &str = "===";
 /// Stands in the conversation where a draft was sent.
 const SENT_MARK: &str = "[The draft was sent to the session here. What comes after this is for the next one.]";
@@ -294,8 +294,8 @@ fn split_agenda(answer: &str) -> (&str, Option<&str>) {
     for line in answer.split_inclusive('\n') {
         let end = start + line.len();
         let line = line.trim();
-        if line.starts_with(AGENDA_MARK) {
-            return (&answer[..start], Some(answer[start..].trim_start().trim_start_matches('=')));
+        if line == AGENDA_MARK {
+            return (&answer[..start], Some(&answer[end..]));
         }
         if end == answer.len() && !answer.ends_with('\n') && AGENDA_MARK.starts_with(line) {
             return (&answer[..start], None);
@@ -1312,7 +1312,8 @@ fn in_order<'a>(events: &[&'a Event]) -> Vec<&'a Event> {
     order
 }
 
-/// The answers that the user cut off while they were read aloud, by their calls: what was read.
+/// The answers that the user cut off while they were read aloud, by their calls: what was read. One
+/// cut off before its first word isn't among them, as there's nothing to tell of it.
 fn cut_off<'a>(events: &[&'a Event]) -> HashMap<i64, &'a str> {
     let calls: HashMap<i64, i64> = events
         .iter()
@@ -1327,6 +1328,7 @@ fn cut_off<'a>(events: &[&'a Event]) -> HashMap<i64, &'a str> {
             let call = calls.get(&event.data.0["speaking"].as_i64()?)?;
             Some((*call, event.text()))
         })
+        .filter(|(_, read)| !read.trim().is_empty())
         .collect()
 }
 
