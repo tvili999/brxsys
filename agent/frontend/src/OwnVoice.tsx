@@ -24,6 +24,9 @@ const PROBLEMS: Record<string, string> = {
 const explain = (err: unknown) =>
   err instanceof Error ? err.message : (PROBLEMS[(err as SpeechProblem | null)?.kind ?? ''] ?? 'The recording failed. Try again.')
 
+/** Tells the other tabs when the recording changes: whether there's one now. */
+const CHANGES = 'agent.own-voice'
+
 type State = 'idle' | 'opening' | 'recording' | 'saving'
 
 function joined(pieces: readonly Int16Array[]): Int16Array<ArrayBuffer> {
@@ -78,6 +81,17 @@ export function OwnVoice({ recognizer: chosen }: { recognizer: string }) {
     }
   }, [])
 
+  const changes = useRef<BroadcastChannel | null>(null)
+  useEffect(() => {
+    const channel = new BroadcastChannel(CHANGES)
+    channel.onmessage = ({ data }: MessageEvent<boolean>) => {
+      setRecorded(data)
+      setAttempt((n) => n + 1)
+    }
+    changes.current = channel
+    return () => channel.close()
+  }, [])
+
   useEffect(() => {
     if (!recorded) return
     let url: string | null = null
@@ -111,6 +125,7 @@ export function OwnVoice({ recognizer: chosen }: { recognizer: string }) {
       setRecorded(true)
       // The new one is loaded, also in place of another.
       setAttempt((n) => n + 1)
+      changes.current?.postMessage(true)
     } catch (err) {
       setError({ title: 'The recording wasn’t kept', message: explain(err) })
     }
@@ -163,6 +178,7 @@ export function OwnVoice({ recognizer: chosen }: { recognizer: string }) {
     try {
       await api.voice.deleteOwnVoice()
       setRecorded(false)
+      changes.current?.postMessage(false)
     } catch (err) {
       setError({ title: 'Couldn’t delete the recording', message: explain(err) })
     }
@@ -225,14 +241,20 @@ export function OwnVoice({ recognizer: chosen }: { recognizer: string }) {
               Done
             </Button>
             <Button onClick={cancel}>Cancel</Button>
-            <span role="status">{state === 'opening' ? 'Starting…' : 'Recording'}</span>
+            <span role="status">
+              {state === 'opening'
+                ? 'Starting…'
+                : seconds < MIN_SECONDS
+                  ? `Recording: at least ${MIN_SECONDS} seconds are needed`
+                  : 'Recording'}
+            </span>
           </div>
         </>
       ) : (
         <>
           {recorded && audio && <audio controls src={audio} aria-label="Your recorded voice" />}
           <div className="settings-voice-buttons">
-            <Button loading={state === 'saving'} disabled={state !== 'idle' || (unable !== null && !recorded)} onClick={() => void record()}>
+            <Button loading={state === 'saving'} disabled={state !== 'idle' || unable !== null} onClick={() => void record()}>
               {recorded ? 'Record again' : 'Record my voice'}
             </Button>
             {recorded && (

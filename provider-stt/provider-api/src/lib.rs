@@ -71,11 +71,20 @@ pub const MAX_AUDIO_BYTES: usize = 64_000;
 /// best, and with less than the least it isn't told well from others.
 pub const MIN_VOICE_SECONDS: u32 = 5;
 pub const MAX_VOICE_SECONDS: u32 = 20;
+/// A sample quieter than this, by [`level`], has no voice in it, and is a [`ErrorCode::BadRequest`].
+pub const MIN_VOICE_LEVEL: f64 = 0.002;
 /// The longest start, in bytes: it has room for the sample. The other messages are as short as the
 /// audio's.
 pub const MAX_START_BYTES: usize = 900_000;
 /// How long a provider waits for a message at least before it gives up on the caller.
 pub const SILENT_SECONDS: u64 = 30;
+
+/// How loud audio is on the whole: 1 is the loudest there is, and 0 silence.
+pub fn level(samples: impl ExactSizeIterator<Item = i16>) -> f64 {
+    let count = samples.len().max(1) as f64;
+    let sum: f64 = samples.map(|sample| f64::from(sample).powi(2)).sum();
+    (sum / count).sqrt() / 32_768.0
+}
 
 /// `GET /stt/v1/models`: what a provider can listen with now.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -250,6 +259,14 @@ mod tests {
         assert!(longest.div_ceil(3) * 4 + 1_000 < MAX_START_BYTES);
         let ignored = Event::Ignored { start: 1, end: 2, score: None };
         assert_eq!(serde_json::to_value(ignored).unwrap(), json!({"type": "ignored", "start": 1, "end": 2}));
+    }
+
+    #[test]
+    fn tells_how_loud_it_is() {
+        assert_eq!(level([].into_iter()), 0.0);
+        assert_eq!(level([0; 100].into_iter()), 0.0);
+        assert_eq!(level([i16::MIN; 100].into_iter()), 1.0);
+        assert_eq!(level([16_384, -16_384].into_iter()), 0.5);
     }
 
     #[test]

@@ -311,6 +311,8 @@ function Talk({
     ) : null
   /** It could listen to the user alone. */
   const canChooseWhom = ownVoice && recognizer?.ready?.one_voice === true
+  /** It doesn't listen to whom it's to yet. */
+  const switching = canChooseWhom && everyone === oneVoice
   const agenda = state.agenda.length > 0 && (
     <AgendaToggle topics={state.agenda} open={agendaOpen} list={agendaId} onToggle={() => setAgendaOpen(!agendaOpen)} />
   )
@@ -327,13 +329,13 @@ function Talk({
         : null
   const status = (
     <Listening
-      listening={listening}
+      listening={listening && !switching}
       stopped={problem !== null}
       speaking={speaking}
       paused={paused}
       canTalk={canTalk}
       oneVoice={oneVoice}
-      ignoring={ignoring}
+      ignoring={ignoring && oneVoice}
       onInterrupt={() => conversation.interrupt()}
       onListen={() => language && conversation.listen(language)}
     />

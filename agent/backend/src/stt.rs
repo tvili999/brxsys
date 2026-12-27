@@ -228,6 +228,10 @@ fn voice_changed() -> End {
     Some(json!({ "type": "error", "code": "voice_changed", "message": message }))
 }
 
+fn unreadable() -> End {
+    error(ErrorCode::BadRequest, "a message couldn't be read, or was too large")
+}
+
 fn too_large() -> End {
     error(
         ErrorCode::BadRequest,
@@ -311,7 +315,8 @@ async fn pass_on(
         }
         Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str(&text).ok(),
         Ok(Some(Ok(_))) | Err(_) => None,
-        Ok(Some(Err(_)) | None) => return Ok(()),
+        Ok(Some(Err(_))) => return Err(unreadable()),
+        Ok(None) => return Ok(()),
     };
     let Some(Request::Start { language, .. }) = first else {
         return Err(error(ErrorCode::BadRequest, "the first message must be a start"));
@@ -342,10 +347,7 @@ async fn pass_on(
         while let Some(message) = from_page.next().await {
             // It's told in case it's still there, and sent what can't be read.
             let Ok(message) = message else {
-                return Err(error(
-                    ErrorCode::BadRequest,
-                    "a message couldn't be read, or was too large",
-                ));
+                return Err(unreadable());
             };
             let message = match message {
                 Message::Binary(audio) if audio.len() > MAX_AUDIO_BYTES => return Err(too_large()),
@@ -423,7 +425,14 @@ async fn close(mut page: WebSocket, end: End) {
     // The audio that's still on its way is read to its end: left unread, it would reset the
     // connection, and the page might not get to see the error.
     let _ = timeout(CLOSING, async {
-        while let Some(Ok(_)) = page.recv().await {}
+        loop {
+            match page.recv().await {
+                Some(Ok(Message::Close(_))) => break,
+                Some(Ok(_)) => {}
+                // Nothing can be read after a message that was too large, so the page gets the time instead.
+                Some(Err(_)) | None => std::future::pending().await,
+            }
+        }
     })
     .await;
 }

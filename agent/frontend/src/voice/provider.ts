@@ -16,6 +16,8 @@ export class ProviderRecognizer implements Recognizer {
   private wanted = false
   private current: Listening | null = null
   private everyone = false
+  /** Whether the connection that's there now is for everyone. */
+  private hearsEveryone = false
   /** How many stretches of speech started whose last phrase didn't come yet. */
   private unfinished = 0
   private stopped: (() => void)[] = []
@@ -63,6 +65,7 @@ export class ProviderRecognizer implements Recognizer {
   }
 
   private run() {
+    this.hearsEveryone = this.everyone
     this.current = listen({
       url: this.everyone ? 'api/voice/listen?everyone=true' : 'api/voice/listen',
       token: session.token,
@@ -76,7 +79,8 @@ export class ProviderRecognizer implements Recognizer {
   private onEvent = (event: SpeechEvent) => {
     switch (event.type) {
       case 'ready':
-        this.events.onOneVoice(event.one_voice ?? false)
+        // One that's about to be replaced, as others are to be heard, says nothing about the next.
+        if (this.hearsEveryone === this.everyone) this.events.onOneVoice(event.one_voice ?? false)
         return this.events.onListening(true)
       case 'ignored':
         return this.events.onIgnored({ start: event.start, end: event.end, score: event.score ?? null })

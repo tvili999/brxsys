@@ -388,6 +388,7 @@ impl Package {
             one_voice: fake_one_voice(),
             places: Arc::new(Semaphore::new(2)),
             voice_places: Arc::new(Semaphore::new(1)),
+            patience: Duration::from_millis(100),
             silent: Duration::from_secs(SILENT_SECONDS),
             store: Arc::clone(&store),
         };
@@ -411,6 +412,12 @@ impl Package {
     /// Gives up on callers that send no audio for this long.
     fn silent(&mut self, silent: Duration) {
         self.state.silent = silent;
+        self.router = app(self.state.clone(), None);
+    }
+
+    /// Has callers wait for a place for this long.
+    fn patient(&mut self, patience: Duration) {
+        self.state.patience = patience;
         self.router = app(self.state.clone(), None);
     }
 
@@ -833,6 +840,8 @@ async fn one_voice_has_its_own_ends() {
         ("AA==".into(), ErrorCode::BadRequest, "whole 16-bit samples"),
         ("?".into(), ErrorCode::BadRequest, "Base64"),
         ("A".repeat(MAX_START_BYTES), ErrorCode::BadRequest, "at most 900000 bytes"),
+        (sample(15_000, 0.0), ErrorCode::BadRequest, "nothing can be heard"),
+        (sample(15_000, 0.001), ErrorCode::BadRequest, "nothing can be heard"),
         (sample(5_000, BROKEN), ErrorCode::Failed, "voice couldn't run: as the test asked"),
     ] {
         let (got, message) = package.listen_to(voice).await.error().await;
@@ -866,6 +875,20 @@ async fn one_voice_has_its_own_ends() {
     package.call(Method::DELETE, "/api/models/voice").await;
     let (code, message) = speaker.error().await;
     assert_eq!((code, message.as_str()), (ErrorCode::NotReady, "voice was removed"));
+}
+
+/// Who comes back right after the connection broke isn't told that it's their own place that's taken.
+#[tokio::test]
+async fn a_place_that_was_just_left_is_waited_for() {
+    let dir = Dir::new();
+    let mut package = Package::ready(&dir, LONG).await;
+    package.patient(LONG);
+    package.download("voice").await;
+    for _ in 0..5 {
+        let mut speaker = package.listen_to(sample(5_000, OWN)).await;
+        assert_eq!(speaker.event().await, Some(Event::Ready { one_voice: true }));
+        speaker.sound(2_000, OWN).await;
+    }
 }
 
 #[tokio::test]
@@ -992,6 +1015,20 @@ async fn bad_messages_are_refused_with_an_error() {
     let mut speaker = Speaker::connect(&address).await;
     speaker.0.send(Message::text(start(&"a".repeat(MAX_START_BYTES)))).await.unwrap();
     assert_eq!(speaker.error().await.0, ErrorCode::BadRequest);
+    // Also one that's too large to be read, while it's still being sent.
+    let (mut sending, mut events) = Speaker::connect(&address).await.0.split();
+    let huge = Message::text(start(&"a".repeat(6_000_000)));
+    let sent = tokio::spawn(async move { sending.send(huge).await });
+    let error = tokio::time::timeout(Duration::from_secs(4), events.next()).await;
+    let Ok(Some(Ok(Message::Text(error)))) = error else {
+        panic!("{error:?}");
+    };
+    assert!(error.contains("bad_request"), "{error}");
+    sent.abort();
+    // The model is looked at before the voice.
+    let mut speaker = Speaker::connect(&address).await;
+    speaker.ask(json!({"type": "start", "model": "nope", "voice": "AAA="})).await;
+    assert_eq!(speaker.error().await.0, ErrorCode::UnknownModel);
 
     // Nobody who isn't known.
     let url = format!("ws://{address}{LISTEN_PATH}");
@@ -1147,6 +1184,7 @@ async fn the_real_model_understands_clips() {
         one_voice: crate::one_voice(Arc::clone(&store)),
         places: Arc::new(Semaphore::new(1)),
         voice_places: Arc::new(Semaphore::new(1)),
+        patience: Duration::ZERO,
         silent: Duration::from_secs(SILENT_SECONDS),
         store,
     };

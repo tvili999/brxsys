@@ -483,6 +483,12 @@
   .voice-agenda-toggle {
     min-height: 40px;
   }
+
+  .voice-ignored {
+    align-items: center;
+    min-height: 40px;
+    font-size: var(--bx-text-small);
+  }
 }
 
 /* Narrow frames (see sheet.ts): the panel is a sheet at the bottom of the card, which goes to the card's

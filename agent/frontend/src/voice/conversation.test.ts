@@ -193,6 +193,23 @@ describe('with a speech-to-text provider', () => {
     expect(line.url).toBe('api/voice/listen')
   })
 
+  it('isn’t told whom it hears by a connection that’s about to be replaced', async () => {
+    const conversation = await talk(chosen(['en', 'hu']))
+    say({ type: 'ready', one_voice: true })
+    // Until what was said is recognized, the one before is still there.
+    stop.mockImplementationOnce(() => {})
+    conversation.hearEveryone(true)
+    line.onEnd(null)
+    const all = line
+    stop.mockImplementationOnce(() => {})
+    conversation.hearEveryone(false)
+    say({ type: 'ready' })
+    expect(conversation.getView()).toMatchObject({ everyone: false, ownVoice: true, oneVoice: false })
+    all.onEnd(null)
+    say({ type: 'ready', one_voice: true })
+    expect(conversation.getView()).toMatchObject({ ownVoice: true, oneVoice: true })
+  })
+
   it('goes on without the recording once it’s deleted', async () => {
     const conversation = await talk(chosen(['en', 'hu']))
     say({ type: 'ready', one_voice: true })
@@ -515,6 +532,23 @@ describe('reading the answers aloud', () => {
     expect(voice.heard).toHaveBeenCalledWith(1, expect.objectContaining({ text: 'Bring' }))
     expect(texts()).toEqual([])
     expect(ends()).toEqual([expect.objectContaining({ by: 'speech' })])
+  })
+
+  it('reads on when it’s to listen to everyone, and does so afterwards', async () => {
+    const conversation = await start()
+    say({ type: 'ready', one_voice: true })
+    await finish(await ask(), 'This is one.')
+    listen.mockClear()
+    conversation.hearEveryone(true)
+    // A film.
+    await hears(0.3, 2_000)
+    expect(texts()).toEqual(['This is one.'])
+    expect(conversation.getView()).toMatchObject({ everyone: true, speaking: true, paused: false })
+    expect(listen).not.toHaveBeenCalled()
+    await endSentence()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(conversation.getView().speaking).toBe(false)
+    expect(line.url).toBe('api/voice/listen?everyone=true')
   })
 
   const notForMe = (call: number, phrases: number[]) =>

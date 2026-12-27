@@ -31,6 +31,8 @@ pub struct AppState {
     pub places: Arc<Semaphore>,
     /// How many of those for one voice only, which takes much more of the machine.
     pub voice_places: Arc<Semaphore>,
+    /// How long a caller waits for a place before it's told that there's none.
+    pub patience: Duration,
     /// How long a caller may send no audio.
     pub silent: Duration,
 }
@@ -51,6 +53,7 @@ const THREADS: usize = 4;
 /// How many can be listened to at once.
 const LISTENERS: usize = 4;
 const ONE_VOICE_LISTENERS: usize = 2;
+const PATIENCE: Duration = Duration::from_secs(5);
 
 #[derive(Serialize)]
 struct Health {
@@ -166,6 +169,7 @@ async fn main() {
         one_voice: one_voice(Arc::clone(&store)),
         places: Arc::new(Semaphore::new(LISTENERS)),
         voice_places: Arc::new(Semaphore::new(ONE_VOICE_LISTENERS)),
+        patience: PATIENCE,
         silent: Duration::from_secs(SILENT_SECONDS),
         store,
     };

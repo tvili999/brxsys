@@ -19,8 +19,8 @@ use axum::{
 };
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use brxsys_stt_provider_api::{
-    ErrorCode, Event, LISTEN_PATH, MAX_AUDIO_BYTES, MAX_START_BYTES, MAX_VOICE_SECONDS, MIN_VOICE_SECONDS,
-    MODELS_PATH, Model, ModelList, Request, SAMPLE_RATE,
+    ErrorCode, Event, LISTEN_PATH, MAX_AUDIO_BYTES, MAX_START_BYTES, MAX_VOICE_SECONDS, MIN_VOICE_LEVEL,
+    MIN_VOICE_SECONDS, MODELS_PATH, Model, ModelList, Request, SAMPLE_RATE, level,
 };
 use futures_util::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesOrdered};
 use tokio::{
@@ -144,11 +144,11 @@ async fn hear(state: &AppState, socket: &mut WebSocket) -> Result<(), End> {
     let Request::Start { model, voice, .. } = request(&start)? else {
         return Err(End::bad_request("the first message must be a start"));
     };
-    let voice = voice.map(|voice| sample(&voice)).transpose()?;
     let found = state.store.find(&model).filter(|spec| spec.is_recognizer());
     let spec = found.ok_or_else(|| {
         End::Error(ErrorCode::UnknownModel, format!("there's no model {model:?}"))
     })?;
+    let voice = voice.map(|voice| sample(&voice)).transpose()?;
     // Before it's looked at, so that a removal is either seen or heard of.
     let mut removals = state.worker.removals();
     if !state.store.is_ready(spec) {
@@ -159,7 +159,7 @@ async fn hear(state: &AppState, socket: &mut WebSocket) -> Result<(), End> {
         let ready = state.store.is_ready(spec);
         End::failed(spec, if ready { failure } else { Failure::NotReady })
     };
-    let _place = place(&state.places)?;
+    let _place = place(state, &state.places).await?;
     let mut ears = match voice {
         None => {
             let detector =
@@ -175,7 +175,7 @@ async fn hear(state: &AppState, socket: &mut WebSocket) -> Result<(), End> {
                         .into(),
                 )
             })?;
-            Ears::One(listen_to(state, spec, model, voice, place(&state.voice_places)?))
+            Ears::One(listen_to(state, spec, model, voice, place(state, &state.voice_places).await?))
         }
     };
     let voice_model = ears.model();
@@ -247,7 +247,7 @@ async fn hear(state: &AppState, socket: &mut WebSocket) -> Result<(), End> {
                 }
                 Cut::Ended { at } => say(socket, &Event::SpeechEnded { at }).await?,
                 Cut::Ignored { start, end, score } => {
-                    say(socket, &Event::Ignored { start, end, score }).await?;
+                    say(socket, &Event::Ignored { start, end, score: Some(score) }).await?;
                 }
                 Cut::Phrase(phrase) => {
                     waiting.push_back(recognize(Arc::clone(&state.worker), spec, phrase, voice_model.is_some()));
@@ -258,13 +258,16 @@ async fn hear(state: &AppState, socket: &mut WebSocket) -> Result<(), End> {
     Ok(())
 }
 
-fn place(places: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, End> {
-    Arc::clone(places).try_acquire_owned().map_err(|_| {
-        End::Error(
+/// A place to be listened to. One that was just left may take a moment to be free, and who left it may be
+/// the one who comes back, so it's waited for a little.
+async fn place(state: &AppState, places: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, End> {
+    match timeout(state.patience, Arc::clone(places).acquire_owned()).await {
+        Ok(Ok(place)) => Ok(place),
+        Ok(Err(_)) | Err(_) => Err(End::Error(
             ErrorCode::Busy,
             "too many are listened to already, try again later".into(),
-        )
-    })
+        )),
+    }
 }
 
 /// What finds the phrases in the audio.
@@ -548,7 +551,12 @@ fn sample(voice: &str) -> Result<Vec<i16>, End> {
             "the voice must be {MIN_VOICE_SECONDS} to {MAX_VOICE_SECONDS} seconds long"
         )));
     }
-    Ok(samples.iter().map(|&sample| i16::from_le_bytes(sample)).collect())
+    let samples: Vec<i16> = samples.iter().map(|&sample| i16::from_le_bytes(sample)).collect();
+    // Also because VoxLock ends the whole process on a sample that's all zeros.
+    if level(samples.iter().copied()) < MIN_VOICE_LEVEL {
+        return Err(End::bad_request("nothing can be heard in the voice"));
+    }
+    Ok(samples)
 }
 
 async fn say(socket: &mut WebSocket, event: &Event) -> Result<(), End> {
@@ -573,7 +581,14 @@ async fn close(mut socket: WebSocket, error: Option<Event>) {
     // The audio that's still on its way is read to its end: left unread, it would reset the
     // connection, and the caller might not get to see the error.
     let _ = timeout(CLOSING, async {
-        while let Some(Ok(_)) = socket.recv().await {}
+        loop {
+            match socket.recv().await {
+                Some(Ok(Message::Close(_))) => break,
+                Some(Ok(_)) => {}
+                // Nothing can be read after a message that was too large, so the caller gets the time instead.
+                Some(Err(_)) | None => std::future::pending().await,
+            }
+        }
     })
     .await;
 }

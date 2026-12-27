@@ -174,6 +174,21 @@ async fn refuses_large_messages() {
     page.send(tungstenite::Message::binary(audio)).await.unwrap();
     assert_eq!(next(&mut page).await.unwrap()["code"], "bad_request");
     assert_eq!(next(&mut page).await, None);
+
+    // Also one that's too large to be read, while it's still being sent.
+    let (mut sending, mut events) = open(&serve(&agent).await).await.split();
+    let huge = tungstenite::Message::binary(vec![0; 6_000_000]);
+    let sent = tokio::spawn(async move { sending.send(huge).await });
+    let error = async {
+        loop {
+            let message = events.next().await.unwrap().unwrap();
+            if message.to_text().unwrap().contains("bad_request") {
+                return;
+            }
+        }
+    };
+    timeout(Duration::from_secs(4), error).await.expect("it wasn't told why");
+    sent.abort();
 }
 
 /// A user with a recorded voice is listened to alone, by a model that can, unless the page wants

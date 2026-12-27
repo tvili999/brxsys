@@ -48,7 +48,7 @@ pub enum Cut {
     Ended { at: u64 },
     Phrase(Phrase),
     /// Somebody else spoke, with how much like the voice that's listened to at most (see `one_voice.rs`).
-    Ignored { start: u64, end: u64, score: Option<f32> },
+    Ignored { start: u64, end: u64, score: f32 },
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]

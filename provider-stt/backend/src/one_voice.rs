@@ -149,21 +149,6 @@ impl Others {
     fn compared(&mut self, score: f32) {
         self.score = Some(self.score.map_or(score, |most| most.max(score)));
     }
-
-    /// They end there.
-    fn end(&mut self, end: usize, least: usize, cuts: &mut Vec<Cut>) {
-        let Self { since, more, score } = std::mem::take(self);
-        let least = if more { LEAST } else { least };
-        if let Some(start) = since
-            && end > start + least
-        {
-            cuts.push(Cut::Ignored {
-                start: time(start),
-                end: time(end),
-                score,
-            });
-        }
-    }
 }
 
 impl OneVoice {
@@ -217,7 +202,7 @@ impl OneVoice {
         if self.speaks || self.speech.goes_on() {
             self.pause(end, &mut cuts)?;
         }
-        self.others.end(end, 0, &mut cuts);
+        self.end_others(end, 0, &mut cuts)?;
         Ok(cuts)
     }
 
@@ -247,17 +232,17 @@ impl OneVoice {
             if !anybody && !undecided {
                 let end = (self.last_heard + WINDOW).saturating_sub(MIN_SILENCE);
                 if self.is_missed(since, end)? {
-                    self.open(since, cuts);
+                    self.open(since, cuts)?;
                     self.close(end, cuts);
                 } else {
-                    self.others.end(end, 0, cuts);
+                    self.end_others(end, 0, cuts)?;
                 }
             } else if known >= since + TELL {
                 if self.is_missed(since, known)? {
-                    self.open(since, cuts);
+                    self.open(since, cuts)?;
                     self.matched = known;
                 } else {
-                    self.others.end(known, 0, cuts);
+                    self.end_others(known, 0, cuts)?;
                     self.others.start(known, true);
                 }
             }
@@ -366,7 +351,7 @@ impl OneVoice {
                 }
                 _ => at,
             };
-            self.open(at, cuts);
+            self.open(at, cuts)?;
             self.matched = end;
         }
         Ok(())
@@ -393,7 +378,7 @@ impl OneVoice {
             _ => WHOLE_SHORT,
         };
         if score >= enough {
-            self.open(since, cuts);
+            self.open(since, cuts)?;
             self.close(end, cuts);
         } else {
             self.others.compared(score);
@@ -421,13 +406,34 @@ impl OneVoice {
         self.speech.sound.replace(from, self.raw.between(from, to + WINDOW));
     }
 
+    /// The others' speech ends there. It's told of when it's longer than `least`.
+    fn end_others(&mut self, end: usize, least: usize, cuts: &mut Vec<Cut>) -> Result<(), String> {
+        let Others { since, more, score } = std::mem::take(&mut self.others);
+        let least = if more { LEAST } else { least };
+        let Some(start) = since.filter(|start| end > start + least) else {
+            return Ok(());
+        };
+        let score = match score {
+            Some(score) => score,
+            // All of it was taken out, and it was too short to look at it as it came.
+            None => self.parts.matcher.score(self.raw.between(start, end))?.clamp(0.0, 1.0),
+        };
+        cuts.push(Cut::Ignored {
+            start: time(start),
+            end: time(end),
+            score,
+        });
+        Ok(())
+    }
+
     /// The voice speaks, from there on.
-    fn open(&mut self, at: usize, cuts: &mut Vec<Cut>) {
+    fn open(&mut self, at: usize, cuts: &mut Vec<Cut>) -> Result<(), String> {
         let at = at.max(self.closed);
-        self.others.end(at, LEAST, cuts);
+        self.end_others(at, LEAST, cuts)?;
         self.speech.start(at, cuts);
         self.alike.clear();
         self.since = None;
+        Ok(())
     }
 
     /// It spoke until there.
@@ -534,7 +540,7 @@ mod tests {
             self.cuts.iter().filter_map(phrase).collect()
         }
 
-        fn ignored(&self) -> Vec<(u64, u64, Option<f32>)> {
+        fn ignored(&self) -> Vec<(u64, u64, f32)> {
             let ignored = |cut: &Cut| match cut {
                 &Cut::Ignored { start, end, score } => Some((start, end, score)),
                 _ => None,
@@ -593,7 +599,6 @@ mod tests {
             assert!((10..=13).contains(&ignored.len()), "{ignored:?}");
             assert!(ignored.windows(2).all(|pair| pair[0].1 == pair[1].0));
             assert!(close(ignored[0].0, 500, 70) && close(ignored.last().unwrap().1, 60_500, 70));
-            assert!(ignored[0].2.is_some());
         }
     }
 
@@ -620,10 +625,13 @@ mod tests {
         assert_eq!(heard.cuts.len(), 3);
         // Less like the voice, it does only as an answer.
         let ignored = word(0, SIMILAR).ignored();
-        assert!(matches!(ignored[..], [(_, _, Some(score))] if score > 0.1), "{ignored:?}");
+        assert!(matches!(ignored[..], [(_, _, score)] if score > 0.1), "{ignored:?}");
         assert_eq!(word(10_000, SIMILAR).phrases().len(), 1);
         assert_eq!(word(1_000, SIMILAR).phrases().len(), 0);
         assert_eq!(word(10_000, OTHER).phrases().len(), 0);
+        // One that the isolator takes out was compared, too.
+        let ignored = word(0, MISSED).ignored();
+        assert!(matches!(ignored[..], [(_, _, score)] if score > 0.5), "{ignored:?}");
     }
 
     #[test]

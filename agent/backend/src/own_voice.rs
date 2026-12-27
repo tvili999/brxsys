@@ -16,7 +16,7 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
-use brxsys_stt_provider_api::{MAX_VOICE_SECONDS, MIN_VOICE_SECONDS, SAMPLE_RATE};
+use brxsys_stt_provider_api::{MAX_VOICE_SECONDS, MIN_VOICE_LEVEL, MIN_VOICE_SECONDS, SAMPLE_RATE, level};
 use serde::Serialize;
 use sqlx::SqlitePool;
 use tokio::{io::AsyncWriteExt, sync::Mutex};
@@ -25,8 +25,6 @@ use crate::{AppState, error::ApiError, user::User};
 
 const BYTES_PER_SECOND: usize = 2 * SAMPLE_RATE as usize;
 const MAX_BYTES: usize = MAX_VOICE_SECONDS as usize * BYTES_PER_SECOND;
-/// A recording quieter than this has no voice in it; 1 is the loudest there is.
-const MIN_LEVEL: f64 = 0.002;
 
 /// One is written or deleted at a time, so none comes back after it was deleted.
 static CHANGING: Mutex<()> = Mutex::const_new(());
@@ -93,8 +91,7 @@ async fn keep(
     if audio.len() < MIN_VOICE_SECONDS as usize * BYTES_PER_SECOND || audio.len() > MAX_BYTES {
         return Err(wrong_length());
     }
-    let sum: f64 = samples.iter().map(|&s| f64::from(i16::from_le_bytes(s)).powi(2)).sum();
-    if (sum / samples.len() as f64).sqrt() / 32_768.0 < MIN_LEVEL {
+    if level(samples.iter().map(|&sample| i16::from_le_bytes(sample))) < MIN_VOICE_LEVEL {
         return Err(ApiError::BadRequest("nothing can be heard in the recording".into()));
     }
     let _changing = CHANGING.lock().await;

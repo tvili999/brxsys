@@ -202,6 +202,7 @@ export class VoiceConversation {
       if (!this.view.speaking) return
       this.set({ speaking: false })
       if (this.closed) return
+      this.recognizer?.hearEveryone(this.view.everyone)
       if (this.inTurns) this.recognizer?.start(this.language)
       this.expectAnswer()
       // Its own voice would be over: the user's mustn't wait for the text, as what's about to be sent
@@ -246,7 +247,7 @@ export class VoiceConversation {
     },
     // A voice that isn't the user's, or a noise, doesn't pause it: the recognizer tells of theirs.
     onSound: (sound) => {
-      if (!this.view.oneVoice) this.interrupter.hear(sound)
+      if (!this.onlyUser()) this.interrupter.hear(sound)
     },
     onOneVoice: (oneVoice) => {
       // The recording may be made or deleted elsewhere while the panel is open.
@@ -299,10 +300,17 @@ export class VoiceConversation {
     this.set({ ownVoice })
   }
 
-  /** Listens to everyone, or again only to the user. */
+  /** Listens to everyone, or again only to the user. While it speaks, others can't cut that off yet: it
+   * listens to them once it's quiet. */
   hearEveryone(everyone: boolean) {
     this.set({ everyone })
-    this.recognizer?.hearEveryone(everyone)
+    if (!everyone || !this.view.speaking) this.recognizer?.hearEveryone(everyone)
+  }
+
+  /** Only the user is to be heard, though it may still be on its way to that. */
+  private onlyUser() {
+    const { oneVoice, ownVoice, everyone, recognizer } = this.view
+    return oneVoice || (ownVoice && !everyone && recognizer?.ready?.one_voice === true)
   }
 
   /** After a question, a word or two are likely the user's answer. */
