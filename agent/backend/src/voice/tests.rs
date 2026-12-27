@@ -869,6 +869,11 @@ async fn keeps_what_was_spoken() {
     for _ in 0..2 {
         assert_eq!(code("speaking", start(call)).await, StatusCode::NO_CONTENT);
     }
+    let pause = |number: u32| json!({ "number": number, "ms": 1200, "heard": "ahem", "waited": 0 });
+    for number in [1, 1, 2] {
+        assert_eq!(code("speaking/s1/pauses", pause(number)).await, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(code("speaking/s0/pauses", pause(1)).await, StatusCode::NOT_FOUND);
     for _ in 0..2 {
         assert_eq!(code("speaking/s1/end", end.clone()).await, StatusCode::NO_CONTENT);
     }
@@ -876,8 +881,12 @@ async fn keeps_what_was_spoken() {
     assert!(code("speaking/s1/end", bad).await.is_client_error());
 
     let spoken = stored(&agent, id).await.split_off(events.len());
-    assert_eq!(kinds(&spoken), ["speaking_started", "speaking_ended"]);
-    let (started, ended) = (spoken[0].json(), spoken[1].json());
+    let paused = "speaking_paused";
+    assert_eq!(kinds(&spoken), ["speaking_started", paused, paused, "speaking_ended"]);
+    let (started, ended) = (spoken[0].json(), spoken[3].json());
+    let pause = spoken[2].json();
+    assert_eq!((&pause["speaking"], &pause["number"]), (&json!(spoken[0].id), &json!(2)));
+    assert_eq!((&pause["heard"], &pause["by"]), (&json!("ahem"), &Value::Null));
     assert_eq!((&started["call"], &started["voice"]["voice"]), (&json!(call), &json!("anna")));
     assert_eq!((&ended["speaking"], &ended["by"]), (&json!(spoken[0].id), &json!("speech")));
     // No key of another one gets in the way of an end.
@@ -890,11 +899,15 @@ async fn keeps_what_was_spoken() {
     assert_eq!(kinds(&stored(&agent, id).await).last(), Some(&"speaking_ended"));
     // It changes nothing of the conversation.
     end_turn(&agent, id).await;
-    assert_eq!(settled(&agent, id).await.len(), events.len() + 5);
+    assert_eq!(settled(&agent, id).await.len(), events.len() + 7);
     assert_eq!(draft(&agent, id).await, drafted);
 
     let path = format!("/sessions/{id}/voice/speaking");
     let (code, _) = agent.call("POST", &path, Some(2), Some(start(call))).await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "another user's");
+    let path = format!("/sessions/{id}/voice/speaking/s1/pauses");
+    let body = json!({ "number": 3, "ms": 1, "heard": "", "waited": 0 });
+    let (code, _) = agent.call("POST", &path, Some(2), Some(body)).await;
     assert_eq!(code, StatusCode::NOT_FOUND, "another user's");
 }
 

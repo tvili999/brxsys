@@ -1,6 +1,8 @@
 /** Turning speech into text: the interface the voice panel uses, and the browser's own recognition
  * behind it. The other one is a speech-to-text provider's (see `provider.ts`). */
 
+import { openMicrophone, type Microphone } from '@brxsys/client'
+
 export type Language = 'hu' | 'en'
 
 /** Why listening stopped, or can't start:
@@ -41,6 +43,9 @@ export type RecognizerEvents = {
   /** Whether there's speech whose text is still to come: the user's turn isn't over. Not every
    * recognizer tells. */
   onPending: (pending: boolean) => void
+  /** Each piece of what the microphone hears, 16,000 samples a second, without the page's own sounds as
+   * far as the browser can cancel those. Not every recognizer has it. */
+  onSound: (sound: Int16Array) => void
   /** Whether it hears the user now. */
   onListening: (listening: boolean) => void
   /** It stopped by itself, and stays stopped until it's started again. */
@@ -52,9 +57,8 @@ export type RecognizerEvents = {
 export interface Recognizer {
   /** Starts listening, or goes on in another language. */
   start: (language: Language) => void
-  /** Hears nothing from when it resolves, until it's started again: what was said until then still
-   * comes. For while the page itself speaks. */
-  pause: () => Promise<void>
+  /** Whether the page speaks from time to time, while it listens. */
+  speakOver: (speaks: boolean) => void
   /** Stops, and resolves once the last phrase has come. */
   stop: () => Promise<void>
   /** Stops at once, for a page that goes away: what's understood of the last phrase comes before it
@@ -73,7 +77,7 @@ type BrowserRecognition = {
   onspeechend: (() => void) | null
   onresult: ((event: { results: ArrayLike<BrowserResult> }) => void) | null
   onerror: ((event: { error: string }) => void) | null
-  start: () => void
+  start: (track?: MediaStreamTrack) => void
   stop: () => void
   abort: () => void
 }
@@ -107,8 +111,15 @@ const MAX_SHORT_RUNS = 6
 /** How long the browser may take to give the last phrase after it's told to stop. */
 const STOP_MS = 2_000
 
+const isAndroid = () => /android/i.test(navigator.userAgent)
+
 /** The browser's `SpeechRecognition`. It ends by itself after a pause (or a minute, or when a phone's
- * screen is off), so it's started again until it's told to stop. */
+ * screen is off), so it's started again until it's told to stop.
+ *
+ * It records by itself, with the page's own voice in it. Chrome on computers can be given the page's
+ * microphone instead (seen in Chrome 159), which has that cancelled, and is watched for sounds. On
+ * Android two recordings at once get in each other's way, so there it's left as it is, as in the
+ * browsers that take no track. */
 export class BrowserRecognizer implements Recognizer {
   private readonly events: RecognizerEvents
   private language: Language = 'en'
@@ -120,23 +131,38 @@ export class BrowserRecognizer implements Recognizer {
   private shortRuns = 0
   private retry: number | undefined
   private stopped: (() => void)[] = []
+  private speaks = false
+  /** Whether it takes a track; null until it was tried. */
+  private takesTrack: boolean | null = null
+  /** The microphone it's given, while the page speaks from time to time. */
+  private microphone: Microphone | null = null
+  private opening = false
+  /** The microphone, or giving it, failed: it records by itself until it's started again. */
+  private noTrack = false
 
   constructor(events: RecognizerEvents) {
     this.events = events
   }
+
+  speakOver = (speaks: boolean) => {
+    if (speaks === this.speaks) return
+    this.speaks = speaks
+    // It goes on with the page's microphone, or without it, but doesn't cut a word in two for that.
+    if (this.current && !this.interim && this.canGiveTrack() !== (this.microphone !== null)) this.current.stop()
+  }
+
+  private canGiveTrack = () => this.speaks && !this.noTrack && this.takesTrack !== false && !isAndroid()
 
   start = (language: Language) => {
     const same = this.language === language
     this.language = language
     this.wanted = true
     this.shortRuns = 0
+    this.noTrack = false
     if (!this.current) this.run()
     // It goes on in the new language once it ended with what was said in the old one.
     else if (!same) this.current.stop()
   }
-
-  /** The browser records by itself: only one that ended hears nothing. */
-  pause = () => this.stop()
 
   stop = () => {
     this.wanted = false
@@ -171,6 +197,10 @@ export class BrowserRecognizer implements Recognizer {
   private run() {
     const Recognition = browserRecognition()
     if (!Recognition) return this.fail('no-service')
+    if (this.opening) return
+    const gives = this.canGiveTrack()
+    if (!gives) this.closeMicrophone()
+    else if (this.takesTrack && !this.microphone) return void this.openMicrophone()
     const recognition = new Recognition()
     this.current = recognition
     const began = performance.now()
@@ -181,7 +211,7 @@ export class BrowserRecognizer implements Recognizer {
     recognition.lang = LOCALES[this.language]
     // Android's Chrome repeats what it already gave when it's continuous. A phrase at a time, started
     // again after each, works there.
-    recognition.continuous = !/android/i.test(navigator.userAgent)
+    recognition.continuous = !isAndroid()
     recognition.interimResults = true
     recognition.onstart = () => {
       if (this.current === recognition) this.events.onListening(true)
@@ -210,6 +240,11 @@ export class BrowserRecognizer implements Recognizer {
     }
     recognition.onerror = ({ error }) => {
       const problem = PROBLEMS[error]
+      // It may work without the track.
+      if (this.current === recognition && error === 'audio-capture' && this.microphone) {
+        this.noTrack = true
+        return
+      }
       if (this.current === recognition && problem && this.wanted) this.fail(problem)
     }
     recognition.onend = () => {
@@ -230,11 +265,55 @@ export class BrowserRecognizer implements Recognizer {
       }
     }
     try {
-      recognition.start()
+      if (gives && this.takesTrack === null) {
+        // One that doesn't know tracks takes no notice, and just starts.
+        try {
+          recognition.start({} as MediaStreamTrack)
+          this.takesTrack = false
+        } catch (err) {
+          if (!(err instanceof TypeError)) throw err
+          this.takesTrack = true
+          this.current = null
+          this.run()
+        }
+      } else if (this.microphone) {
+        recognition.start(this.microphone.track)
+      } else {
+        recognition.start()
+      }
     } catch {
       this.ended(recognition)
       this.fail('no-service')
     }
+  }
+
+  private async openMicrophone() {
+    this.opening = true
+    let microphone: Microphone | null = null
+    try {
+      const onLost = () => {
+        if (this.microphone !== microphone) return
+        this.closeMicrophone()
+        // It goes on with another one, or says that there's none.
+        this.current?.stop()
+      }
+      microphone = await openMicrophone((sound) => this.events.onSound(sound), onLost)
+      this.microphone = microphone
+    } catch {
+      // It says why by itself.
+      this.noTrack = true
+    }
+    this.opening = false
+    if (this.wanted) this.run()
+    else {
+      this.closeMicrophone()
+      for (const resolve of this.stopped.splice(0)) resolve()
+    }
+  }
+
+  private closeMicrophone() {
+    this.microphone?.close()
+    this.microphone = null
   }
 
   private phrase(text: string) {
@@ -256,12 +335,14 @@ export class BrowserRecognizer implements Recognizer {
     this.phrase(rest)
     this.setInterim('')
     this.events.onListening(false)
+    if (!this.wanted) this.closeMicrophone()
     for (const resolve of this.stopped.splice(0)) resolve()
   }
 
   private fail(problem: Problem) {
     this.wanted = false
     this.clearRetry()
+    this.closeMicrophone()
     this.events.onListening(false)
     this.events.onProblem(problem)
   }

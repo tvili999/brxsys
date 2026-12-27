@@ -1,5 +1,5 @@
 /** What the debug view shows, made from the voice conversation's events: an entry for each phrase,
- * turn, call, spoken answer and action, with its bars on the timeline, and the timeline's axis. All times are by the
+ * turn, call, spoken answer (and each of its pauses) and action, with its bars on the timeline, and the timeline's axis. All times are by the
  * clock of the events, in ms. */
 
 import type { VoiceCut, VoiceEvent, VoicePurpose, VoiceStop, VoiceTiming } from '../api'
@@ -16,7 +16,7 @@ type Span = { from: number; to: number | null }
 export type Bar = Span & {
   lane: Lane
   /** `about`: its start or end is only when text came, as the recognizer didn't tell better. */
-  look: 'voice' | 'about' | 'text' | 'call' | 'cancelled' | 'failed' | 'action'
+  look: 'voice' | 'about' | 'text' | 'call' | 'pause' | 'cancelled' | 'failed' | 'action'
   /** A part that's only waiting: for a call's first text, or for the text of what was said. */
   waiting?: Span
 }
@@ -24,7 +24,7 @@ export type Bar = Span & {
 export type Entry = {
   /** Stays the same while it goes on: a phrase's is by its key, the others' by their event. */
   id: string
-  kind: 'phrase' | 'turn' | VoicePurpose | 'spoken' | 'action' | 'edit' | 'send'
+  kind: 'phrase' | 'turn' | VoicePurpose | 'spoken' | 'pause' | 'action' | 'edit' | 'send'
   label: string
   at: number
   status: 'running' | 'done' | 'cancelled' | 'failed'
@@ -201,7 +201,7 @@ type Speaking = { started: ActionEvent<'speaking_started'>; end: ActionEvent<'sp
 
 const CUTS: Record<VoiceCut, string> = {
   speech: 'cut off, as the user talked',
-  click: 'cut off by the user',
+  click: 'cut off by the user’s tap or key',
   sent: 'cut off, as the draft is sent',
   off: 'cut off, as it was turned off',
   headphones: 'cut off, as the headphones were taken off',
@@ -229,6 +229,23 @@ function speakingEntry(speaking: Speaking, lost = false): Entry {
     text: [end?.error, end?.text ?? `${LANGUAGE_NAMES[started.language]}, ${voice}`].filter(Boolean).join(': '),
     bars: [{ lane: 'spoken', look: status === 'cancelled' || status === 'failed' ? status : 'call', from, to }],
     source: speaking,
+  }
+}
+
+/** A pause of an answer that's read aloud, at a sound: whether it was the user, to interrupt it. */
+function pauseEntry(event: ActionEvent<'speaking_paused'>): Entry {
+  const { id, ms, by, heard, waited } = event
+  const to = Date.parse(event.at) - waited
+  return {
+    id: `event-${id}`,
+    kind: 'pause',
+    label: 'Pause',
+    at: to - ms,
+    status: 'done',
+    timing: `${seconds(ms)}, ${by === 'speech' ? 'the user interrupted' : by ? CUTS[by] : 'then it went on'}`,
+    text: heard ? `Heard: ${heard}` : 'No words were heard',
+    bars: [{ lane: 'spoken', look: 'pause', from: to - ms, to }],
+    source: event,
   }
 }
 
@@ -305,6 +322,9 @@ export function entriesOf(events: readonly VoiceEvent[]): Entry[] {
         if (speaking) entries[speaking.index] = speakingEntry({ started: speaking.started, end: null }, true)
         speaking = { index: entries.length, started: event }
         entries.push(speakingEntry({ started: event, end: null }))
+        break
+      case 'speaking_paused':
+        entries.push(pauseEntry(event))
         break
       case 'speaking_ended':
         if (speaking?.started.id !== event.speaking) break

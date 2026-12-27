@@ -1,4 +1,4 @@
-import { Banner, Button, Checkbox, IconButton, cx } from '@brxsys/ui-kit'
+import { Banner, Button, IconButton, cx } from '@brxsys/ui-kit'
 import { ArrowLeft, Bug, Check, ChevronDown, ChevronRight, Mic, MicOff, Send, Volume2, VolumeX, X } from '@brxsys/ui-kit/icons'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, type ModelChoice, type Provider, type VoicePurpose, type VoiceTopic } from '../api'
@@ -53,6 +53,21 @@ function writeDebugOpen(open: boolean) {
     // Only remembered for this visit.
   }
 }
+
+/** Whether a key silences the spoken answer: Space or Escape, unless it's for a field, a dialog or a menu,
+ * or for a button that was reached with the keyboard. */
+function isInterrupting({ key, target, ctrlKey, altKey, metaKey, shiftKey }: KeyboardEvent) {
+  if ((key !== ' ' && key !== 'Escape') || ctrlKey || altKey || metaKey || shiftKey) return false
+  if (!(target instanceof Element)) return true
+  if (target.closest('input, textarea, select, [contenteditable], dialog, [role="dialog"], [role="menu"]')) return false
+  return key === 'Escape' || !target.matches('button:focus-visible, a:focus-visible, summary:focus-visible')
+}
+
+/** How far the pointer may move in a tap, in px. */
+const TAP_PX = 8
+
+/** Whether text is selected, such as by the click that just ended. */
+const hasSelection = () => window.getSelection()?.isCollapsed === false
 
 /** The language to listen for until the user chose one: the browser's, if it's Hungarian. */
 const browserLanguage = (): Language => (/^hu\b/i.test(navigator.language) ? 'hu' : 'en')
@@ -139,7 +154,7 @@ function Talk({
 }) {
   const view = useSyncExternalStore(conversation.subscribe, conversation.getView)
   const { state, listening, problem, problemMessage, recognizer, pending, interim, unsent, edit, sending, error, offline, ready, skew } = view
-  const { speak, speaking, speechProblem, headphones } = view
+  const { speak, speaking, paused, canTalk, speechProblem } = view
   useEffect(() => conversation.sendWith(model, onSent))
   /** Null until it's known: listening starts then. */
   const [language, setLanguage] = useState<Language | null>(null)
@@ -163,6 +178,19 @@ function Talk({
   useEffect(() => {
     if (language) conversation.listen(language)
   }, [conversation, language])
+
+  useEffect(() => {
+    if (!speaking) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isInterrupting(event)) return
+      // Nor does it scroll the page, or close the panel.
+      event.preventDefault()
+      event.stopPropagation()
+      conversation.interrupt()
+    }
+    window.addEventListener('keydown', onKeyDown, { capture: true })
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
+  }, [conversation, speaking])
 
   const choose = (code: Language) => {
     setLanguage(code)
@@ -191,6 +219,8 @@ function Talk({
     element.style.height = 'auto'
     element.style.height = `${element.scrollHeight + 2}px`
   }, [draft])
+
+  const pressed = useRef({ x: 0, y: 0 })
 
   const heard = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -260,7 +290,18 @@ function Talk({
         />
 
         {state.agenda.length > 0 && <Agenda topics={state.agenda} />}
-        <div className="voice-reply" aria-live="polite">
+        {/* For the keyboard, there's the button in the footer. */}
+        <div
+          className={cx('voice-reply', speaking && 'voice-reply--speaking')}
+          aria-live="polite"
+          onPointerDown={({ clientX, clientY }) => (pressed.current = { x: clientX, y: clientY })}
+          onClick={({ clientX, clientY }) => {
+            const { x, y } = pressed.current
+            // Selecting text ends with a click too, and loses the selection when more of it comes.
+            const moved = Math.hypot(clientX - x, clientY - y) > TAP_PX
+            if (speaking && !moved && !hasSelection()) conversation.interrupt()
+          }}
+        >
           {reply.text && <p dir="auto">{reply.text}</p>}
           {reply.questions.length > 0 && (
             <ul>
@@ -309,7 +350,8 @@ function Talk({
               {interim}
             </p>
           )}
-          {pending && !interim && (
+          {/* While it speaks, that may be its own voice. */}
+          {pending && !interim && (!speaking || paused) && (
             <p className="voice-interim" aria-label="Speech is being recognized">
               …
             </p>
@@ -330,20 +372,6 @@ function Talk({
           <Banner className="voice-banner" title="Not read aloud">
             {speechProblem}
           </Banner>
-        )}
-        {speak && (
-          <div className="voice-note">
-            <Checkbox
-              label="I wear headphones"
-              description={
-                headphones
-                  ? 'It listens while it speaks: talk to interrupt it.'
-                  : 'It doesn’t listen while it speaks, or it would hear itself: click to interrupt it. With headphones, you can talk over it.'
-              }
-              checked={headphones}
-              onChange={(event) => conversation.setHeadphones(event.target.checked)}
-            />
-          </div>
         )}
         {!noticeSeen && recognizer === null && (
           <p className="voice-note">
@@ -367,6 +395,8 @@ function Talk({
               listening={listening}
               stopped={problem !== null}
               speaking={speaking}
+              paused={paused}
+              canTalk={canTalk}
               onInterrupt={() => conversation.interrupt()}
               onListen={() => language && conversation.listen(language)}
             />
@@ -440,29 +470,35 @@ function Listening({
   listening,
   stopped,
   speaking,
+  paused,
+  canTalk,
   onInterrupt,
   onListen,
 }: {
   listening: boolean
   stopped: boolean
-  /** It reads an answer, and doesn't listen meanwhile. */
+  /** It reads an answer. */
   speaking: boolean
+  /** It paused that, to hear whether the user talks. */
+  paused: boolean
+  /** It hears them talk over it. */
+  canTalk: boolean
   onInterrupt: () => void
   onListen: () => void
 }) {
+  if (speaking) {
+    return (
+      <button type="button" className="voice-listening voice-listening--button" onClick={onInterrupt}>
+        {paused ? <Mic aria-hidden /> : <Volume2 aria-hidden />}
+        <span>{paused ? 'Paused, listening' : canTalk ? 'Talk or tap to interrupt' : 'Tap to interrupt'}</span>
+      </button>
+    )
+  }
   if (stopped) {
     return (
       <button type="button" className="voice-listening voice-listening--button" onClick={onListen}>
         <MicOff aria-hidden />
         <span>Try again</span>
-      </button>
-    )
-  }
-  if (speaking) {
-    return (
-      <button type="button" className="voice-listening voice-listening--button" onClick={onInterrupt}>
-        <Volume2 aria-hidden />
-        <span>Speaking. Click to talk</span>
       </button>
     )
   }

@@ -48,8 +48,10 @@ export { createSession, type Session, type SessionOptions, type SessionState } f
 export { Resampler } from './resample'
 export {
   listen,
+  openMicrophone,
   type ListenOptions,
   type Listening,
+  type Microphone,
   type SpeechEvent,
   type SpeechProblem,
 } from './speech'

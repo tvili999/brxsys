@@ -40,6 +40,8 @@ export type ListenOptions = {
   /** The provider API's first message, but for its type: the model and the language. */
   start: { model: string; language?: string }
   onEvent: (event: SpeechEvent) => void
+  /** Each piece of sound the microphone heard, as it's sent: 16-bit samples, 16,000 a second. */
+  onSound?: (sound: Int16Array<ArrayBuffer>) => void
   /** Called once, after the last event; without a problem when it was told to stop. */
   onEnd: (problem: SpeechProblem | null) => void
 }
@@ -55,7 +57,7 @@ export type Listening = {
 }
 
 /** Sends the microphone's sound to a speech-to-text provider as it's spoken, until it's stopped. */
-export function listen({ url, token, start, onEvent, onEnd }: ListenOptions): Listening {
+export function listen({ url, token, start, onEvent, onSound: onPiece, onEnd }: ListenOptions): Listening {
   let ended = false
   let stopping = false
   let muted = false
@@ -83,6 +85,9 @@ export function listen({ url, token, start, onEvent, onEnd }: ListenOptions): Li
     if (ended || stopping || sound.length === 0) return
     // Silence rather than nothing: the times count from the first sample.
     if (muted) sound.fill(0)
+    onPiece?.(sound)
+    // Told of it, the page may have ended it.
+    if (ended || stopping) return
     samples += sound.length
     began = Date.now() - (samples * 1000) / SAMPLE_RATE
     if (socket?.readyState === WebSocket.OPEN) {
@@ -160,7 +165,11 @@ export function listen({ url, token, start, onEvent, onEnd }: ListenOptions): Li
   }
 }
 
-type Microphone = { close: () => void }
+export type Microphone = {
+  /** Its sound without the page's own, as far as the browser can cancel that. */
+  track: MediaStreamTrack
+  close: () => void
+}
 
 /** Runs in the audio thread: hands the sound over in pieces. */
 const WORKLET = `registerProcessor('pieces', class extends AudioWorkletProcessor {
@@ -178,8 +187,10 @@ const WORKLET = `registerProcessor('pieces', class extends AudioWorkletProcessor
   }
 })`
 
-/** Opens the microphone, asking the user if it's needed; rejects with a `SpeechProblem`. */
-async function openMicrophone(onSound: (sound: Int16Array<ArrayBuffer>) => void, onLost: () => void): Promise<Microphone> {
+/** Opens the microphone, asking the user if it's needed, and gives its sound in pieces of some 40 ms:
+ * 16-bit samples, 16,000 a second. Rejects with a `SpeechProblem`. `onLost`: it was unplugged, or the
+ * user took it back. */
+export async function openMicrophone(onSound: (sound: Int16Array<ArrayBuffer>) => void, onLost: () => void): Promise<Microphone> {
   const problem = (kind: 'refused' | 'insecure' | 'no-microphone'): SpeechProblem => ({ kind })
   if (!window.isSecureContext || !navigator.mediaDevices) throw problem('insecure')
   let stream: MediaStream
@@ -212,5 +223,5 @@ async function openMicrophone(onSound: (sound: Int16Array<ArrayBuffer>) => void,
   } finally {
     URL.revokeObjectURL(module)
   }
-  return { close }
+  return { track: stream.getAudioTracks()[0], close }
 }
