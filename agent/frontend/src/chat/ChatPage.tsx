@@ -112,7 +112,7 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
   const drawerId = useId()
   /** What's shown beside a session's conversation: one of its subagents, or the voice panel. */
   const [panel, setPanel] = useState<{ parent: number; id: number | typeof VOICE } | null>(null)
-  /** Like the drawer's: the panel is a screen of its own on narrow frames, which Back closes. */
+  /** Like the drawer's: on narrow frames the panel is over the conversation, and Back closes it. */
   const panelEntry = useRef(false)
   const afterPanel = useRef<(() => void) | null>(null)
   const panelClosing = useRef(false)
@@ -225,7 +225,8 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
   useEffect(() => {
     if (!panelOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
+      // The drawer is over the voice panel's sheet: it closes first.
+      if (event.key !== 'Escape' || event.defaultPrevented || drawerEntry.current) return
       if (event.target instanceof Element && event.target.closest('input, textarea, dialog, [role="menu"]')) return
       closePanel()
     }
@@ -818,8 +819,8 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
           waiting={waiting}
           collapsed={collapsed}
           onToggle={toggle}
-          onSelect={(id) => closePanel(() => closeDrawer(() => select(id)))}
-          onNewSession={() => closePanel(() => closeDrawer(() => select(null)))}
+          onSelect={(id) => closeDrawer(() => closePanel(() => select(id)))}
+          onNewSession={() => closeDrawer(() => closePanel(() => select(null)))}
           onCreateFolder={createFolder}
           onRename={rename}
           onDelete={remove}

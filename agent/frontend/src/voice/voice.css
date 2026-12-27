@@ -1,5 +1,5 @@
-/* The voice panel: the subagents' panel (see chat.css) with the draft and the reply at the top, and
-   what's heard at the bottom. */
+/* The voice panel: the subagents' panel (see chat.css) with the draft at the top and the conversation
+   under it. On narrow frames it's a sheet (at the end of this file), with the draft over that. */
 .voice-panel {
   flex-basis: clamp(340px, 38%, 440px);
 }
@@ -56,16 +56,35 @@
   outline: 2px solid var(--bx-accent);
 }
 
-.voice-body {
+.voice-grip {
+  flex: none;
+}
+
+.voice-body,
+.voice-talk {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+
+.voice-draft-box {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  max-height: 45%;
   min-height: 0;
   padding: 10px 2px 12px;
-  overflow-y: auto;
-  overflow-wrap: anywhere;
+}
+
+.voice-draft-box[hidden] {
+  display: none;
 }
 
 .voice-label {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -85,8 +104,8 @@
 .voice-draft {
   display: block;
   width: 100%;
-  max-height: 45dvh;
-  margin: 4px 0 16px;
+  min-height: 0;
+  margin: 4px 0 0;
   padding: 13px 15px;
   border: 1px solid var(--bx-line);
   border-radius: 14px;
@@ -112,39 +131,57 @@
   color: var(--bx-text-2);
 }
 
-.voice-agenda {
-  margin-bottom: 10px;
-  font-size: var(--bx-text-small);
-}
-
 .voice-agenda-toggle {
-  display: inline-flex;
+  display: flex;
+  flex: none;
   align-items: center;
-  gap: 4px;
+  align-self: flex-start;
+  gap: 8px;
   max-width: 100%;
   min-height: 28px;
-  padding: 3px 8px 3px 12px;
+  padding: 0 2px;
   border: 0;
-  border-radius: 14px;
-  background: var(--bx-accent-soft);
-  color: var(--bx-accent-text);
+  border-radius: var(--bx-radius-control);
+  background: transparent;
+  color: var(--bx-text);
   font: inherit;
   font-weight: 600;
   text-align: start;
   cursor: pointer;
 }
 
+.voice-agenda-topic {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-agenda-place {
+  flex: none;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-tiny);
+  font-weight: 400;
+}
+
 .voice-agenda-toggle .lucide {
   flex: none;
   width: 14px;
   height: 14px;
+  margin-inline-start: -4px;
+  color: var(--bx-text-2);
 }
 
-.voice-agenda ol {
+.voice-agenda {
   display: grid;
+  flex: 0 1 auto;
   gap: 6px;
-  margin: 8px 0 0;
-  padding: 0;
+  max-height: 50%;
+  margin: 0;
+  padding: 6px 2px 10px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--bx-line);
+  font-size: var(--bx-text-small);
   list-style: none;
 }
 
@@ -190,35 +227,110 @@
   color: var(--bx-text-2);
 }
 
-.voice-reply {
-  font-size: var(--bx-text-lead);
-  line-height: 23px;
+/* What was said and answered. Following its end is up to follow.ts, not the browser. */
+.voice-thread {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 2px 8px;
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior-y: contain;
 }
 
-/* A tap on it interrupts it. */
-.voice-reply--speaking {
+.voice-thread:focus {
+  outline: 0;
+}
+
+.voice-thread:focus-visible {
+  outline: 2px solid var(--bx-accent);
+  outline-offset: -2px;
+}
+
+/* A tap on it interrupts the answer. */
+.voice-thread--speaking {
   cursor: pointer;
 }
 
-.voice-reply p {
-  margin: 0 0 10px;
-  white-space: pre-line;
+/* A short one is at the bottom, by what's being said. */
+.voice-thread-content {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 10px;
+  min-height: 100%;
 }
 
-.voice-reply ul {
+.voice-thread-content > p {
+  margin: 0;
+}
+
+.voice-said {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 8px 13px;
+  border-radius: 16px;
+  background: var(--bx-accent-soft);
+  font-size: var(--bx-text-body);
+  line-height: 20px;
+  white-space: pre-wrap;
+}
+
+.voice-said--now {
+  padding-block: 0;
+  background: transparent;
+}
+
+.voice-interim {
+  color: var(--bx-text-2);
+}
+
+.voice-sent,
+.voice-older {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-tiny);
+}
+
+.voice-older {
+  min-height: 32px;
+}
+
+.voice-sent::before,
+.voice-sent::after {
+  flex: 1;
+  height: 1px;
+  background: var(--bx-line);
+  content: '';
+}
+
+.voice-answer {
   display: grid;
   gap: 10px;
-  margin: 0 0 10px;
+  font-size: var(--bx-text-lead);
+  line-height: 22px;
+}
+
+.voice-answer p {
+  margin: 0;
+}
+
+.voice-answer ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.voice-reply li {
+.voice-answer li {
   position: relative;
   padding-inline-start: 17px;
 }
 
-.voice-reply li::before {
+.voice-answer li::before {
   position: absolute;
   top: 8px;
   inset-inline-start: 0;
@@ -238,20 +350,10 @@
   padding-top: 8px;
 }
 
-.voice-heard {
-  max-height: min(132px, 20dvh);
-  margin: 2px 0 12px;
+/* However much there's to tell, the conversation keeps some room. */
+.voice-notes {
+  max-height: 30dvh;
   overflow-y: auto;
-  line-height: 22px;
-  overflow-wrap: anywhere;
-}
-
-.voice-heard p {
-  margin: 0;
-}
-
-.voice-interim {
-  color: var(--bx-text-3);
 }
 
 .voice-note {
@@ -296,6 +398,12 @@
   cursor: pointer;
 }
 
+.voice-listening > span:not(.voice-wave) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .voice-wave {
   display: none;
   flex: 1;
@@ -335,14 +443,6 @@
   border-radius: var(--bx-radius-pill);
 }
 
-/* A phone on its side: the draft gets the room, and what's heard its last line. */
-@media (height < 420px) {
-  .voice-heard {
-    max-height: 22px;
-    margin-bottom: 8px;
-  }
-}
-
 /* iOS zooms in on a focused field under 16px. */
 @media (width < 640px), (pointer: coarse) {
   .voice-draft {
@@ -355,7 +455,255 @@
   }
 
   .voice-agenda-toggle {
-    min-height: 36px;
-    border-radius: 18px;
+    min-height: 40px;
+  }
+}
+
+/* Narrow frames (see sheet.ts): the panel is a sheet at the bottom of the card, which goes to the card's
+   edges, so the padding is the conversation's. The conversation gets shorter rather than covered. */
+.chat-card:has(> :is(.voice-panel--sheet, .voice-panel--side)) {
+  padding: 8px 0 0;
+  overflow: hidden;
+}
+
+.chat-card:has(> :is(.voice-panel--sheet, .voice-panel--side)) > .chat-column {
+  padding: 0 max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+  overflow: hidden;
+}
+
+/* There's one place to talk to the session at a time. */
+.chat-card:has(> :is(.voice-panel--sheet, .voice-panel--side)) :is(.chat-composer, .chat-settings) {
+  display: none;
+}
+
+.chat-card:has(> :is(.voice-panel--sheet, .voice-panel--side)) .chat-input {
+  margin: 0;
+}
+
+.voice-panel:is(.voice-panel--sheet, .voice-panel--side) {
+  position: relative;
+  inset: auto;
+  z-index: 6;
+  padding: 0 max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom), var(--voice-hidden) + 8px)
+    max(14px, env(safe-area-inset-left));
+}
+
+.voice-panel.voice-panel--sheet {
+  flex: 0 0 var(--voice-height);
+  border-top: 1px solid var(--bx-line);
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -6px 20px rgb(var(--bx-shadow-color) / 0.1);
+  transition: flex-basis 200ms ease-out;
+}
+
+.voice-panel--sheet.voice-panel--dragged {
+  transition: none;
+  user-select: none;
+}
+
+/* A drag here moves the sheet, not the page. */
+.voice-panel--sheet .voice-grip {
+  touch-action: none;
+}
+
+.voice-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  margin: 0 -14px;
+  border-radius: 20px 20px 0 0;
+  cursor: grab;
+}
+
+.voice-handle::before {
+  width: 38px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bx-text-3);
+  content: '';
+}
+
+.voice-handle:focus {
+  outline: 0;
+}
+
+.voice-handle:focus-visible::before {
+  outline: 2px solid var(--bx-accent);
+  outline-offset: 3px;
+}
+
+:is(.voice-panel--sheet, .voice-panel--side) .voice-header {
+  gap: 4px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+}
+
+:is(.voice-panel--sheet, .voice-panel--side) .voice-agenda-toggle {
+  flex: 1;
+  align-self: center;
+  min-width: 0;
+}
+
+.voice-draft-button {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--bx-radius-pill);
+  background: var(--bx-surface-2);
+  color: var(--bx-text);
+  font: inherit;
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.voice-draft-button.voice-toggle--on {
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+}
+
+.voice-draft-button .lucide {
+  width: 15px;
+  height: 15px;
+}
+
+/* It changed since it was looked at. */
+.voice-news {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 2px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--bx-surface);
+  border-radius: 50%;
+  background: var(--bx-accent);
+}
+
+/* The draft over the conversation. */
+:is(.voice-panel--sheet, .voice-panel--side) .voice-talk {
+  position: relative;
+}
+
+:is(.voice-panel--sheet, .voice-panel--side) .voice-draft-box {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  max-height: none;
+  padding: 0 0 4px;
+  background: var(--bx-surface);
+}
+
+:is(.voice-panel--sheet, .voice-panel--side) .voice-draft {
+  flex: 1;
+}
+
+.voice-panel--tight :is(.voice-grip, .voice-label, .voice-agenda, .voice-notes) {
+  display: none;
+}
+
+/* Only the microphone and the end of the last answer. */
+.voice-panel--bar :is(.voice-header, .voice-body, .voice-footer) {
+  display: none;
+}
+
+.voice-mini {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.voice-mini .voice-listening {
+  flex: none;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+
+.voice-mini .voice-wave {
+  display: none;
+}
+
+.voice-mini .voice-listening > span:not(.voice-wave) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.voice-mini-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-width: 0;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: transparent;
+  color: var(--bx-text);
+  font: inherit;
+  font-size: var(--bx-text-body);
+  line-height: 20px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.voice-mini-text > span {
+  flex: none;
+}
+
+.voice-menu {
+  display: grid;
+  gap: 2px;
+}
+
+.voice-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 10px;
+}
+
+/* A phone on its side has the width for both, and no height to share. */
+.chat-card:has(> .voice-panel--side) {
+  flex-direction: row;
+  padding: 4px 0 0;
+}
+
+.chat-page:has(.voice-panel--side) {
+  padding: 0;
+}
+
+.voice-panel.voice-panel--side {
+  flex: 0 0 50%;
+  padding-bottom: max(8px, env(safe-area-inset-bottom), var(--voice-hidden) + 8px);
+  border-left: 1px solid var(--bx-line);
+}
+
+.voice-panel--side .voice-actions > * {
+  height: 40px;
+}
+
+@media (width < 400px) {
+  .voice-draft-button .lucide {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-panel.voice-panel--sheet {
+    transition: none;
   }
 }

@@ -671,6 +671,9 @@ export const api = {
       ),
     /** All its events, from the first on. */
     history: (sessionId: number) => request<VoiceEvent[]>(`sessions/${sessionId}/voice/history`),
+    /** A page of what was said before the event given, only what the panel shows of it. */
+    thread: (sessionId: number, before: number) =>
+      request<{ events: VoiceEvent[]; has_more: boolean }>(`sessions/${sessionId}/voice/thread?before=${before}`),
     /** What a call was sent. */
     request: (sessionId: number, callId: number, signal?: AbortSignal) =>
       request<VoiceRequest>(`sessions/${sessionId}/voice/calls/${callId}`, { signal }),
