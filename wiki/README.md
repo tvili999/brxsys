@@ -1,0 +1,75 @@
+# wiki
+
+One shared tree of Markdown pages. Everyone who can sign in sees and edits all of them, and so do
+their agent sessions, through the HTTP API below. Every change is kept as a version.
+
+## Pages
+
+- A page has a title, Markdown content, a parent (or none) and a place among its siblings. They nest
+  without a depth limit.
+- Its link goes by its id, so it survives renames and moves: `#/page/<id>` in the pages' Markdown,
+  `/pages/wiki/#/page/<id>` anywhere else.
+- Images and files are stored by the wiki and linked as `api/files/<id>`. They're never deleted, as
+  older versions may show them.
+- Deleting a page hides it with its subpages. Restoring it brings back exactly those.
+
+## The editor
+
+The page is edited as it looks, with no separate mode. It's built on ProseMirror, and its document is
+read from Markdown and written back with every change (`frontend/src/editor/`).
+
+- **What isn't edited keeps its source**, character by character: every block, and within lists and
+  tables every top-level item and row. Opening a page never changes it. An edited block is written
+  anew, with the page's own markers (`*` or `_`, `-` or `*`, …).
+- Markdown works while typing: `## `, `- `, `1. `, `[ ] `, `> `, ```` ``` ````, `---`, `**bold**`,
+  `| a | b |` and Enter. `[[` finds a page to link to. The "+" in the header inserts everything else.
+- Selected text gets a toolbar, also reached with Alt+F10. Ctrl/Cmd+K is for links, Ctrl/Cmd+Alt+0 to 6
+  for text and headings. Tab indents and goes through a table's cells; after Escape it leaves the text.
+- Raw HTML and link definitions are shown and edited as their source, and never run. Images from
+  elsewhere aren't loaded.
+- Empty lines, and spaces at the end of one, aren't kept: Markdown has no place for them.
+
+## Versions
+
+- Creating, editing, renaming, moving, deleting and restoring each leave a version: who, when, a
+  short summary, and the title, content and place after it. A change by an agent session also names
+  the package and the session (`X-Brxsys-Session`).
+- One person's saves less than 10 minutes apart, with no other change between, are one version. What
+  a session or another package does is never merged.
+- **A save names the version it's based on.** If the page changed since, it's refused. A page's
+  version number goes up with every save, also with one that's merged into the version before, so
+  numbers can be missing in the list.
+- The page saves while you type. When a save is refused, your text stays, and you choose between
+  loading the other version and saving yours over it. Unsaved text survives going to another page and
+  a reload (in the tab's session storage).
+
+## HTTP API
+
+Under `/pkg/wiki/api`, e.g. with the agent's `brx_request`. Bodies and answers are JSON; errors are
+`{ "error": "…" }`. Reading needs a user or a package, changing something a user (`403` without).
+
+| Call | |
+|---|---|
+| `GET /tree` | `{ pages: [{ id, parent_id, position, title, version, updated_at, depth }] }`, each page followed by its subpages. |
+| `GET /pages/<id>` | The page: `title`, `content`, `version`, `parent_id`, `position`, `path` (the pages it's under, from the top), `subpages`, and who created and changed it when. |
+| `POST /pages` | `{ title, content?, parent_id?, index? }`. `index` is the place among its siblings, from 0; the end without it. |
+| `PATCH /pages/<id>` | `{ version, title?, content? }`, or `{ version, title?, replacements: [{ old_text, new_text }] }`. |
+| `POST /pages/<id>/move` | `{ parent_id?, index? }`. `parent_id: null` is the top; without it, the parent stays. `index` doesn't count the page itself; without it, the page goes to the end of a new parent, and stays where it is under the same one. |
+| `DELETE /pages/<id>` | |
+| `POST /pages/<id>/restore` | To its old place, or the top if the page it was under is deleted. |
+| `GET /deleted` | The deleted pages, and how many subpages would come back with each. |
+| `GET /pages/<id>/versions` | Newest first, without the contents. `?limit=` (50 by default), and `?before=<version>` for the next part. Also of a deleted page. |
+| `GET /pages/<id>/versions/<version>` | The page as it was after that change. |
+| `POST /files?filename=<name>` | The file as the raw body, with its `Content-Type`. At most 200 MB. |
+| `GET /files/<id>` | |
+| `GET /events/stream` | Server-sent events: `event` with `{ page_id, kind, version, by }` for each change. |
+
+- `PATCH` answers `409` with the page as it is now in `current` when `version` isn't the latest.
+- Each `old_text` must be in the page exactly once. Replacements are made one after the other, all of
+  them or none.
+
+## Development
+
+`docker compose up -d --build` with `BRXSYS_API_TOKEN` in `.env`, like the other packages; it's
+tunnelled in as `dev_wiki`. Checks: `cargo test` and `cargo clippy --all-targets` in `backend/`,
+`npx tsc -b`, `pnpm -s lint` and `pnpm -s test` in `frontend/`.

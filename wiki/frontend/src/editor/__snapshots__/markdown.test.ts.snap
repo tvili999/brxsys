@@ -1,0 +1,186 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`every element > writes them this way 1`] = `
+{
+  "blocks in lists": "1. a
+
+   \`\`\`sh
+   ls -la
+   \`\`\`
+
+   > quote
+2. b
+
+   | x | y |
+   | --- | --- |
+   | 1 | 2 |",
+  "breaks": "one\\
+two\\
+three
+wrapped by hand
+and again",
+  "bullet lists": "* a
+* b
+  * c
+    * d
+* e",
+  "code": "\`\`\`ts
+const a = \`b\`
+
+  indented
+\`\`\`
+
+\`\`\`\`
+tildes \`\`\`
+\`\`\`\`
+
+\`\`\`\`md title="x"
+\`\`\`js
+\`\`\`
+\`\`\`\`
+
+\`\`\`
+indented
+
+    more
+\`\`\`",
+  "dividers": "---
+
+---
+
+---",
+  "empty items": "- a
+-
+- c",
+  "escapes": "\\*not it\\* # no \\[no]\\(x) \\\`no\\\` 1. & © \\<notatag \\<b>",
+  "escapes at the start": "\\# no heading
+
+\\- no item
+
+1\\. no item
+
+\\> no quote
+
+\\| no table |",
+  "footnotes": "Text[^1] and[^note].
+
+[^1]: One.
+
+[^note]: Two
+
+    with more.",
+  "front matter": "---
+
+title: x
+tags: \\[a, b]
+-------------
+
+Text",
+  "headings": "# One
+
+## Two
+
+### Three
+
+#### Four
+
+##### Five
+
+###### Six
+
+# Setext
+
+## Smaller
+
+## Closed
+
+#",
+  "html": "<div class="x">
+<script>alert(1)</script>
+</div>
+
+Press <kbd>Ctrl</kbd><br/>now <!-- a comment -->
+
+<details>
+<summary>S</summary>
+
+Inside
+
+</details>
+
+<!--
+
+open
+
+-->",
+  "images": "![alt](api/files/3) ![](https://example.com/a.png "title") [![in a link](api/files/4)](#/page/2)",
+  "links": "[text](https://example.com "Title") [**bold** link](#/page/12) <https://example.com/a> https://example.com/b_c?d=e. www.example.com me@example.com [](empty) [a](<b c>) [paren](a\\)b)",
+  "lists after each other": "- a
+- b
+
+* c
+* d
+
+1. e
+
+1) f",
+  "lists numbered alike": "1. a
+1. b
+1. c",
+  "loose lists": "- a
+
+- b
+
+  second paragraph
+
+- c",
+  "marks": "**bold** **bold** *it* *it* ~~gone~~ \`code\` **_both_** **bold *nested* more** *it __nested__* \`\`a \` b\`\`",
+  "marks in words": "un*frigging*believable and snake_case_name, 2 \\* 3 \\* 4, a\\_ \\_b, **bold**text",
+  "mermaid": "\`\`\`mermaid
+graph TD
+  A["x"] --> B
+\`\`\`",
+  "numbered lists": "3. c
+4. d
+   1) x
+   2) y
+5. e",
+  "odd spacing": "# Title
+
+text right after
+
+- list
+  lazy
+
+---
+
+indented three",
+  "quotes": "> a
+> b
+>
+> > nested
+>
+> - list
+
+> lazy
+> end",
+  "references": "[full][Ref] [ref][] [ref] ![image][ref]
+
+[ref]: https://example.com "T"
+
+[unused]: <x y>",
+  "tables": "| Left | Center | Right | None |
+| :-- | :-: | --: | --- |
+| a | **b** | \`c\\|d\` | e\\|f |
+| 1<br>2 |  | [l](u) |  |
+
+| a | b |
+| --- | --- |
+| 1 | 2 |",
+  "tasks": "- [ ] todo
+- [x] done
+  - [ ] nested **bold**
+- no task",
+  "unicode": "Árvíztűrő **tükörfúrógép**, 日本語**太字**です 👩‍👩‍👧   nbsp",
+}
+`;

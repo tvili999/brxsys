@@ -46,6 +46,7 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
 | `environment-remote/` | Environment provider: existing machines over SSH. |
 | `sandbox/` | Incus VMs for the agent to work in, with `BRX_URL` / `BRX_API_KEY` so code in a VM can call the system. |
 | `kanban/` | Shared boards of folders, columns and tasks. A column can have a pipeline that runs agent sessions or scripts when a task enters it. |
+| `wiki/` | One shared tree of Markdown pages, nested as deep as you like. Every change is kept as a version that names who made it, and the agent session if it was one. See its [README](wiki/README.md). |
 | `scripts/` | Scripts in `/shared/scripts/<name>/` (a `script.yml` and its files), each run in a fresh container, on demand or on a cron schedule. |
 | `vault/` | Credentials (logins, tokens, API keys, SSH keys), encrypted, readable by the agent and VMs without putting them in the chat. |
 | `file-viewer/` | Previews files for the other packages: images, video/audio (streamed), PDFs, text. See its [README](file-viewer/README.md). |

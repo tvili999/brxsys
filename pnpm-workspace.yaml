@@ -5,6 +5,7 @@ packages:
   - demo-app/frontend
   - file-viewer/frontend
   - kanban/frontend
+  - wiki/frontend
   - agent/frontend
   - provider-claude-code/frontend
   - provider-anthropic/frontend
