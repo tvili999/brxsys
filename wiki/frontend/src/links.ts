@@ -12,8 +12,18 @@ export function pageOfHash(hash: string): number | null {
   return match ? Math.min(Number(match[1]), Number.MAX_SAFE_INTEGER) : null
 }
 
-/** The page the wiki's own URL names. One with a wrong id names page 0, which there never is. */
-export const pageOfRoute = (hash: string) => pageOfHash(hash) ?? (/^#\/page\/./.test(hash) ? 0 : null)
+/** What the wiki's own URL names: a page, the list of deleted ones, or nothing. */
+export type Route = number | 'deleted' | null
+
+const DELETED = '#/deleted'
+
+/** A page with a wrong id is page 0, which there never is. */
+export function routeOf(hash: string): Route {
+  if (hash === DELETED) return 'deleted'
+  return pageOfHash(hash) ?? (/^#\/page\/./.test(hash) ? 0 : null)
+}
+
+export const routeHash = (route: number | 'deleted') => (route === 'deleted' ? DELETED : pageHash(route))
 
 type Place = Pick<Location, 'origin' | 'pathname'>
 

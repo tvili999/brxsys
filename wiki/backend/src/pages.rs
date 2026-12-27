@@ -91,6 +91,9 @@ struct DeletedPage {
     title: String,
     deleted_at: String,
     deleted_by: String,
+    /// The package that deleted it for them, and its session, as in the versions.
+    package: Option<String>,
+    session_id: Option<i64>,
     /// How many pages under it come back with it.
     #[sqlx(default)]
     subpages: i64,
@@ -102,6 +105,7 @@ pub fn router() -> Router<AppState> {
         .route("/pages", post(create))
         .route("/pages/{id}", get(read).patch(edit).delete(delete))
         .route("/pages/{id}/move", post(move_page))
+        .route("/pages/{id}/revert", post(revert))
         .route("/pages/{id}/restore", post(restore))
         .route("/deleted", get(deleted))
 }
@@ -332,7 +336,9 @@ async fn create(
     .fetch_one(change.conn())
     .await?;
     place(change.conn(), id, new.parent_id, new.index).await?;
-    change.record(id, Kind::Create, "Created the page").await?;
+    change
+        .record(id, Kind::Create, "Created the page", None)
+        .await?;
     let page = load(change.conn(), id).await?;
     change.commit(&state).await?;
     Ok((StatusCode::CREATED, Json(page)))
@@ -478,19 +484,147 @@ async fn move_page(
     if moved.parent_id == page.parent_id && moved.position == page.position {
         return Ok(Json(page));
     }
-    let name = |path: &[PageRef]| {
-        path.last()
-            .map_or_else(|| "the top".to_owned(), |page| format!("“{}”", page.title))
-    };
-    let summary = if moved.parent_id == page.parent_id {
-        "Moved among its siblings".to_owned()
-    } else {
-        format!("Moved from {} to {}", name(&page.path), name(&moved.path))
-    };
-    change.record(id, Kind::Move, &summary).await?;
+    let summary = format!("Moved {}", from_to(&page, &moved));
+    change
+        .record(id, Kind::Move, &summary, Some(page.position))
+        .await?;
     let page = load(change.conn(), id).await?;
     change.commit(&state).await?;
     Ok(Json(page))
+}
+
+/// What a move changed: the page it's under, or its place among the same siblings.
+fn from_to(old: &Page, new: &Page) -> String {
+    if old.parent_id == new.parent_id {
+        return format!(
+            "from place {} to {} among its siblings",
+            old.position + 1,
+            new.position + 1
+        );
+    }
+    let name = |page: &Page| {
+        page.path
+            .last()
+            .map_or_else(|| "the top".to_owned(), |page| format!("“{}”", page.title))
+    };
+    format!("from {} to {}", name(old), name(new))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Revert {
+    /// The change to go back to before: its version.
+    before: i64,
+    /// The page's latest version, as whoever goes back knows it.
+    version: i64,
+}
+
+#[derive(Serialize)]
+struct Reverted {
+    #[serde(flatten)]
+    page: Page,
+    /// Why the page didn't go back to its old place, if it couldn't.
+    stays: Option<&'static str>,
+}
+
+/// Returns a page to how it was before one of its changes: its title, content and place. The later
+/// changes are undone with it, and all of them stay in the versions, as this is a new one.
+async fn revert(
+    author: Author,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Body(revert): Body<Revert>,
+) -> Result<Json<Reverted>, ApiError> {
+    let mut change = Change::begin(&state, author).await?;
+    let page = load(change.conn(), id).await?;
+    // Another change since would be undone without anyone having seen it.
+    if page.version != revert.version {
+        return Err(ApiError::Stale(Box::new(page)));
+    }
+    let undone: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM versions WHERE page_id = ?1 AND number >= ?2
+             AND EXISTS (SELECT 1 FROM versions WHERE page_id = ?1 AND number = ?2)",
+    )
+    .bind(id)
+    .bind(revert.before)
+    .fetch_one(change.conn())
+    .await?;
+    if undone == 0 {
+        return Err(ApiError::BadRequest(format!(
+            "the page has no version {}",
+            revert.before
+        )));
+    }
+    let old: Option<(String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT title, content, parent_id FROM versions WHERE page_id = ? AND number < ?
+         ORDER BY number DESC LIMIT 1",
+    )
+    .bind(id)
+    .bind(revert.before)
+    .fetch_optional(change.conn())
+    .await?;
+    let Some((title, content, parent)) = old else {
+        return Err(ApiError::BadRequest(
+            "that's the page's first version: there's nothing before it".into(),
+        ));
+    };
+    sqlx::query("UPDATE pages SET title = ?, content = ? WHERE id = ?")
+        .bind(&title)
+        .bind(&content)
+        .bind(id)
+        .execute(change.conn())
+        .await?;
+
+    // Its place before the first of the moves undone. Without any it stays where it is, also when
+    // its siblings shifted it since.
+    let place_before: Option<i64> = sqlx::query_scalar(
+        "SELECT old_position FROM versions
+         WHERE page_id = ? AND number >= ? AND old_position IS NOT NULL ORDER BY number LIMIT 1",
+    )
+    .bind(id)
+    .bind(revert.before)
+    .fetch_optional(change.conn())
+    .await?;
+    let mut stays = None;
+    if let Some(position) = place_before {
+        match check_parent(change.conn(), parent).await {
+            Ok(above) if parent == Some(id) || above.iter().any(|page| page.id == id) => {
+                stays = Some("the page it was under is one of its subpages now");
+            }
+            Ok(_) => {
+                let index = usize::try_from(position).ok();
+                place(change.conn(), id, parent, index).await?;
+            }
+            Err(ApiError::BadRequest(_)) => stays = Some("the page it was under is deleted"),
+            Err(err) => return Err(err),
+        }
+    }
+
+    let after = load(change.conn(), id).await?;
+    let moved = after.parent_id != page.parent_id || after.position != page.position;
+    // Already so, e.g. after a change that was changed back.
+    if !moved && title == page.title && content == page.content {
+        return Ok(Json(Reverted { page, stays }));
+    }
+    let mut summary = match undone {
+        1 => "Went back to before the last change".to_owned(),
+        n => format!("Went back to before the last {n} changes"),
+    };
+    if title != page.title {
+        summary += &format!(", renamed from “{}” to “{title}”", page.title);
+    }
+    if moved {
+        summary += &format!(", moved {}", from_to(&page, &after));
+    }
+    if let Some(why) = stays {
+        summary += &format!(". It stays where it is, as {why}");
+    }
+    change
+        .record(id, Kind::Revert, &summary, moved.then_some(page.position))
+        .await?;
+    let page = load(change.conn(), id).await?;
+    change.commit(&state).await?;
+    Ok(Json(Reverted { page, stays }))
 }
 
 /// Hides a page with its subpages. Everything is kept, and [`restore`] brings it back.
@@ -513,7 +647,7 @@ async fn delete(
         1 => "Deleted the page with its subpage".to_owned(),
         n => format!("Deleted the page with its {n} subpages"),
     };
-    change.record(id, Kind::Delete, &summary).await?;
+    change.record(id, Kind::Delete, &summary, None).await?;
     change.commit(&state).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -554,15 +688,20 @@ async fn restore(
         .bind(id)
         .execute(change.conn())
         .await?;
-    let summary = if parent_there {
+    let (summary, old_position) = if parent_there {
         let index = usize::try_from(position).ok();
         place(change.conn(), id, parent, index).await?;
-        "Restored the page"
+        ("Restored the page", None)
     } else {
         place(change.conn(), id, None, None).await?;
-        "Restored the page to the top, as the page it was under is deleted"
+        (
+            "Restored the page to the top, as the page it was under is deleted",
+            Some(position),
+        )
     };
-    change.record(id, Kind::Restore, summary).await?;
+    change
+        .record(id, Kind::Restore, summary, old_position)
+        .await?;
     let page = load(change.conn(), id).await?;
     change.commit(&state).await?;
     Ok(Json(page))
@@ -575,8 +714,10 @@ async fn deleted(
 ) -> Result<Json<Vec<DeletedPage>>, ApiError> {
     let mut tx = state.db.begin().await?;
     let mut pages: Vec<DeletedPage> = sqlx::query_as(
-        "SELECT id, parent_id, title, deleted_at, updated_by AS deleted_by FROM pages
-         WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC",
+        "SELECT p.id, p.parent_id, p.title, p.deleted_at, v.username AS deleted_by, v.package,
+             v.session_id
+         FROM pages p JOIN versions v ON v.page_id = p.id AND v.number = p.version
+         WHERE p.deleted_at IS NOT NULL ORDER BY p.deleted_at DESC, p.id DESC",
     )
     .fetch_all(&mut *tx)
     .await?;

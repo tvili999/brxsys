@@ -11,7 +11,8 @@ their agent sessions, through the HTTP API below. Every change is kept as a vers
   `/pages/wiki/#/page/<id>` anywhere else.
 - Images and files are stored by the wiki and linked as `api/files/<id>`. They're never deleted, as
   older versions may show them.
-- Deleting a page hides it with its subpages. Restoring it brings back exactly those.
+- Deleting a page hides it with its subpages. Restoring it, from "Deleted pages" below the tree, brings
+  back exactly those.
 
 ## The editor
 
@@ -31,7 +32,7 @@ read from Markdown and written back with every change (`frontend/src/editor/`).
 
 ## Versions
 
-- Creating, editing, renaming, moving, deleting and restoring each leave a version: who, when, a
+- Creating, editing, renaming, moving, deleting, restoring and going back each leave a version: who, when, a
   short summary, and the title, content and place after it. A change by an agent session also names
   the package and the session (`X-Brxsys-Session`).
 - One person's saves less than 10 minutes apart, with no other change between, are one version. What
@@ -42,6 +43,20 @@ read from Markdown and written back with every change (`frontend/src/editor/`).
 - The page saves while you type. When a save is refused, your text stays, and you choose between
   loading the other version and saving yours over it. Unsaved text survives going to another page and
   a reload (in the tab's session storage).
+
+## History
+
+The clock in a page's header opens its history (`frontend/src/history/`): its versions, and the page as
+the picked one left it, with what it added and removed marked on the formatted page.
+
+- The two versions are compared as the editor's documents, by block, list item, table row and column,
+  and within an edited paragraph by word. What only changed how the Markdown is written isn't marked.
+- A session's change links to the session, in the package that made it (`/pages/<package>/#<session>`).
+  Its title comes from that package's `GET api/sessions`, as the viewer: sessions they can't see and
+  deleted ones are shown without a link.
+- **Going back to before a change** returns the page's title, content and place to what they were, as a
+  new version, so it can be undone the same way. The changes after it are undone too. When the page it
+  was under is deleted, or is one of its own subpages now, the page stays where it is.
 
 ## HTTP API
 
@@ -56,10 +71,11 @@ Under `/pkg/wiki/api`, e.g. with the agent's `brx_request`. Bodies and answers a
 | `PATCH /pages/<id>` | `{ version, title?, content? }`, or `{ version, title?, replacements: [{ old_text, new_text }] }`. |
 | `POST /pages/<id>/move` | `{ parent_id?, index? }`. `parent_id: null` is the top; without it, the parent stays. `index` doesn't count the page itself; without it, the page goes to the end of a new parent, and stays where it is under the same one. |
 | `DELETE /pages/<id>` | |
+| `POST /pages/<id>/revert` | `{ before, version }`: goes back to before the version `before`. `version` is the page's latest; `409` as with `PATCH` when it isn't. Answers with the page, and in `stays` why it couldn't go back to its old place, else `null`. |
 | `POST /pages/<id>/restore` | To its old place, or the top if the page it was under is deleted. |
-| `GET /deleted` | The deleted pages, and how many subpages would come back with each. |
+| `GET /deleted` | The deleted pages, who deleted them (`deleted_by`, `package`, `session_id`) and when, and how many subpages would come back with each. |
 | `GET /pages/<id>/versions` | Newest first, without the contents. `?limit=` (50 by default), and `?before=<version>` for the next part. Also of a deleted page. |
-| `GET /pages/<id>/versions/<version>` | The page as it was after that change. |
+| `GET /pages/<id>/versions/<version>` | The page as it was after that change, the version before it (`previous`, `null` for the first), how many came `later`, and the page's `latest`. |
 | `POST /files?filename=<name>` | The file as the raw body, with its `Content-Type`. At most 200 MB. |
 | `GET /files/<id>` | |
 | `GET /events/stream` | Server-sent events: `event` with `{ page_id, kind, version, by }` for each change. |
