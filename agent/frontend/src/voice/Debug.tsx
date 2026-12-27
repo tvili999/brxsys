@@ -5,7 +5,7 @@ import type { Provider } from '../api'
 import type { VoiceConversation } from './conversation'
 import { Details } from './Details'
 import { EventList, type EventListHandle } from './EventList'
-import { entriesOf, liveEntries, seconds, startOf } from './log'
+import { entriesOf, liveEntries, seconds, startOf, withIgnored } from './log'
 import { Timeline, type TimelineHandle } from './Timeline'
 import './debug.css'
 
@@ -41,7 +41,7 @@ export function Debug({
   onClose: () => void
 }) {
   const view = useSyncExternalStore(conversation.subscribe, conversation.getView)
-  const { state, events, complete, historyError, unsent, hearing, skew, ready } = view
+  const { state, events, complete, historyError, unsent, hearing, ignored, skew, ready } = view
   const loaded = complete && ready
   useEffect(() => void conversation.loadHistory(), [conversation])
 
@@ -51,7 +51,10 @@ export function Debug({
     () => (loaded ? liveEntries(stored, unsent, hearing, skew) : []),
     [loaded, stored, unsent, hearing, skew],
   )
-  const entries = useMemo(() => [...stored, ...live], [stored, live])
+  const entries = useMemo(
+    () => (loaded ? withIgnored([...stored, ...live], ignored, skew) : []),
+    [loaded, stored, live, ignored, skew],
+  )
   const start = useMemo(() => startOf(entries), [entries])
   const texts = useMemo(() => {
     const running = Object.values(state.calls).map(({ id, text }) => [`event-${id}`, text] as const)

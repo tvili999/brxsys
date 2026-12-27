@@ -18,8 +18,9 @@ use axum::{
     http::{Method, StatusCode},
     response::IntoResponse,
 };
+use base64::{Engine as _, prelude::BASE64_STANDARD};
 use brxsys_stt_provider_api::{
-    ErrorCode, Event, LABEL, LISTEN_PATH, MAX_AUDIO_BYTES, MODELS_PATH, SAMPLE_RATE, SILENT_SECONDS, VERSION,
+    ErrorCode, Event, LABEL, LISTEN_PATH, MAX_AUDIO_BYTES, MAX_START_BYTES, MODELS_PATH, SAMPLE_RATE, SILENT_SECONDS, VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -33,16 +34,17 @@ use tower::ServiceExt;
 
 use crate::{
     AppState, app,
-    catalog::{Download, File, Files, MODELS, Spec},
+    catalog::{Download, File, Files, Kind, MODELS, Spec},
     cutter::{Detector, MIN_SILENCE, MIN_SPEECH, WINDOW},
     detector,
     engine::Engine,
-    loader,
+    loader, one_voice,
     store::{RELEASES, Status, Store},
     worker::{Failure, Load, Worker},
 };
 
 const LONG: Duration = Duration::from_secs(600);
+const READY: Event = Event::Ready { one_voice: false };
 const DETECTOR: &[u8] = b"the detector";
 const FILES: [(&str, &[u8]); 5] = [
     ("encoder.onnx", b"graph"),
@@ -114,20 +116,24 @@ fn spec(id: &'static str, archive_name: &'static str, archive: &[u8]) -> Spec {
         name: id,
         hint: "For tests.",
         memory: 1,
-        languages: &["en", "hu"],
         archive: Download {
+            release: "asr-models",
             name: archive_name,
             size: archive.len() as u64,
             sha256: sha256(archive),
         },
-        files: Files {
-            encoder: file(0),
-            encoder_weights: file(1),
-            decoder: file(2),
-            joiner: file(3),
-            tokens: file(4),
+        kind: Kind::Recognizer {
+            languages: &["en", "hu"],
+            files: Files {
+                encoder: file(0),
+                encoder_weights: file(1),
+                decoder: file(2),
+                joiner: file(3),
+                tokens: file(4),
+            },
         },
-        detector: Download {
+        single: Download {
+            release: "asr-models",
             name: "detector.onnx",
             size: DETECTOR.len() as u64,
             sha256: sha256(DETECTOR),
@@ -135,15 +141,24 @@ fn spec(id: &'static str, archive_name: &'static str, archive: &[u8]) -> Spec {
     }
 }
 
-/// Two tiny models, one whose archive lacks a file, and one no disk has room for.
+/// Two tiny models, one whose archive lacks a file, one no disk has room for, and one to listen to one
+/// voice with.
 fn specs() -> &'static [Spec] {
     let mut huge = spec("huge", "model.tar.bz2", archive(&FILES));
     huge.archive.size = 1 << 60;
+    let voice = Spec {
+        kind: Kind::Voice {
+            enroll: File { name: FILES[0].0, size: FILES[0].1.len() as u64 },
+            chunk: File { name: FILES[1].0, size: FILES[1].1.len() as u64 },
+        },
+        ..spec("voice", "model.tar.bz2", archive(&FILES))
+    };
     Box::leak(Box::new([
         spec("tiny", "model.tar.bz2", archive(&FILES)),
         spec("other", "model.tar.bz2", archive(&FILES)),
         spec("lacking", "lacking.tar.bz2", archive(&FILES[1..])),
         huge,
+        voice,
     ]))
 }
 
@@ -168,9 +183,9 @@ async fn releases(state: Arc<Mutex<Releases>>) -> String {
         let releases = state.lock().unwrap().clone();
         async move {
             match (request.uri().path(), releases) {
-                ("/files/detector.onnx", _) => DETECTOR.into_response(),
-                ("/files/lacking.tar.bz2", _) => archive(&FILES[1..]).into_response(),
-                ("/files/model.tar.bz2", releases) => match releases {
+                ("/files/asr-models/detector.onnx", _) => DETECTOR.into_response(),
+                ("/files/asr-models/lacking.tar.bz2", _) => archive(&FILES[1..]).into_response(),
+                ("/files/asr-models/model.tar.bz2", releases) => match releases {
                     Releases::Serves(bytes) => bytes.into_response(),
                     Releases::Answers(status) => status.into_response(),
                     Releases::Stalls(go_on) => {
@@ -200,6 +215,8 @@ const LOUD: f32 = 0.9;
 const WAIT: f32 = 0.8;
 const FAIL: f32 = 0.7;
 const PANIC: f32 = 0.6;
+/// It finds nothing in one as loud as this, unless there's half a second of silence before it.
+const MISSED: f32 = 0.5;
 
 /// What the fake models did, and how the test lets one that waits go on.
 #[derive(Clone)]
@@ -252,6 +269,9 @@ impl Engine for FakeEngine {
         if is(FAIL) {
             return Err("as the test asked".into());
         }
+        if is(MISSED) && samples.iter().take_while(|sample| **sample == 0.0).count() < 8_000 {
+            return Ok(String::new());
+        }
         let spoken = samples.iter().filter(|sample| **sample > 0.0).count();
         Ok((spoken * 10 / SAMPLE_RATE as usize).to_string())
     }
@@ -284,6 +304,57 @@ impl Detector for FakeDetector {
     }
 }
 
+/// The voice that's listened to, in the tests, and another.
+const OWN: f32 = 0.9;
+const STRANGER: f32 = 0.4;
+/// A recording with this in it can't be used.
+const BROKEN: f32 = 0.2;
+
+/// Keeps all of the sound, and matches it by its loudness.
+struct FakeVoice(f32);
+
+impl one_voice::Isolator for FakeVoice {
+    fn clean(&mut self, samples: &[f32]) -> Vec<f32> {
+        assert!(!samples.iter().any(|sample| (sample - PANIC).abs() < 0.01), "as the test asked");
+        // Slower than the audio comes in the tests.
+        std::thread::sleep(Duration::from_millis(1));
+        samples.to_vec()
+    }
+
+    fn finish(&mut self) -> Vec<f32> {
+        Vec::new()
+    }
+}
+
+impl one_voice::Matcher for FakeVoice {
+    fn score(&mut self, samples: &[f32]) -> Result<f32, String> {
+        let own = samples.iter().filter(|sample| (**sample - self.0).abs() < 0.01).count();
+        Ok(own as f32 / samples.len() as f32)
+    }
+}
+
+fn fake_one_voice() -> Arc<crate::LoadOneVoice> {
+    Arc::new(|recognizer, spec, voice| {
+        assert_eq!((recognizer.id, spec.id), ("tiny", "voice"));
+        let voice = f32::from(voice[0]) / 32_768.0;
+        if (voice - BROKEN).abs() < 0.01 {
+            return Err("as the test asked".into());
+        }
+        Ok(one_voice::Parts {
+            anybody: Box::new(FakeDetector::default()),
+            cleaned: Box::new(FakeDetector::default()),
+            isolator: Box::new(FakeVoice(voice)),
+            matcher: Box::new(FakeVoice(voice)),
+        })
+    })
+}
+
+/// So many ms of a loudness, as the sample in a start.
+fn sample(ms: usize, loud: f32) -> String {
+    let sample = ((loud * 32_767.0) as i16).to_le_bytes();
+    BASE64_STANDARD.encode(sample.repeat(ms * 16))
+}
+
 async fn eventually(condition: impl Fn() -> bool) {
     for _ in 0..500 {
         if condition() {
@@ -314,7 +385,9 @@ impl Package {
         let state = AppState {
             worker: Worker::start(idle, log.load()),
             detector: Arc::new(|_| Ok(Box::new(FakeDetector::default()))),
+            one_voice: fake_one_voice(),
             places: Arc::new(Semaphore::new(2)),
+            voice_places: Arc::new(Semaphore::new(1)),
             silent: Duration::from_secs(SILENT_SECONDS),
             store: Arc::clone(&store),
         };
@@ -373,6 +446,14 @@ impl Package {
         let address = serve(self.router.clone()).await;
         let mut speaker = Speaker::connect(&address).await;
         speaker.ask(json!({"type": "start", "model": "tiny"})).await;
+        speaker
+    }
+
+    /// Starts to listen to one voice with it.
+    async fn listen_to(&self, voice: String) -> Speaker {
+        let address = serve(self.router.clone()).await;
+        let mut speaker = Speaker::connect(&address).await;
+        speaker.ask(json!({"type": "start", "model": "tiny", "voice": voice})).await;
         speaker
     }
 }
@@ -628,7 +709,7 @@ async fn speech_comes_back_as_phrases() {
     let dir = Dir::new();
     let package = Package::ready(&dir, LONG).await;
     let mut speaker = package.listen().await;
-    assert_eq!(speaker.event().await, Some(Event::Ready));
+    assert_eq!(speaker.event().await, Some(READY));
     speaker.sound(1000, 0.0).await;
     speaker.sound(1550, LOUD).await;
     speaker.sound(1000, 0.0).await;
@@ -683,12 +764,117 @@ async fn long_speech_comes_in_parts() {
 }
 
 #[tokio::test]
+async fn it_listens_to_one_voice() {
+    let dir = Dir::new();
+    let package = Package::ready(&dir, LONG).await;
+    let voice = sample(15_000, OWN);
+    // Not before what it takes is here.
+    let (code, message) = package.listen_to(voice.clone()).await.error().await;
+    assert_eq!(code, ErrorCode::NotReady);
+    assert!(message.contains("one voice isn't downloaded"), "{message}");
+    assert_eq!(package.download("voice").await["status"], "ready");
+    assert_eq!(package.model("voice").await["recognizes"], false);
+    assert_eq!(package.model("tiny").await["recognizes"], true);
+    let (_, list) = package.call(Method::GET, MODELS_PATH).await;
+    let tiny = json!({"id": "tiny", "name": "tiny", "languages": ["en", "hu"], "interim": false, "one_voice": true});
+    assert_eq!(list["models"], json!([tiny]));
+
+    let mut speaker = package.listen_to(voice.clone()).await;
+    speaker.sound(4000, STRANGER).await;
+    // More than may wait at once, and nothing is told of it meanwhile.
+    speaker.sound(12_000, OWN).await;
+    speaker.sound(4000, STRANGER).await;
+    speaker.sound(1000, 0.0).await;
+    speaker.ask(json!({"type": "expect", "ms": 5000})).await;
+    speaker.ask(json!({"type": "stop"})).await;
+    let events = speaker.rest().await;
+    // Each phrase and stretch is told of as without a voice, and only the voice's.
+    let [
+        Event::Ready { one_voice: true },
+        Event::Ignored { start: 0, .. },
+        Event::SpeechStarted { at },
+        Event::SpeechEnded { .. },
+        rest @ ..,
+    ] = &events[..]
+    else {
+        panic!("{events:?}");
+    };
+    assert!((2500..=4100).contains(at), "{at}");
+    assert_eq!(rest.len(), 2, "{rest:?}");
+    assert_eq!(texts(rest).len(), 1);
+    assert!(rest.iter().any(|event| matches!(event, Event::Ignored { score: Some(_), .. })));
+
+    // It has words in any case, so it's looked at twice.
+    let mut speaker = package.listen_to(sample(5_000, MISSED)).await;
+    assert_eq!(speaker.event().await, Some(Event::Ready { one_voice: true }));
+    speaker.sound(2050, MISSED).await;
+    speaker.ask(json!({"type": "stop"})).await;
+    assert_eq!(texts(&speaker.rest().await), ["20"]);
+
+    // Without a sample everybody is listened to, as before.
+    let mut speaker = package.listen().await;
+    assert_eq!(speaker.event().await, Some(READY));
+    speaker.sound(1050, STRANGER).await;
+    speaker.ask(json!({"type": "stop"})).await;
+    assert_eq!(texts(&speaker.rest().await), ["10"]);
+}
+
+#[tokio::test]
+async fn one_voice_has_its_own_ends() {
+    let dir = Dir::new();
+    let package = Package::ready(&dir, LONG).await;
+    package.download("voice").await;
+    // It's more than an audio message may have.
+    assert!((MAX_AUDIO_BYTES..MAX_START_BYTES).contains(&sample(20_000, OWN).len()));
+    for (voice, code, why) in [
+        (sample(4_900, OWN), ErrorCode::BadRequest, "5 to 20 seconds"),
+        (sample(20_100, OWN), ErrorCode::BadRequest, "5 to 20 seconds"),
+        ("AAA=".into(), ErrorCode::BadRequest, "5 to 20 seconds"),
+        ("AA==".into(), ErrorCode::BadRequest, "whole 16-bit samples"),
+        ("?".into(), ErrorCode::BadRequest, "Base64"),
+        ("A".repeat(MAX_START_BYTES), ErrorCode::BadRequest, "at most 900000 bytes"),
+        (sample(5_000, BROKEN), ErrorCode::Failed, "voice couldn't run: as the test asked"),
+    ] {
+        let (got, message) = package.listen_to(voice).await.error().await;
+        assert_eq!(got, code, "{message}");
+        assert!(message.contains(why), "{message}");
+    }
+
+    let start = async || {
+        for _ in 0..200 {
+            let mut speaker = package.listen_to(sample(20_000, OWN)).await;
+            match speaker.event().await {
+                Some(Event::Ready { one_voice: true }) => return speaker,
+                Some(Event::Error { code: ErrorCode::Busy, .. }) => {}
+                other => panic!("{other:?}"),
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("no room was made");
+    };
+    let mut first = start().await;
+    // There's room for one of these, and still for others.
+    assert_eq!(package.listen_to(sample(5_000, OWN)).await.error().await.0, ErrorCode::Busy);
+    assert_eq!(package.listen().await.event().await, Some(READY));
+    first.sound(1000, PANIC).await;
+    let (code, message) = first.error().await;
+    assert_eq!((code, message.as_str()), (ErrorCode::Failed, "voice couldn't run: it crashed"));
+
+    // One that's gone makes room, and removing the model ends it.
+    drop(start().await);
+    let mut speaker = start().await;
+    package.call(Method::DELETE, "/api/models/voice").await;
+    let (code, message) = speaker.error().await;
+    assert_eq!((code, message.as_str()), (ErrorCode::NotReady, "voice was removed"));
+}
+
+#[tokio::test]
 async fn removing_the_model_ends_the_listening() {
     let dir = Dir::new();
     let package = Package::ready(&dir, LONG).await;
     // One is silent, and the other's phrase is being recognized.
     let mut silent = package.listen().await;
-    assert_eq!(silent.event().await, Some(Event::Ready));
+    assert_eq!(silent.event().await, Some(READY));
     let mut speaker = package.listen().await;
     speaker.sound(1000, WAIT).await;
     speaker.sound(1000, 0.0).await;
@@ -710,7 +896,7 @@ async fn only_so_many_are_listened_to() {
     let mut first = package.listen().await;
     let mut second = package.listen().await;
     for speaker in [&mut first, &mut second] {
-        assert_eq!(speaker.event().await, Some(Event::Ready));
+        assert_eq!(speaker.event().await, Some(READY));
     }
     let mut third = package.listen().await;
     // The error comes also while it goes on speaking.
@@ -721,7 +907,7 @@ async fn only_so_many_are_listened_to() {
     drop(first);
     for _ in 0..100 {
         let mut speaker = package.listen().await;
-        if speaker.event().await == Some(Event::Ready) {
+        if speaker.event().await == Some(READY) {
             return;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -771,6 +957,7 @@ async fn bad_messages_are_refused_with_an_error() {
         (vec![Message::text(r#"{"type":"stop"}"#)], ErrorCode::BadRequest),
         (vec![Message::binary(vec![0; 2])], ErrorCode::BadRequest),
         (vec![Message::text(start("nope"))], ErrorCode::UnknownModel),
+        (vec![Message::text(start("voice"))], ErrorCode::UnknownModel),
         (vec![Message::text(start("other"))], ErrorCode::NotReady),
         (
             vec![Message::text(start("tiny")), Message::binary(vec![0; 3])],
@@ -794,7 +981,7 @@ async fn bad_messages_are_refused_with_an_error() {
     let mut speaker = package.listen().await;
     speaker.0.send(Message::binary(vec![0; MAX_AUDIO_BYTES])).await.unwrap();
     speaker.ask(json!({"type": "stop"})).await;
-    assert!(matches!(speaker.rest().await[..], [] | [Event::Ready]));
+    assert!(matches!(speaker.rest().await[..], [] | [Event::Ready { .. }]));
     let mut speaker = package.listen().await;
     speaker.0.send(Message::binary(vec![0; MAX_AUDIO_BYTES + 2])).await.unwrap();
     // Also while it goes on speaking.
@@ -803,7 +990,7 @@ async fn bad_messages_are_refused_with_an_error() {
     assert_eq!(code, ErrorCode::BadRequest);
     assert!(message.contains("at most 64000 bytes"), "{message}");
     let mut speaker = Speaker::connect(&address).await;
-    speaker.0.send(Message::text(start(&"a".repeat(MAX_AUDIO_BYTES)))).await.unwrap();
+    speaker.0.send(Message::text(start(&"a".repeat(MAX_START_BYTES)))).await.unwrap();
     assert_eq!(speaker.error().await.0, ErrorCode::BadRequest);
 
     // Nobody who isn't known.
@@ -820,7 +1007,7 @@ async fn pings_and_empty_messages_keep_no_place() {
     let mut package = Package::ready(&dir, LONG).await;
     package.silent(Duration::from_millis(500));
     let mut speaker = package.listen().await;
-    assert_eq!(speaker.event().await, Some(Event::Ready));
+    assert_eq!(speaker.event().await, Some(READY));
     for _ in 0..50 {
         // Once it's told the end, they may not be taken any more.
         let _ = speaker.0.send(Message::Ping(Bytes::new())).await;
@@ -909,7 +1096,7 @@ fn the_manifest_offers_recognition_only() {
 #[test]
 fn the_catalog_is_pinned() {
     for spec in &MODELS {
-        for file in [&spec.archive, &spec.detector] {
+        for file in [&spec.archive, &spec.single] {
             assert_eq!(file.sha256.len(), 64, "{}", spec.id);
         }
     }
@@ -957,7 +1144,9 @@ async fn the_real_model_understands_clips() {
     let state = AppState {
         worker: Worker::start(LONG, loader(Arc::clone(&store), 4)),
         detector: detector(Arc::clone(&store)),
+        one_voice: crate::one_voice(Arc::clone(&store)),
         places: Arc::new(Semaphore::new(1)),
+        voice_places: Arc::new(Semaphore::new(1)),
         silent: Duration::from_secs(SILENT_SECONDS),
         store,
     };

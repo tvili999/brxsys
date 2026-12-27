@@ -175,3 +175,47 @@ async fn refuses_large_messages() {
     assert_eq!(next(&mut page).await.unwrap()["code"], "bad_request");
     assert_eq!(next(&mut page).await, None);
 }
+
+/// A user with a recorded voice is listened to alone, by a model that can, unless the page wants
+/// everyone.
+#[tokio::test]
+async fn listens_to_the_recorded_voice() {
+    let agent = Agent::new().await;
+    let url = serve(&agent).await;
+    let everyone = format!("{url}?everyone=true");
+    let ready = async |url: &str| {
+        let mut page = open(url).await;
+        let ready = next(&mut page).await.unwrap();
+        (page, ready)
+    };
+    let plain = json!({ "type": "ready" });
+    choose(&agent, "hears", "knows").await;
+    assert_eq!(ready(&url).await.1, plain, "nothing was recorded");
+
+    let file = agent.db.connect_options().get_filename().with_file_name("voices").join("1.pcm");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, [1; 3_000]).unwrap();
+    let (mut page, told) = ready(&url).await;
+    assert_eq!(told, json!({ "type": "ready", "one_voice": true, "sample": 4_000 }));
+    let expect = async |page: &mut Page| {
+        let expect = r#"{"type":"expect","ms":9000}"#;
+        page.send(tungstenite::Message::text(expect)).await.unwrap();
+        page.send(tungstenite::Message::binary(vec![0; 2])).await.unwrap();
+        next(page).await.unwrap()["text"].clone()
+    };
+    assert_eq!(expect(&mut page).await, "expects");
+    let (mut unfiltered, told) = ready(&everyone).await;
+    assert_eq!(told, plain);
+    assert_eq!(expect(&mut unfiltered).await, "2 bytes for knows in hu", "it may not know the request");
+    choose(&agent, "hears", "counts").await;
+    assert_eq!(ready(&url).await.1, plain, "it can't");
+
+    // Deleted, the connection that has it ends, and the page starts another.
+    choose(&agent, "hears", "knows").await;
+    let (mut page, _) = ready(&url).await;
+    std::fs::remove_file(&file).unwrap();
+    let event = next(&mut page).await.unwrap();
+    assert_eq!((&event["type"], &event["code"]), (&json!("error"), &json!("voice_changed")));
+    assert_eq!(next(&mut page).await, None);
+    assert_eq!(ready(&url).await.1, plain);
+}

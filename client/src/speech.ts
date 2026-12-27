@@ -11,12 +11,16 @@ const STOP_MS = 8_000
 
 /** What's heard, as the provider API tells it, but with times by this page's clock (`Date.now()`). */
 export type SpeechEvent =
-  /** The model is loaded. What was said before is recognized too. */
-  | { type: 'ready' }
+  /** The model is loaded. What was said before is recognized too. `one_voice`: it listens only to the
+   * voice it was given a sample of. */
+  | { type: 'ready'; one_voice?: boolean }
   | { type: 'speech_started'; at: number }
   | { type: 'speech_ended'; at: number }
   /** What's understood so far of the phrase that comes next. */
   | { type: 'interim'; text: string }
+  /** Somebody else spoke than the one it listens to; `score`: how alike the voices were at most, from 0 to
+   * 1, where it was looked at. */
+  | { type: 'ignored'; start: number; end: number; score?: number }
   /** `took`: how long recognizing it took, in ms. `last`: of this stretch of speech; its text may be
    * empty. */
   | { type: 'phrase'; text: string; language?: string; start: number; end: number; took: number; last: boolean }
@@ -50,6 +54,8 @@ export type Listening = {
   /** Muted, it hears only silence, and stays connected: for while the page itself makes sounds. What was
    * said before still comes. */
   mute: (muted: boolean) => void
+  /** Tells a model that listens to one voice that a short answer is likely in the next so many ms. */
+  expect: (ms: number) => void
   /** Lets go of the microphone, and ends once what was said until now came as phrases. */
   stop: () => void
   /** Ends at once: what isn't recognized yet is lost. */
@@ -61,6 +67,7 @@ export function listen({ url, token, start, onEvent, onSound: onPiece, onEnd }: 
   let ended = false
   let stopping = false
   let muted = false
+  let oneVoice = false
   let microphone: Microphone | null = null
   let socket: WebSocket | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -112,8 +119,11 @@ export function listen({ url, token, start, onEvent, onSound: onPiece, onEnd }: 
       case 'speech_ended':
         return onEvent({ type: event.type, at: at(event.at) })
       case 'phrase':
+      case 'ignored':
         return onEvent({ ...event, start: at(event.start), end: at(event.end) })
       case 'ready':
+        oneVoice = event.one_voice ?? false
+        return onEvent(event)
       case 'interim':
         return onEvent(event)
     }
@@ -151,6 +161,9 @@ export function listen({ url, token, start, onEvent, onSound: onPiece, onEnd }: 
   return {
     mute: (on) => {
       muted = on
+    },
+    expect: (ms) => {
+      if (oneVoice && !ended && !stopping) socket?.send(JSON.stringify({ type: 'expect', ms }))
     },
     stop: () => {
       if (ended || stopping) return

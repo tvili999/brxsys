@@ -5,6 +5,7 @@
 import type { VoiceCut, VoiceEvent, VoicePurpose, VoiceStop, VoiceTiming } from '../api'
 import type { Phrase } from './conversation'
 import { timingOf, type Hearing } from './hearing'
+import type { Ignored } from './recognition'
 import { LANGUAGE_NAMES } from './sentences'
 
 export const LANES = ['voice', 'text', 'reply', 'spoken', 'draft', 'actions'] as const
@@ -16,7 +17,7 @@ type Span = { from: number; to: number | null }
 export type Bar = Span & {
   lane: Lane
   /** `about`: its start or end is only when text came, as the recognizer didn't tell better. */
-  look: 'voice' | 'about' | 'text' | 'call' | 'pause' | 'cancelled' | 'failed' | 'action'
+  look: 'voice' | 'about' | 'ignored' | 'text' | 'call' | 'pause' | 'cancelled' | 'failed' | 'action'
   /** A part that's only waiting: for a call's first text, or for the text of what was said. */
   waiting?: Span
 }
@@ -24,7 +25,7 @@ export type Bar = Span & {
 export type Entry = {
   /** Stays the same while it goes on: a phrase's is by its key, the others' by their event. */
   id: string
-  kind: 'phrase' | 'turn' | VoicePurpose | 'spoken' | 'pause' | 'action' | 'edit' | 'send'
+  kind: 'phrase' | 'ignored' | 'turn' | VoicePurpose | 'spoken' | 'pause' | 'action' | 'edit' | 'send'
   label: string
   at: number
   status: 'running' | 'done' | 'cancelled' | 'failed'
@@ -124,7 +125,9 @@ function callEntry({ started, end }: Call, first: number | null): Entry {
       ? ''
       : end.kind === 'call_failed'
         ? [end.error, end.text].filter(Boolean).join(': ')
-        : end.text || (end.kind === 'call_finished' && end.tool ? `Calls ${end.tool}` : ''),
+        : end.kind === 'call_finished' && end.not_for_me
+          ? '[not for me]'
+          : end.text || (end.kind === 'call_finished' && end.tool ? `Calls ${end.tool}` : ''),
     bars: [
       {
         lane: started.purpose,
@@ -285,6 +288,11 @@ export function entriesOf(events: readonly VoiceEvent[]): Entry[] {
         entries.push(phraseEntry(phrases, event.key, event.text, lastFinal, timing, event))
         break
       }
+      case 'for_me':
+        phrases += 1
+        lastFinal = at
+        entries.push({ ...base, kind: 'phrase', label: `Phrase ${phrases}`, timing: 'was for it, as the user said', text: event.text })
+        break
       case 'turn_ended':
         entries.push({
           ...base,
@@ -355,6 +363,36 @@ export function entriesOf(events: readonly VoiceEvent[]): Entry[] {
     }
   }
   return entries
+}
+
+/** The entries with those of the voices that were ignored between them, by their time. Only this page knows
+ * of these, by its own clock. */
+export function withIgnored(entries: readonly Entry[], ignored: readonly Ignored[], skew: number): Entry[] {
+  const all: Entry[] = []
+  let next = 0
+  const add = (until: number) => {
+    for (; next < ignored.length && ignored[next].end + skew <= until; next++) {
+      const { start, end, score } = ignored[next]
+      const [from, to] = [start + skew, end + skew]
+      all.push({
+        id: `ignored-${start}`,
+        kind: 'ignored',
+        label: 'Ignored',
+        at: to,
+        status: 'done',
+        timing: seconds(end - start),
+        text: `Another voice, ${score === null ? 'not compared with yours' : `${Math.round(Math.max(0, score) * 100)}% like yours`}`,
+        bars: [{ lane: 'voice', look: 'ignored', from, to }],
+        source: { start: new Date(from).toISOString(), end: new Date(to).toISOString(), score },
+      })
+    }
+  }
+  for (const entry of entries) {
+    add(entry.at)
+    all.push(entry)
+  }
+  add(Infinity)
+  return all
 }
 
 /** The entries of what the page has and the events don't yet: phrases on their way to the backend, and

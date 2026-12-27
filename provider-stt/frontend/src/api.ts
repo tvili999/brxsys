@@ -6,6 +6,8 @@ export type Model = {
   name: string
   /** What it's good for. */
   hint: string
+  /** Whether it recognizes speech; the others only help one that does. */
+  recognizes: boolean
   download_size: number
   /** The most memory it takes while it's used. */
   memory: number

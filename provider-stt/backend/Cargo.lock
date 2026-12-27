@@ -141,6 +141,7 @@ name = "brxsys-provider-stt"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "brxsys-stt-provider-api",
  "bzip2 0.6.1",
  "futures-util",

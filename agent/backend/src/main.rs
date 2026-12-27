@@ -9,6 +9,7 @@ mod files;
 mod folders;
 mod images;
 mod package_skills;
+mod own_voice;
 mod patch;
 mod providers;
 mod queue;
@@ -115,6 +116,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .merge(sessions::router())
         .merge(queue::router())
         .merge(drafts::router())
+        .merge(own_voice::router())
         .merge(providers::router())
         .merge(routes::router())
         .merge(router::router())

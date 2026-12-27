@@ -6,6 +6,9 @@
 //! each other, and the page needn't know who listens. It's neither kept nor logged, and neither is
 //! what's understood. The chosen provider is never replaced by another, or by the browser: that
 //! would change where the audio goes.
+//!
+//! A user who recorded their voice (see `own_voice.rs`) is listened to alone, by a model that can do
+//! that, unless the page asks for everyone. The page never has the recording: it's added here.
 
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -15,19 +18,21 @@ use std::{
 use axum::{
     Json, Router,
     extract::{
-        State, WebSocketUpgrade,
+        Query, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     response::Response,
     routing::get,
 };
+use base64::{Engine, prelude::BASE64_STANDARD};
 use brxsys_stt_provider_api::{
     ErrorCode, Event, LABEL, LISTEN_PATH, MAX_AUDIO_BYTES, MODELS_PATH, Model, ModelList, Request,
     SILENT_SECONDS, VERSION,
 };
 use futures_util::{SinkExt, StreamExt, future::join_all};
 use reqwest::header::AUTHORIZATION;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use tokio::{net::TcpStream, time::timeout};
 use tokio_tungstenite::{
@@ -38,6 +43,7 @@ use tokio_tungstenite::{
 use crate::{
     AppState,
     error::ApiError,
+    own_voice,
     settings::{self, Recognizer},
     system_api::SystemApi,
     user::User,
@@ -169,31 +175,57 @@ fn unreachable(provider: &str) -> String {
     format!("The speech-to-text provider {provider} isn't there, or doesn't answer.")
 }
 
+#[derive(Deserialize)]
+struct Whom {
+    /// Not only the user, though they recorded their voice.
+    #[serde(default)]
+    everyone: bool,
+}
+
+/// Whom to listen to alone, with which of their recordings they had when it began.
+struct Speaker {
+    user: User,
+    voice: Option<own_voice::Version>,
+}
+
 /// Listens with the chosen model: the provider API's own connection, but that the model a page
-/// names doesn't count.
+/// names doesn't count, and that the user's voice is added.
 async fn listen(
-    _user: User,
+    user: User,
     State(state): State<AppState>,
+    Query(Whom { everyone }): Query<Whom>,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     let chosen = settings::load(&state.db).await?.speech_to_text;
+    let speaker = match everyone {
+        true => None,
+        false => Some(Speaker { user, voice: own_voice::version(&state.db, user).await? }),
+    };
     let api = state.providers.system_api().clone();
     Ok(upgrade
         .max_message_size(MAX_READ_BYTES)
         .max_frame_size(MAX_READ_BYTES)
         .on_upgrade(|mut page| async move {
             // A page can't read why a connection was refused, so it's told on it.
-            if let Err(error) = pass_on(&api, &state.db, chosen, &mut page).await {
+            if let Err(error) = pass_on(&api, &state.db, chosen, speaker, &mut page).await {
                 close(page, error).await;
             }
         }))
 }
 
-/// Why it's over, to tell the page; `None` when everything was said already.
-type End = Option<Event>;
+/// Why it's over, to tell the page, as an error of the provider API; `None` when everything was said
+/// already.
+type End = Option<Value>;
 
 fn error(code: ErrorCode, message: impl Into<String>) -> End {
-    Some(Event::Error { code, message: message.into() })
+    Some(json!(Event::Error { code, message: message.into() }))
+}
+
+/// Not one of the API's: the user recorded their voice anew or deleted it, and the page just starts to
+/// listen again, with what there is now.
+fn voice_changed() -> End {
+    let message = "Your recorded voice was changed. Start listening again.";
+    Some(json!({ "type": "error", "code": "voice_changed", "message": message }))
 }
 
 fn too_large() -> End {
@@ -217,12 +249,53 @@ async fn is_changed(db: &SqlitePool, chosen: &Recognizer) {
     }
 }
 
+/// Comes back once the user has another recording of their voice than when it began, or none any more:
+/// what the provider has of it is gone with the connection.
+async fn is_recorded(db: &SqlitePool, speaker: &Option<Speaker>) {
+    let Some(Speaker { user, voice }) = speaker else {
+        return std::future::pending().await;
+    };
+    let mut checks = tokio::time::interval(CHECK_CHOICE);
+    loop {
+        checks.tick().await;
+        match own_voice::version(db, *user).await {
+            Ok(now) if now != *voice => return,
+            Ok(_) => {}
+            Err(_) => tracing::warn!("couldn't check whether the recorded voice changed"),
+        }
+    }
+}
+
+/// The user's voice for the start, when there's a recording and the model can listen to one voice.
+async fn voice_for(
+    api: &SystemApi,
+    db: &SqlitePool,
+    chosen: &Recognizer,
+    speaker: &Option<Speaker>,
+) -> Result<Option<String>, End> {
+    let Some(Speaker { user, voice: Some(_) }) = speaker else {
+        return Ok(None);
+    };
+    let list = models(api, &chosen.provider).await.map_err(|err| {
+        tracing::warn!(provider = chosen.provider, %err, "the speech-to-text provider didn't answer");
+        error(ErrorCode::Failed, unreachable(&chosen.provider))
+    })?;
+    if !list.models.iter().any(|model| model.id == chosen.model && model.one_voice) {
+        return Ok(None);
+    }
+    let voice = own_voice::load(db, *user).await.map_err(|_| {
+        error(ErrorCode::Failed, "The recording of your voice couldn't be read.")
+    })?;
+    Ok(voice.map(|voice| BASE64_STANDARD.encode(voice)))
+}
+
 /// Connects the page with the provider, until one of them ends it, or the settings choose another.
 /// `Ok` when the page did.
 async fn pass_on(
     api: &SystemApi,
     db: &SqlitePool,
     chosen: Option<Recognizer>,
+    speaker: Option<Speaker>,
     page: &mut WebSocket,
 ) -> Result<(), End> {
     let Some(chosen) = chosen else {
@@ -243,6 +316,7 @@ async fn pass_on(
     let Some(Request::Start { language, .. }) = first else {
         return Err(error(ErrorCode::BadRequest, "the first message must be a start"));
     };
+    let voice = voice_for(api, db, &chosen, &speaker).await?;
     let mut provider = connect(api, &name).await.map_err(|err| {
         tracing::warn!(provider = name, %err, "couldn't connect to the speech-to-text provider");
         error(ErrorCode::Failed, unreachable(&name))
@@ -253,7 +327,8 @@ async fn pass_on(
             format!("The connection to the speech-to-text provider {name} was lost."),
         )
     };
-    let start = serde_json::to_string(&Request::Start { model, language })
+    let one_voice = voice.is_some();
+    let start = serde_json::to_string(&Request::Start { model, language, voice })
         .expect("requests are JSON");
     provider
         .send(tungstenite::Message::text(start))
@@ -277,11 +352,13 @@ async fn pass_on(
                 Message::Text(text) if text.len() > MAX_AUDIO_BYTES => return Err(too_large()),
                 Message::Binary(audio) => tungstenite::Message::Binary(audio),
                 Message::Text(text) => {
-                    // Nothing else comes after the start: the page doesn't choose the model.
-                    if !matches!(serde_json::from_str(&text), Ok(Request::Stop)) {
-                        continue;
+                    match serde_json::from_str(&text) {
+                        Ok(Request::Stop) => stopped.store(true, Ordering::Relaxed),
+                        // One without a voice may not know it.
+                        Ok(Request::Expect { .. }) if one_voice => {}
+                        // Nothing else comes after the start: the page doesn't choose the model.
+                        _ => continue,
                     }
-                    stopped.store(true, Ordering::Relaxed);
                     tungstenite::Message::text(text.as_str())
                 }
                 Message::Close(_) => break,
@@ -312,6 +389,7 @@ async fn pass_on(
             ErrorCode::NotReady,
             "The settings choose something else for speech to text now. Start listening again to use it.",
         )),
+        () = is_recorded(db, &speaker) => Err(voice_changed()),
     }
 }
 
@@ -334,11 +412,10 @@ async fn connect(
 
 /// Closes the page's connection, after the error if there is one.
 async fn close(mut page: WebSocket, end: End) {
-    if let Some(error) = end {
-        let json = serde_json::to_string(&error).expect("events are JSON");
-        if page.send(Message::text(json)).await.is_err() {
-            return;
-        }
+    if let Some(error) = end
+        && page.send(Message::text(error.to_string())).await.is_err()
+    {
+        return;
     }
     if page.send(Message::Close(None)).await.is_err() {
         return;

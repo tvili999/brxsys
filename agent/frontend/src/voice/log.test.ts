@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { VoiceEvent, VoiceTiming } from '../api'
 import { hearInterim } from './hearing'
-import { axisOf, clock, entriesOf, liveEntries, marksOf, roughly, startOf, xOf, type Bar } from './log'
+import { axisOf, clock, entriesOf, liveEntries, marksOf, roughly, startOf, withIgnored, xOf, type Bar } from './log'
 
 const T = Date.parse('2026-01-01T10:00:00.000Z')
 const at = (ms: number) => new Date(T + ms).toISOString()
@@ -143,6 +143,21 @@ describe('entries', () => {
     ])
     expect(live[0].at).toBe(T + 1_050)
     expect(live[1].bars.map(({ from, to }) => [from, to])).toEqual([[T + 2_050, null], [T + 2_050, null]])
+  })
+
+  it('has the voices that were ignored among them, with how much they were like the user’s', () => {
+    const stored = entriesOf([
+      heard(1, 1_000, 'a'),
+      started(2, 5_000),
+      { id: 3, at: at(6_000), kind: 'call_finished', call: 2, purpose: 'reply', text: '', served_by: { provider: 'p', model: 'm' }, usage: null, not_for_me: [1] },
+      { id: 4, at: at(9_000), kind: 'for_me', call: 2, key: 'k', text: 'a' },
+    ])
+    expect(stored.map(({ text }) => text)).toEqual(['a', '[not for me]', 'a'])
+    const ignored = [{ start: T + 2_000, end: T + 4_000, score: 0.123 }, { start: T + 10_000, end: T + 11_000, score: null }]
+    const all = withIgnored(stored, ignored, 50)
+    expect(all.map(({ label }) => label)).toEqual(['Phrase 1', 'Ignored', 'Reply', 'Phrase 2', 'Ignored'])
+    expect(all[1]).toMatchObject({ timing: '2.0 s', text: 'Another voice, 12% like yours', bars: [{ lane: 'voice', from: T + 2_050, to: T + 4_050 }] })
+    expect(all[4].text).toBe('Another voice, not compared with yours')
   })
 })
 

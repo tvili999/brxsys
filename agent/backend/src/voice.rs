@@ -11,7 +11,11 @@
 //!   phrases up to the event `through`. What it was sent is kept beside it;
 //! - `first_text`, then `call_finished` (with the whole `text`, the `tool` it called, and the
 //!   `agenda` it wrote after its answer, see [`Topic`]), `call_cancelled` or `call_failed` (with the `text` so far, and the `error`): how the call `call`
-//!   went;
+//!   went. One that answers may find that the user talked to somebody else: it has no text then, but the
+//!   phrases that weren't for it in `not_for_me` (by their events). From then on they count as not said,
+//!   and a draft that was written from them as not written (see [`settle`]);
+//! - `for_me`: the user said that the phrases which the call `call` took as not for it were: they
+//!   count as said now, as one phrase with their `text` and `language` and the page's `key`;
 //! - `action_started`: the call `call` asked for the action `name` (only `send_draft`), after the
 //!   phrases up to `through`. Then, each with the `action`'s own event: `action_counting`, once the
 //!   draft has those phrases, with the `ms` left to stop it; and `action_cancelled` (`by`, see
@@ -40,7 +44,7 @@
 
 use std::{
     cmp::Ordering,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     convert::Infallible,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -69,6 +73,7 @@ use tokio::{
 use crate::{
     AppState, attachments,
     error::ApiError,
+    own_voice,
     providers::ServedBy,
     queue, runs,
     sessions::{self, MAX_MESSAGE_LEN, Message, ModelChoice},
@@ -216,6 +221,22 @@ that they have nothing to add, or that it's to send the prompt now, or not yet. 
 with only the prompt, with nothing before or after it. When the user said nothing at all that's for \
 the session, reply with only (none).";
 
+/// Goes on from [`REPLY_PROMPT`], unless the user said that their last words are for it: the microphone
+/// stays on, so it also hears what they say to others.
+const NOT_FOR_ME_RULE: &str = "The microphone stays on, so you also hear what isn't meant for you: \
+the user talking with somebody in the room or on the phone, or a film. First decide whether their \
+last words are for you. They are when they answer you, or are about the session, the plan, this \
+conversation or how you should behave, also when they're vague, short or unfinished. They aren't \
+when they only make sense between people in a room, such as about food, the film or plans for the \
+evening. When their last words are not for you, your whole answer is only [not for me], without an \
+agenda. Ask yourself what each word would refer to here: a sentence about a thing, person or place \
+that isn't in this conversation or the session (a fridge, a dog, somebody's mother, the volume) \
+isn't for you, also when it starts with yes or no. Don't look for a meaning in the plan that they'd \
+hardly have meant. When it really could be either, take them as for you.";
+
+/// What the call that answers writes when the user's last words weren't for it.
+const NOT_FOR_ME: &str = "[not for me]";
+
 /// What the call that writes the draft answers when there's nothing to write (see [`DRAFT_PROMPT`]).
 const NO_DRAFT: &str = "(none)";
 
@@ -308,6 +329,13 @@ fn split_agenda(answer: &str) -> (&str, Option<&str>) {
         start = end;
     }
     (answer, None)
+}
+
+/// Whether an answer says that the user's last words weren't for it. While it's written, also whether it
+/// may still become that.
+fn is_not_for_me(answer: &str, whole: bool) -> bool {
+    let answer = answer.trim_start().to_lowercase();
+    answer.starts_with(NOT_FOR_ME) || (!whole && NOT_FOR_ME.starts_with(&answer))
 }
 
 /// What stopped an action.
@@ -410,15 +438,18 @@ struct Call {
     purpose: Purpose,
     /// The last phrase it reads.
     through: i64,
+    /// The phrases it may take as not for it.
+    doubted: Vec<i64>,
     text: String,
     task: AbortHandle,
 }
 
 impl Call {
-    /// Its text so far as the pages get it: without the agenda, and without what may still become
-    /// the word for no draft. More text only ever adds to it.
+    /// Its text so far as the pages get it: without the agenda, and without what is, or may still
+    /// become, the word for no answer or no draft. More text only ever adds to it.
     fn shown(&self) -> &str {
         match self.purpose {
+            Purpose::Reply if is_not_for_me(&self.text, false) => "",
             Purpose::Reply => split_agenda(&self.text).0,
             Purpose::Draft if NO_DRAFT.starts_with(self.text.trim()) => "",
             Purpose::Draft => &self.text,
@@ -501,6 +532,11 @@ impl Event {
     /// The agenda it has, if any.
     fn agenda(&self) -> Option<Vec<Topic>> {
         Vec::deserialize(&self.data.0["agenda"]).ok()
+    }
+
+    /// The phrases that an answer took as not for it.
+    fn not_for_me(&self) -> Vec<i64> {
+        Vec::deserialize(&self.data.0["not_for_me"]).unwrap_or_default()
     }
 
     fn is_for(&self, purpose: Purpose) -> bool {
@@ -828,6 +864,7 @@ impl Voice {
             id,
             purpose,
             through,
+            doubted: prompt.doubted,
             text: String::new(),
             task: task.abort_handle(),
         });
@@ -903,12 +940,34 @@ impl Voice {
         let Some(at) = running.calls.iter().position(|call| call.id == id) else {
             return Ok(());
         };
-        let Call { purpose, through, text, .. } = running.calls.remove(at);
+        let Call { purpose, through, doubted, text, .. } = running.calls.remove(at);
+        // One that sends the draft does what it was told.
+        if let Ok(answered) = &end
+            && purpose == Purpose::Reply
+            && !answered.sends
+            && !doubted.is_empty()
+            && is_not_for_me(&text, true)
+        {
+            let data = json!({
+                "purpose": purpose,
+                "text": "",
+                "not_for_me": doubted,
+                "served_by": answered.served_by,
+                "usage": answered.usage,
+            });
+            self.record(&state.db, &mut running, Entry::of_call("call_finished", id, data)).await?;
+            // It writes from those words too.
+            return self.cancel(&state.db, &mut running, Some(Purpose::Draft)).await;
+        }
         let (text, agenda) = match purpose {
             Purpose::Reply => split_agenda(&text),
             Purpose::Draft => (text.as_str(), None),
         };
-        let text = text.trim();
+        let text = match text.trim() {
+            // It may only be the answer to words that can be left out.
+            text if purpose == Purpose::Reply && is_not_for_me(text, true) => "",
+            text => text,
+        };
         let agenda: Vec<_> = agenda.into_iter().flat_map(str::lines).filter_map(Topic::parse).collect();
         let none = purpose == Purpose::Draft && text == NO_DRAFT;
         let mut sends = false;
@@ -1027,6 +1086,7 @@ impl Conversation {
 
     fn new(mut events: Vec<Event>, last_sent: Option<&Event>) -> Self {
         let (sent, start) = last_sent.map_or((0, 0), |sent| (sent.id, sent.through()));
+        events = settle(events);
         events.retain(|event| event.id > sent || event.kind == "heard");
         let mut agenda = last_sent.and_then(Event::agenda).unwrap_or_default();
         let mut started = HashMap::new();
@@ -1083,6 +1143,20 @@ impl Conversation {
     /// The last phrase, by its event.
     fn last_heard(&self) -> Option<i64> {
         self.heard().next_back().map(|event| event.id)
+    }
+
+    /// The phrases that the next answer may take as not for it: those of the turn that ends now, or, when
+    /// nothing was said since the last one ended, all that weren't answered. None when the user said that
+    /// one of them is for it.
+    fn doubted(&self) -> Vec<i64> {
+        let turn = self.events.iter().rfind(|event| event.kind == "turn_ended");
+        let turn = turn.map_or(0, |event| event.id);
+        let after = |id: i64| self.heard().filter(move |event| event.id > id);
+        let from = if after(turn).next().is_some() { turn.max(self.answered) } else { self.answered };
+        if after(from).any(|event| event.data.0["said_for_me"] == json!(true)) {
+            return Vec::new();
+        }
+        after(from).map(|event| event.id).collect()
     }
 
     /// What the call that answers gets, with the events from `before` the last draft was sent, up to
@@ -1171,9 +1245,12 @@ impl Conversation {
             "" => "There's none yet.",
             draft => draft,
         };
+        let doubted = self.doubted();
+        let rule = if doubted.is_empty() { "" } else { NOT_FOR_ME_RULE };
+        let gap = if rule.is_empty() { "" } else { "\n\n" };
         Prompt {
             system: format!(
-                "{REPLY_PROMPT}\n\n{}{session}\n\n# Your agenda, as you left it\n\n{agenda}\n\n\
+                "{REPLY_PROMPT}{gap}{rule}\n\n{}{session}\n\n# Your agenda, as you left it\n\n{agenda}\n\n\
                  # The draft before the user's last words\n\n{draft}\n\n{}",
                 self.language(),
                 self.answer_in(),
@@ -1184,6 +1261,7 @@ impl Conversation {
                 description: "Send the draft to the session now, as the user's message.".into(),
                 input_schema: json!({ "type": "object", "properties": {} }),
             }],
+            doubted,
         }
     }
 
@@ -1234,6 +1312,7 @@ impl Conversation {
                 content: vec![ContentBlock::Text { text: task }],
             }],
             tools: Vec::new(),
+            doubted: Vec::new(),
         }
     }
 
@@ -1298,6 +1377,43 @@ fn guess_language(text: &str) -> Option<&'static str> {
     }
 }
 
+/// The events as they count in the end. The phrases that weren't for the panel are left out, with the
+/// answers that found so and the drafts that were written from them; and those that were for it after
+/// all, as the user said, are a phrase said then.
+fn settle(events: Vec<Event>) -> Vec<Event> {
+    // The phrases that weren't, with the event that found so.
+    let mut left_out = HashMap::new();
+    for event in &events {
+        left_out.extend(event.not_for_me().into_iter().map(|phrase| (phrase, event.id)));
+    }
+    let mut dropped = HashSet::new();
+    for event in &events {
+        let reads = |(phrase, found): (&i64, &i64)| *phrase <= event.through() && event.id < *found;
+        if event.kind == "call_started" && event.is_for(Purpose::Draft) && left_out.iter().any(reads) {
+            dropped.insert(event.id);
+        }
+    }
+    events
+        .into_iter()
+        .filter(|event| match event.kind.as_str() {
+            "heard" => !left_out.contains_key(&event.id),
+            "call_finished" => {
+                event.not_for_me().is_empty()
+                    && event.call_id.is_none_or(|call| !dropped.contains(&call))
+            }
+            _ => true,
+        })
+        .map(|mut event| {
+            if event.kind == "for_me" {
+                event.kind = "heard".into();
+                event.call_id = None;
+                event.data.0["said_for_me"] = json!(true);
+            }
+            event
+        })
+        .collect()
+}
+
 /// The events in the order the model is told of them. What was said before a draft was sent, but isn't
 /// in it, comes after the sending; what answered that is left out, as it's answered again.
 fn in_order<'a>(events: &[&'a Event]) -> Vec<&'a Event> {
@@ -1316,23 +1432,26 @@ fn in_order<'a>(events: &[&'a Event]) -> Vec<&'a Event> {
 }
 
 /// The answers that the user cut off while they were read aloud, by their calls: what was read. One
-/// cut off before its first word isn't among them, as there's nothing to tell of it.
+/// cut off before its first word isn't among them, as there's nothing to tell of it, nor one that went on
+/// afterwards, as what the user said wasn't for it.
 fn cut_off<'a>(events: &[&'a Event]) -> HashMap<i64, &'a str> {
     let calls: HashMap<i64, i64> = events
         .iter()
         .filter(|event| event.kind == "speaking_started")
         .filter_map(|event| Some((event.id, event.call_id?)))
         .collect();
-    events
-        .iter()
-        .filter(|event| event.kind == "speaking_ended")
-        .filter(|event| [json!(Cut::Speech), json!(Cut::Click)].contains(&event.data.0["by"]))
-        .filter_map(|event| {
-            let call = calls.get(&event.data.0["speaking"].as_i64()?)?;
-            Some((*call, event.text()))
-        })
-        .filter(|(_, read)| !read.trim().is_empty())
-        .collect()
+    let mut cuts = HashMap::new();
+    for event in events.iter().filter(|event| event.kind == "speaking_ended") {
+        let started = event.data.0["speaking"].as_i64();
+        let Some(call) = started.and_then(|started| calls.get(&started)) else { continue };
+        let is_cut = [json!(Cut::Speech), json!(Cut::Click)].contains(&event.data.0["by"]);
+        if is_cut && !event.text().trim().is_empty() {
+            cuts.insert(*call, event.text());
+        } else {
+            cuts.remove(call);
+        }
+    }
+    cuts
 }
 
 /// What the model is told of where the user cut it off, by what was read until then.
@@ -1363,6 +1482,8 @@ struct Prompt {
     system: String,
     messages: Vec<ProviderMessage>,
     tools: Vec<Tool>,
+    /// The phrases it may take as not for it.
+    doubted: Vec<i64>,
 }
 
 /// What one side said before the other did.
@@ -1420,7 +1541,7 @@ async fn load_after(db: &SqlitePool, session: i64, after: i64) -> Result<Vec<Eve
 async fn load_before(db: &SqlitePool, session: i64, sent: i64) -> Result<Vec<Event>, ApiError> {
     let mut events: Vec<Event> = sqlx::query_as(
         "SELECT id, kind, data, call_id, created_at FROM voice_events
-         WHERE session_id = ? AND id <= ? AND kind IN ('heard', 'call_finished', 'call_cancelled',
+         WHERE session_id = ? AND id <= ? AND kind IN ('heard', 'for_me', 'call_finished', 'call_cancelled',
              'speaking_started', 'speaking_ended', 'action_cancelled', 'action_failed', 'sent')
          ORDER BY id DESC LIMIT ?",
     )
@@ -1430,7 +1551,7 @@ async fn load_before(db: &SqlitePool, session: i64, sent: i64) -> Result<Vec<Eve
     .fetch_all(db)
     .await?;
     events.reverse();
-    Ok(events)
+    Ok(settle(events))
 }
 
 /// Calls and actions are kept in memory, so the ones that ran when the agent stopped were cut off.
@@ -1585,6 +1706,7 @@ pub fn router() -> Router<AppState> {
         .route("/sessions/{id}/voice/thread", get(thread))
         .route("/sessions/{id}/voice/calls/{call}", get(request))
         .route("/sessions/{id}/voice/heard", post(heard))
+        .route("/sessions/{id}/voice/calls/{call}/for-me", post(for_me))
         .route("/sessions/{id}/voice/cancel", post(cancel))
         .route("/sessions/{id}/voice/actions/{action}/cancel", post(cancel_action))
         .route("/sessions/{id}/voice/turn", post(turn))
@@ -1691,9 +1813,9 @@ async fn thread(
     sessions::ensure_owned(&state.db, user, id).await?;
     let mut events: Vec<Event> = sqlx::query_as(
         "SELECT id, kind, data, call_id, created_at FROM voice_events
-         WHERE session_id = ? AND id < ? AND (kind IN ('heard', 'sent')
-             OR (kind IN ('call_finished', 'call_cancelled')
-                 AND data ->> 'purpose' = 'reply' AND data ->> 'text' <> ''))
+         WHERE session_id = ? AND id < ? AND (kind IN ('heard', 'for_me', 'sent')
+             OR (kind IN ('call_finished', 'call_cancelled') AND data ->> 'purpose' = 'reply'
+                 AND (data ->> 'text' <> '' OR data ->> 'not_for_me' IS NOT NULL)))
          ORDER BY id DESC LIMIT ?",
     )
     .bind(id)
@@ -1821,6 +1943,61 @@ async fn heard(
         key: Some(&body.key),
         ..Entry::new("heard", data)
     };
+    voice.record(&state.db, &mut running, new).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct ForMe {
+    /// The page's own id for it, as for a phrase.
+    key: String,
+}
+
+/// The user says that what a call took as not for it was: it counts as said now, and the next turn
+/// answers it. Said twice, it's kept once.
+async fn for_me(
+    user: User,
+    State(state): State<AppState>,
+    Path((id, call)): Path<(i64, i64)>,
+    Json(ForMe { key }): Json<ForMe>,
+) -> Result<StatusCode, ApiError> {
+    if key.is_empty() || key.len() > MAX_KEY_LEN {
+        return Err(ApiError::BadRequest(format!("a key must be 1-{MAX_KEY_LEN} bytes")));
+    }
+    let voice = voice_of(&state, user, id).await?;
+    let mut running = voice.running.lock().await;
+    let of_call: Vec<Event> = sqlx::query_as(
+        "SELECT id, kind, data, call_id, created_at FROM voice_events
+         WHERE session_id = ? AND call_id = ? AND kind IN ('call_finished', 'for_me')",
+    )
+    .bind(id)
+    .bind(call)
+    .fetch_all(&state.db)
+    .await?;
+    if of_call.iter().any(|event| event.kind == "for_me") {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    let left_out: Vec<i64> = of_call.iter().flat_map(Event::not_for_me).collect();
+    let phrases: Vec<Event> = sqlx::query_as(
+        "SELECT id, kind, data, call_id, created_at FROM voice_events
+         WHERE session_id = ? AND kind IN ('heard', 'for_me')
+         AND id IN (SELECT value FROM json_each(?)) ORDER BY id",
+    )
+    .bind(id)
+    .bind(json!(left_out).to_string())
+    .fetch_all(&state.db)
+    .await?;
+    let Some(last) = phrases.last() else {
+        return Err(ApiError::NotFound);
+    };
+    let text: Vec<&str> = phrases.iter().map(Event::text).collect();
+    let mut data = json!({ "text": text.join(" "), "key": key });
+    if let Some(language) = last.language() {
+        data["language"] = json!(language);
+    }
+    voice.cancel(&state.db, &mut running, None).await?;
+    voice.stop_action(&state.db, &mut running, By::Speech).await?;
+    let new = Entry { key: Some(&key), ..Entry::of_call("for_me", call, data) };
     voice.record(&state.db, &mut running, new).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2141,6 +2318,8 @@ struct Preferences {
     own: Own,
     /// What reads the answers aloud, by language; null for the browser's voice.
     voices: tts::Choices,
+    /// Whether they recorded their voice, to be listened to alone (see `own_voice.rs`).
+    own_voice: bool,
 }
 
 #[derive(Serialize, FromRow, Default)]
@@ -2174,6 +2353,7 @@ async fn load_preferences(db: &SqlitePool, user: User) -> Result<Preferences, Ap
     Ok(Preferences {
         own: own.unwrap_or_default(),
         voices: browser.chain(chosen).collect(),
+        own_voice: own_voice::version(db, user).await?.is_some(),
     })
 }
 

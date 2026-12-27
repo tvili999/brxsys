@@ -1,4 +1,4 @@
-import { Banner, Button, IconButton, Modal, cx } from '@brxsys/ui-kit'
+import { Banner, Button, IconButton, Modal, Toggle, cx } from '@brxsys/ui-kit'
 import {
   Bug,
   Check,
@@ -9,6 +9,7 @@ import {
   Mic,
   MicOff,
   Send,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -178,6 +179,7 @@ function Talk({
   const view = useSyncExternalStore(conversation.subscribe, conversation.getView)
   const { state, listening, problem, problemMessage, recognizer, edit, sending, error, offline, ready, skew } = view
   const { speak, speaking, paused, canTalk, speechProblem, events, older } = view
+  const { oneVoice, ownVoice, everyone, ignoring } = view
   useEffect(() => conversation.sendWith(model, onSent))
   /** Null until it's known: listening starts then. */
   const [language, setLanguage] = useState<Language | null>(null)
@@ -189,6 +191,7 @@ function Talk({
         if (!current) return
         setLanguage((chosen) => chosen ?? preferences.language ?? browserLanguage())
         setNoticeSeen(preferences.audio_notice_seen)
+        conversation.setOwnVoice(preferences.own_voice)
         // Unless they clicked it meanwhile.
         if (conversation.getView().speak === undefined) conversation.setSpeak(preferences.speak)
       },
@@ -306,6 +309,8 @@ function Talk({
     recognizer !== undefined && !knowsAll(recognizer?.ready?.languages ?? []) ? (
       <Languages language={language} onChoose={choose} />
     ) : null
+  /** It could listen to the user alone. */
+  const canChooseWhom = ownVoice && recognizer?.ready?.one_voice === true
   const agenda = state.agenda.length > 0 && (
     <AgendaToggle topics={state.agenda} open={agendaOpen} list={agendaId} onToggle={() => setAgendaOpen(!agendaOpen)} />
   )
@@ -327,6 +332,8 @@ function Talk({
       speaking={speaking}
       paused={paused}
       canTalk={canTalk}
+      oneVoice={oneVoice}
+      ignoring={ignoring}
       onInterrupt={() => conversation.interrupt()}
       onListen={() => language && conversation.listen(language)}
     />
@@ -385,6 +392,16 @@ function Talk({
                 </span>
               )}
             </button>
+          )}
+          {layout === 'wide' && canChooseWhom && (
+            <IconButton
+              className={cx(everyone && 'voice-toggle--on')}
+              label="Listen to everyone"
+              variant="ghost"
+              icon={<Users />}
+              aria-pressed={everyone}
+              onClick={() => conversation.hearEveryone(!everyone)}
+            />
           )}
           <IconButton
             className={cx(speak && 'voice-toggle--on')}
@@ -536,6 +553,16 @@ function Talk({
               {chooser}
             </div>
           )}
+          {canChooseWhom && (
+            <div className="voice-menu-row">
+              Listen to everyone
+              <Toggle
+                aria-label="Listen to everyone"
+                checked={everyone}
+                onChange={(event) => conversation.hearEveryone(event.target.checked)}
+              />
+            </div>
+          )}
           <button
             type="button"
             className="tree-menu-option"
@@ -646,6 +673,8 @@ function Listening({
   speaking,
   paused,
   canTalk,
+  oneVoice,
+  ignoring,
   onInterrupt,
   onListen,
 }: {
@@ -657,6 +686,10 @@ function Listening({
   paused: boolean
   /** It hears them talk over it. */
   canTalk: boolean
+  /** It hears only them. */
+  oneVoice: boolean
+  /** And just ignored somebody else. */
+  ignoring: boolean
   onInterrupt: () => void
   onListen: () => void
 }) {
@@ -679,7 +712,11 @@ function Listening({
   return (
     <div className={cx('voice-listening', listening && 'voice-listening--on')}>
       <Mic aria-hidden />
-      <span role="status">{listening ? 'Listening' : 'Starting…'}</span>
+      {/* A film would be told of all the time. */}
+      <span role="status" className={cx(listening && ignoring && 'bx-visually-hidden')}>
+        {!listening ? 'Starting…' : oneVoice ? 'Listening to you' : 'Listening'}
+      </span>
+      {listening && ignoring && <span aria-hidden>Ignoring another voice</span>}
       <span className="voice-wave" aria-hidden>
         {WAVE.map((height, index) => (
           <i key={index} style={{ height, animationDelay: `${(index % 7) * -130}ms` }} />

@@ -92,6 +92,18 @@ export function Thread({
           ) : item.kind === 'answer' ? (
             // What's loaded from before isn't news.
             <Answer key={item.id} text={item.text} quiet={item.id < view.events[0]?.id} />
+          ) : item.kind === 'ignored' ? (
+            <button
+              key={item.id}
+              type="button"
+              className="voice-ignored"
+              title="Tap if it was for brx"
+              onClick={() => conversation.forMe(item.call)}
+            >
+              Not for brx
+              <span dir="auto">{item.text}</span>
+              <span className="bx-visually-hidden">. It was, answer it</span>
+            </button>
           ) : (
             <p key={item.id} className="voice-sent">
               Draft sent

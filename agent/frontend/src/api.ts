@@ -294,7 +294,7 @@ export type Settings = {
 export type RecognizerChoice = { provider: string; model: string }
 
 /** What a speech-to-text provider says of a model: `languages` are ISO 639-1 codes. */
-export type RecognizerModel = { id: string; name: string; languages: string[]; interim: boolean }
+export type RecognizerModel = { id: string; name: string; languages: string[]; interim: boolean; one_voice?: boolean }
 
 /** A speech-to-text provider with the models that are ready. */
 export type RecognizerProvider = { id: string; name: string; dev: boolean; models: RecognizerModel[] }
@@ -351,9 +351,13 @@ export type VoiceEvent = { id: number; at: string } & (
       tool?: 'send_draft'
       /** For a reply: the topics in their order. Without one the last stays. */
       agenda?: VoiceTopic[]
+      /** The phrases (by their events) that it took as said to somebody else: they count as not said. */
+      not_for_me?: number[]
       served_by: ServedBy
       usage: Usage | null
     }
+  /** The user said that what the call took as not for it was: it counts as said now. */
+  | { kind: 'for_me'; call: number; key: string; text: string; language?: string }
   | { kind: 'call_cancelled'; call: number; purpose: VoicePurpose; text: string }
   | { kind: 'call_failed'; call: number; purpose: VoicePurpose; text: string; error: string }
   /** The call asked to send the draft; `action` is this event in those that follow. It waits for the
@@ -414,6 +418,8 @@ export type VoicePreferences = {
   speak: boolean
   /** With what, by language; null for the browser's voice. */
   voices: Record<'hu' | 'en', VoiceChoice | null>
+  /** Whether they recorded their voice, to be listened to alone. */
+  own_voice: boolean
 }
 
 /** A sound of the user's own: its id (another once it's replaced) and its file's name. */
@@ -680,6 +686,9 @@ export const api = {
     /** A phrase the user said; sent again with the same key, it's kept once. */
     heard: (sessionId: number, phrase: { key: string; text: string; language?: string; timing: VoiceTiming }) =>
       sendKept(`sessions/${sessionId}/voice/heard`, 'POST', phrase),
+    /** What a call took as not for it was: the next turn answers it. */
+    forMe: (sessionId: number, call: number, key: string) =>
+      request<void>(`sessions/${sessionId}/voice/calls/${call}/for-me`, { method: 'POST', json: { key } }),
     /** The user goes on speaking, or typing in the draft: cancels the calls that run, and the action. */
     cancel: (sessionId: number, by: 'speech' | 'edit') =>
       request<void>(`sessions/${sessionId}/voice/cancel`, { method: 'POST', json: { by } }),
@@ -702,8 +711,14 @@ export const api = {
     recognizer: () => request<ChosenRecognizer | null>('voice/recognizer'),
     preferences: () => request<VoicePreferences>('voice/preferences'),
     /** Changes what's given, also of the voices. */
-    prefer: (changes: Partial<Omit<VoicePreferences, 'voices'> & { voices: Partial<VoicePreferences['voices']> }>) =>
+    prefer: (changes: Partial<Omit<VoicePreferences, 'voices' | 'own_voice'> & { voices: Partial<VoicePreferences['voices']> }>) =>
       request<VoicePreferences>('voice/preferences', { method: 'PATCH', json: changes }),
+    /** The recording of the user's voice, as a WAV file. */
+    ownVoice: async () => (await call('voice/own')).blob(),
+    /** Keeps one, in place of the one before: 16-bit samples, 16,000 a second. */
+    keepOwnVoice: (samples: Int16Array<ArrayBuffer>) =>
+      request<{ seconds: number }>('voice/own', { method: 'PUT', body: new Blob([samples]) }),
+    deleteOwnVoice: () => request<void>('voice/own', { method: 'DELETE' }),
     /** The text-to-speech providers with voices that are ready, for the settings. */
     voices: () => request<VoiceProvider[]>('voice/voices'),
     /** A sentence in the voice the user chose for the language, as a WAV file. */

@@ -633,6 +633,7 @@ async fn refuses_others_and_bad_calls() {
         ("POST", "cancel", None),
         ("POST", "turn", None),
         ("POST", "actions/1/cancel", Some(json!({ "by": "user" }))),
+        ("POST", "calls/1/for-me", Some(json!({ "key": "k" }))),
         ("PUT", "draft", Some(json!({ "text": "x" }))),
         ("POST", "send", choice()),
     ] {
@@ -664,7 +665,10 @@ async fn refuses_others_and_bad_calls() {
     let browser = json!({ "hu": null, "en": null });
     assert_eq!(
         get(1).await,
-        json!({ "language": null, "audio_notice_seen": false, "speak": false, "voices": browser })
+        json!({
+            "language": null, "audio_notice_seen": false, "speak": false, "voices": browser,
+            "own_voice": false,
+        })
     );
     for change in [
         json!({ "audio_notice_seen": true }),
@@ -676,7 +680,10 @@ async fn refuses_others_and_bad_calls() {
     }
     assert_eq!(
         get(1).await,
-        json!({ "language": "hu", "audio_notice_seen": true, "speak": true, "voices": browser })
+        json!({
+            "language": "hu", "audio_notice_seen": true, "speak": true, "voices": browser,
+            "own_voice": false,
+        })
     );
     assert_eq!(get(2).await["language"], Value::Null);
     let bad = json!({ "language": "xx" });
@@ -995,6 +1002,7 @@ async fn splits_off_the_agenda() {
     let mut call = Call {
         id: 1,
         purpose: Purpose::Reply,
+        doubted: Vec::new(),
         through: 1,
         text: String::new(),
         task: tokio::spawn(async {}).abort_handle(),
@@ -1237,4 +1245,137 @@ async fn names_the_language_last() {
     assert_eq!(guess_language("Jó, küldd el."), Some("hu"));
     assert_eq!(guess_language("Bővebben?"), Some("hu"));
     assert_eq!(guess_language("Und was will er in der Datei?"), None);
+}
+
+async fn for_me(agent: &Agent, id: i64, call: i64, key: &str) -> StatusCode {
+    post(agent, id, &format!("calls/{call}/for-me"), Some(json!({ "key": key }))).await.0
+}
+
+/// The answer that took what was said last as not for it.
+fn not_for_me(events: &[Event]) -> &Event {
+    events.iter().rfind(|event| !event.not_for_me().is_empty()).expect("nothing was left out")
+}
+
+/// Words to somebody else get no answer, and are in no draft and no later call; those said before stay.
+#[tokio::test]
+async fn words_to_others_are_left_out() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    say(&agent, id, "say one¶===¶now: one").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    let before = draft(&agent, id).await;
+
+    say(&agent, id, "tea, honey?").await;
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    let left_out = not_for_me(&events);
+    let phrase = events.iter().rfind(|event| event.kind == "heard").unwrap().id;
+    assert_eq!((left_out.text(), left_out.not_for_me()), ("", vec![phrase]));
+    assert_eq!(draft(&agent, id).await, before, "what the draft call wrote from them is dropped");
+    let conversation = Conversation::load(&agent.db, id).await.unwrap();
+    assert_eq!(conversation.agenda.len(), 1, "the agenda stays");
+    let count = events.len();
+    end_turn(&agent, id).await;
+    assert_eq!(settled(&agent, id).await.len(), count, "nothing is left to answer");
+
+    say(&agent, id, "say two").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    for purpose in [Purpose::Reply, Purpose::Draft] {
+        let sent = request(&agent, id, purpose).await;
+        assert!(!sent.messages.iter().any(|message| message.text().contains("honey")));
+    }
+    assert!(!draft(&agent, id).await.contains("honey"));
+
+    // The thread's pages have what the line in it needs.
+    let path = format!("/sessions/{id}/voice/thread?before={}", left_out.id + 1);
+    let (_, page) = agent.call("GET", &path, Some(1), None).await;
+    assert_eq!(page["events"].as_array().unwrap().last().unwrap()["not_for_me"], json!([phrase]));
+}
+
+/// The user says that they were for it: then they're answered and drafted, without a doubt.
+#[tokio::test]
+async fn words_that_were_for_it_after_all() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    say(&agent, id, "the honey").await;
+    say(&agent, id, "import").await;
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    let call = not_for_me(&events).call_id.unwrap();
+    assert_eq!(for_me(&agent, id, call, "f1").await, StatusCode::NO_CONTENT);
+    assert_eq!(for_me(&agent, id, call, "f2").await, StatusCode::NO_CONTENT, "kept once");
+    assert_eq!(for_me(&agent, id, call + 1, "f3").await, StatusCode::NOT_FOUND);
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    assert_eq!(kinds(&events).iter().filter(|kind| **kind == "for_me").count(), 1);
+    assert_eq!(finished(&events, Purpose::Reply), "yes, dear");
+    assert_eq!(draft(&agent, id).await, "Do: the honey import");
+    let said = request(&agent, id, Purpose::Reply).await.messages;
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].text(), "the honey import");
+
+    // The next words may be for others again.
+    say(&agent, id, "more honey?").await;
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    assert_eq!(not_for_me(&events).not_for_me().len(), 1);
+    assert_eq!(draft(&agent, id).await, "Do: the honey import");
+}
+
+/// What was said before the words to somebody else, and wasn't answered as those cut it off, still is.
+#[tokio::test]
+async fn an_answer_cut_off_by_words_to_others_is_made_again() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    say(&agent, id, "hang").await;
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    say(&agent, id, "not now, honey").await;
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    assert_eq!(not_for_me(&events).not_for_me().len(), 1, "only the last words are left out");
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    assert_eq!(request(&agent, id, Purpose::Reply).await.messages[0].text(), "hang");
+    let drafting = request(&agent, id, Purpose::Draft).await.messages[0].text();
+    assert!(drafting.contains("User: hang") && !drafting.contains("honey"), "{drafting}");
+}
+
+/// The words for no answer are never shown, also not while they come.
+#[test]
+fn hides_that_it_isnt_for_it() {
+    for (text, whole, expected) in [
+        ("", false, true),
+        ("[not", false, true),
+        ("[not", true, false),
+        (" [Not for me]", true, true),
+        ("[not for me]\n===\nnow: x", true, true),
+        ("[note]", false, false),
+        ("Not for me to say.", false, false),
+    ] {
+        assert_eq!(is_not_for_me(text, whole), expected, "{text:?}");
+    }
+}
+
+/// An answer that went on after it was cut off, as the words weren't for it, was read to its end.
+#[test]
+fn an_answer_that_went_on_isnt_cut_off() {
+    let event = |id: i64, kind: &str, data: Value, call: Option<i64>| Event {
+        id,
+        kind: kind.into(),
+        data: Data(data),
+        call_id: call,
+        created_at: String::new(),
+    };
+    let mut events = vec![
+        event(5, "speaking_started", json!({}), Some(1)),
+        event(6, "speaking_ended", json!({ "speaking": 5, "text": "One.", "by": "speech" }), None),
+    ];
+    let cuts = |events: &[Event]| cut_off(&events.iter().collect::<Vec<_>>()).get(&1).map(|cut| cut.to_string());
+    assert_eq!(cuts(&events).as_deref(), Some("One."));
+    events.push(event(7, "speaking_started", json!({}), Some(1)));
+    events.push(event(8, "speaking_ended", json!({ "speaking": 7, "text": "One. Two." }), None));
+    assert_eq!(cuts(&events), None);
 }

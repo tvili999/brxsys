@@ -298,6 +298,32 @@
   min-height: 32px;
 }
 
+/* What was said to somebody else. */
+.voice-ignored {
+  display: flex;
+  gap: 6px;
+  align-self: flex-end;
+  max-width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--bx-text-2);
+  font: inherit;
+  font-size: var(--bx-text-tiny);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.voice-ignored > span[dir] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.75;
+}
+
+.voice-ignored:hover {
+  color: var(--bx-text);
+}
+
 .voice-sent::before,
 .voice-sent::after {
   flex: 1;

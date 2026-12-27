@@ -30,6 +30,9 @@ export type Problem =
  * last one of its stretch of speech: without a pause, a long one is cut. */
 export type PhraseTimes = { start: number; end: number; took: number; last: boolean }
 
+/** Speech that wasn't the user's; `score` is from 0 to 1, or null where it wasn't looked at. */
+export type Ignored = { start: number; end: number; score: number | null }
+
 export type RecognizerEvents = {
   /** What's being said, as understood so far: it may still change. Empty once it's final. */
   onInterim: (text: string) => void
@@ -48,6 +51,10 @@ export type RecognizerEvents = {
   onSound: (sound: Int16Array) => void
   /** Whether it hears the user now. */
   onListening: (listening: boolean) => void
+  /** Whether it tells the user's voice from others: then all of the above is only about theirs. */
+  onOneVoice: (oneVoice: boolean) => void
+  /** Another voice was heard, from when to when, and how much it was like the user's. */
+  onIgnored: (ignored: Ignored) => void
   /** It stopped by itself, and stays stopped until it's started again. */
   onProblem: (problem: Problem, message?: string) => void
 }
@@ -59,6 +66,10 @@ export interface Recognizer {
   start: (language: Language) => void
   /** Whether the page speaks from time to time, while it listens. */
   speakOver: (speaks: boolean) => void
+  /** Listens to everyone, also when it could listen to the user alone. */
+  hearEveryone: (everyone: boolean) => void
+  /** A short answer is likely in the next so many ms. */
+  expect: (ms: number) => void
   /** Stops, and resolves once the last phrase has come. */
   stop: () => Promise<void>
   /** Stops at once, for a page that goes away: what's understood of the last phrase comes before it
@@ -150,6 +161,10 @@ export class BrowserRecognizer implements Recognizer {
     // It goes on with the page's microphone, or without it, but doesn't cut a word in two for that.
     if (this.current && !this.interim && this.canGiveTrack() !== (this.microphone !== null)) this.current.stop()
   }
+
+  /** It records by itself, and can't tell voices apart. */
+  hearEveryone = () => {}
+  expect = () => {}
 
   private canGiveTrack = () => this.speaks && !this.noTrack && this.takesTrack !== false && !isAndroid()
 

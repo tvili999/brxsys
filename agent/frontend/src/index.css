@@ -31,6 +31,45 @@
   margin-top: 0;
 }
 
+.settings-voice {
+  display: grid;
+  gap: 12px;
+  max-width: 560px;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--bx-line);
+}
+
+.settings-voice p {
+  color: var(--bx-text-2);
+}
+
+.settings-voice blockquote {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--bx-radius-control);
+  background: var(--bx-surface-2);
+  font-size: var(--bx-text-lead);
+  line-height: 1.6;
+}
+
+.settings-voice progress,
+.settings-voice audio {
+  width: 100%;
+  accent-color: var(--bx-accent);
+}
+
+.settings-voice .settings-banner {
+  margin-top: 0;
+}
+
+.settings-voice-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .settings-sounds {
   display: flex;
   flex-direction: column;

@@ -447,7 +447,8 @@ pub(crate) mod tests {
     /// `ui_create` with that JSON (the package `showy` has UIs, `mute` doesn't list its own);
     /// summarizing `which model`, it says the model it is. Writing the draft of a voice conversation
     /// (see `voice.rs`), it lists the phrases, or fails after the phrase `fail` and never finishes
-    /// after `hang`. Its file store has two files, [`DOCX`] and [`PNG`].
+    /// after `hang`. In a voice conversation, words with `honey` in them aren't for it, unless it's not
+    /// told that there may be such. Its file store has two files, [`DOCX`] and [`PNG`].
     /// The speech-to-text provider `hears` says how much audio it got (see [`fake_listen`]); `deaf`
     /// doesn't answer. The text-to-speech provider `speaks` answers with who says what, but for its
     /// voice `gone`; `mute` doesn't answer.
@@ -534,6 +535,9 @@ pub(crate) mod tests {
                     Json(json!({ "name": "Hears", "models": [{
                         "id": "counts", "name": "Counts", "languages": ["en", "hu"],
                         "interim": false,
+                    }, {
+                        "id": "knows", "name": "Knows", "languages": ["en", "hu"],
+                        "interim": false, "one_voice": true,
                     }] }))
                 }),
             )
@@ -745,6 +749,12 @@ pub(crate) mod tests {
                                     reason: StopReason::ToolUse,
                                 },
                             ]
+                        }
+                        _ if last.contains("honey") && !summarizing => {
+                            let doubts = request.system.as_deref().is_some_and(|system| {
+                                system.contains("your whole answer is only [not for me]")
+                            });
+                            end(if doubts { "[Not for me]" } else { "yes, dear" }.into())
                         }
                         _ if last.starts_with("say ") && !summarizing => {
                             // Another line after each `¶`.
@@ -962,7 +972,12 @@ pub(crate) mod tests {
                 let _ = socket.send(Message::text(error.to_string())).await;
                 return;
             }
-            let _ = socket.send(Message::text(r#"{"type":"ready"}"#)).await;
+            let mut ready = json!({ "type": "ready" });
+            if let Some(voice) = start["voice"].as_str() {
+                ready["one_voice"] = json!(true);
+                ready["sample"] = json!(voice.len());
+            }
+            let _ = socket.send(Message::text(ready.to_string())).await;
             if model == "breaks" {
                 return;
             }
@@ -978,6 +993,7 @@ pub(crate) mod tests {
                         let language = start["language"].as_str().unwrap();
                         format!("{} bytes for {model} in {language}", audio.len())
                     }
+                    Message::Text(text) if text.contains("expect") => "expects".into(),
                     _ => "the last".into(),
                 };
                 let last = text == "the last";
