@@ -440,3 +440,19 @@ async fn serves_the_scripts_as_the_skill_files_and_one_archive() {
         assert_eq!(mode & 0o111, 0o111, "{name} isn't executable");
     }
 }
+
+/// The pace of the `web` script (which pages count as one site, and how long it waits), tested in
+/// Python with a fake page and clock.
+#[test]
+fn web_keeps_a_persons_pace() {
+    let out = std::process::Command::new("python3")
+        .arg("-B")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/web_pace.py"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
