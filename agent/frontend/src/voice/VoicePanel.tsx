@@ -1,13 +1,13 @@
 import { Banner, Button, Checkbox, IconButton, cx } from '@brxsys/ui-kit'
-import { ArrowLeft, Bug, Mic, MicOff, Send, Volume2, VolumeX, X } from '@brxsys/ui-kit/icons'
+import { ArrowLeft, Bug, Check, ChevronDown, ChevronRight, Mic, MicOff, Send, Volume2, VolumeX, X } from '@brxsys/ui-kit/icons'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { api, type ModelChoice, type Provider, type VoicePurpose } from '../api'
+import { api, type ModelChoice, type Provider, type VoicePurpose, type VoiceTopic } from '../api'
 import { VoiceConversation, type Sent } from './conversation'
 import { Debug } from './Debug'
 import { knowsAll } from './provider'
 import type { Language, Problem } from './recognition'
 import { LANGUAGE_NAMES } from './sentences'
-import { splitReply } from './state'
+import { agendaLabel, splitReply } from './state'
 import './voice.css'
 
 const LANGUAGES: readonly { code: Language; short: string; name: string }[] = [
@@ -259,6 +259,7 @@ function Talk({
           onChange={(event) => conversation.edit(event.target.value)}
         />
 
+        {state.agenda.length > 0 && <Agenda topics={state.agenda} />}
         <div className="voice-reply" aria-live="polite">
           {reply.text && <p dir="auto">{reply.text}</p>}
           {reply.questions.length > 0 && (
@@ -382,6 +383,32 @@ function Talk({
         )}
       </footer>
     </>
+  )
+}
+
+const TOPIC_STATES: Record<VoiceTopic['state'], string> = { now: 'now', next: 'to come', done: 'done' }
+
+/** The topic that's on; a click shows them all. */
+function Agenda({ topics }: { topics: readonly VoiceTopic[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="voice-agenda">
+      <button type="button" className="voice-agenda-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span dir="auto">{agendaLabel(topics)}</span>
+        {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+      </button>
+      {open && (
+        <ol aria-label="Topics">
+          {topics.map(({ state, text }, index) => (
+            <li key={index} className={`voice-topic--${state}`} aria-current={state === 'now' || undefined}>
+              <span className="voice-topic-mark">{state === 'done' ? <Check aria-hidden /> : null}</span>
+              <span dir="auto">{text}</span>
+              <span className="bx-visually-hidden">, {TOPIC_STATES[state]}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
   )
 }
 

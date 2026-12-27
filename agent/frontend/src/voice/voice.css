@@ -112,6 +112,84 @@
   color: var(--bx-text-2);
 }
 
+.voice-agenda {
+  margin-bottom: 10px;
+  font-size: var(--bx-text-small);
+}
+
+.voice-agenda-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 8px 3px 12px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.voice-agenda-toggle .lucide {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.voice-agenda ol {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.voice-agenda li {
+  display: flex;
+  gap: 8px;
+  line-height: 20px;
+}
+
+.voice-topic-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 20px;
+}
+
+.voice-topic-mark .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.voice-topic-mark:empty::before {
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--bx-text-3);
+  border-radius: 50%;
+  content: '';
+}
+
+.voice-topic--now {
+  font-weight: 600;
+}
+
+.voice-topic--now .voice-topic-mark::before {
+  border-color: var(--bx-accent);
+  background: var(--bx-accent);
+}
+
+.voice-topic--done {
+  color: var(--bx-text-2);
+}
+
 .voice-reply {
   font-size: var(--bx-text-lead);
   line-height: 23px;
@@ -273,5 +351,10 @@
   .voice-language {
     min-width: 44px;
     height: 36px;
+  }
+
+  .voice-agenda-toggle {
+    min-height: 36px;
+    border-radius: 18px;
   }
 }

@@ -57,7 +57,7 @@ const DEFAULT_MODEL_DESCRIPTION =
   'The model new sessions start with, for everyone. You can still pick another one in a session. With no default, a new session starts with the model you used last.'
 
 const VOICE_MODEL_DESCRIPTION =
-  "The model that answers in the voice panel and writes the draft, for everyone. A fast one suits it best. With none chosen, it's the small model of the session's provider, at its lowest effort."
+  "The model that answers in the voice panel and writes the draft, for everyone. A mid-size one such as Sonnet suits it best: small ones forget more, and aren't always faster. With none chosen, it's the small model of the session's provider, at its lowest effort."
 
 const SPEECH_DESCRIPTION =
   "What turns speech into text in the voice panel, for everyone. The browser usually sends the audio to its vendor, such as Google, Microsoft or Apple. A provider's model gets it instead when you choose one here, and nothing else does while that isn't there."

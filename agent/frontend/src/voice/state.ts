@@ -1,4 +1,4 @@
-import type { VoiceEvent, VoicePurpose } from '../api'
+import type { VoiceEvent, VoicePurpose, VoiceTopic } from '../api'
 
 /** A call that runs: its text so far, and the last phrase it read (by its event). */
 type Running = { id: number; text: string; through: number }
@@ -12,6 +12,8 @@ export type VoiceState = {
   /** The draft, the event that set it (null when there's none), and the last phrase it has. */
   draft: { id: number | null; text: string; through: number }
   reply: { text: string; through: number }
+  /** What there is to talk about, as the last answer left it. */
+  agenda: VoiceTopic[]
   calls: Partial<Record<VoicePurpose, Running>>
   /** Why the last call for each purpose failed, until the next one starts. */
   errors: Partial<Record<VoicePurpose, { message: string; through: number }>>
@@ -27,6 +29,7 @@ export const EMPTY: VoiceState = {
   heard: [],
   draft: { id: null, text: '', through: 0 },
   reply: { text: '', through: 0 },
+  agenda: [],
   calls: {},
   errors: {},
   action: null,
@@ -61,9 +64,15 @@ export function addEvent(state: VoiceState, event: VoiceEvent): VoiceState {
       const through = state.calls[purpose]?.through ?? 0
       const calls = without(state.calls, purpose)
       return purpose === 'draft'
-        ? { ...next, calls, draft: { id: event.id, text, through } }
-        : // One that only sends the draft says nothing: the last answer stays.
-          { ...next, calls, reply: { text: text || state.reply.text, through } }
+        ? // One that found nothing to write leaves the draft.
+          { ...next, calls, draft: { id: event.id, text: text || state.draft.text, through } }
+        : {
+            ...next,
+            calls,
+            // One that only sends the draft says nothing: the last answer stays.
+            reply: { text: text || state.reply.text, through },
+            agenda: event.agenda ?? state.agenda,
+          }
     }
     case 'call_cancelled':
       return { ...next, calls: without(state.calls, event.purpose) }
@@ -97,6 +106,7 @@ export function addEvent(state: VoiceState, event: VoiceEvent): VoiceState {
         heard: state.heard.filter(({ id }) => id > event.through),
         draft: { id: null, text: '', through: event.through },
         reply: { text: '', through: event.through },
+        agenda: event.agenda ?? [],
       }
     default:
       return next
@@ -123,6 +133,14 @@ export function isDue(state: VoiceState): boolean {
     (purpose) =>
       state[purpose].through < last && !state.calls[purpose] && !(state.errors[purpose] && state.errors[purpose].through >= last),
   )
+}
+
+/** The agenda in a few words: the topic that's on and where it is, or how many are done. */
+export function agendaLabel(agenda: readonly VoiceTopic[]): string {
+  const now = agenda.findIndex(({ state }) => state === 'now')
+  if (now < 0) return `${agenda.filter(({ state }) => state === 'done').length} of ${agenda.length} topics done`
+  const { text } = agenda[now]
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)} · ${now + 1} of ${agenda.length}`
 }
 
 /** A reply's text, and the questions it lists (the lines that start with `- `). */
