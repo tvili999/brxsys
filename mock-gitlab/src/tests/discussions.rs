@@ -32,7 +32,7 @@ async fn discussions_come_in_pages() {
     let page = client.get(path, "mock-anna-read").await;
     assert_eq!(page.header("x-total"), "130");
     assert_eq!(page.json.as_array().unwrap().len(), 30);
-    assert_eq!(page.json[0]["notes"][0]["type"], "DiscussionNote");
+    assert_eq!(page.json[0]["notes"][0]["type"], "DiffNote");
 }
 
 #[tokio::test]
