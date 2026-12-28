@@ -1,8 +1,13 @@
 //! The sample data the mock starts with. All of it is made up.
 
+mod files;
+
 use chrono::{Duration, Utc};
 
-use crate::model::{DiffRefs, Gitlab, MergeRequest, Project, Time, Token, User, Version, sha};
+use crate::{
+    diff::File,
+    model::{DiffRefs, Gitlab, MergeRequest, Project, Time, Token, User, Version, sha},
+};
 
 const ANNA: u64 = 11;
 const BEN: u64 = 12;
@@ -66,30 +71,56 @@ fn merge_requests() -> Vec<MergeRequest> {
     vec![
         MergeRequest {
             description: "The basket says when the order arrives.\n\n- [x] Weekends are skipped",
-            ..shop(1, ANNA, "Show the delivery date in the basket", 2)
+            ..shop(
+                1,
+                ANNA,
+                "Show the delivery date in the basket",
+                vec![vec![]],
+            )
         },
-        shop(2, BEN, "Prepare the new checkout", 1),
-        shop(3, BEN, "Move the catalog to the new format", 1),
+        shop(2, BEN, "Prepare the new checkout", vec![vec![]]),
+        shop(3, BEN, "Move the catalog to the new format", vec![vec![]]),
         MergeRequest {
             state: "merged",
-            ..shop(4, ANNA, "Remove the old banner", 1)
+            ..shop(4, ANNA, "Remove the old banner", vec![files::banner()])
         },
         MergeRequest {
             draft: true,
-            ..merge_request(5, 102, 1, BEN, "Draft: Limit the size of uploads", 1)
+            ..merge_request(
+                5,
+                102,
+                1,
+                BEN,
+                "Draft: Limit the size of uploads",
+                vec![files::uploads()],
+            )
         },
-        merge_request(6, 103, 1, ANNA, "Describe <code> & \"quotes\"", 1),
+        merge_request(
+            6,
+            103,
+            1,
+            ANNA,
+            "Describe <code> & \"quotes\"",
+            vec![vec![]],
+        ),
     ]
 }
 
+/// `versions` are the files of each, oldest first.
 fn merge_request(
     id: u64,
     project: u64,
     iid: u64,
     author: u64,
     title: &'static str,
-    versions: usize,
+    versions: Vec<Vec<File>>,
 ) -> MergeRequest {
+    let version = |(at, files)| Version {
+        id: id * 100 + at as u64,
+        refs: refs(id, at),
+        created_at: days_ago(5 - at as i64),
+        files,
+    };
     MergeRequest {
         id,
         iid,
@@ -102,9 +133,7 @@ fn merge_request(
         source_branch: format!("feature-{iid}"),
         created_at: days_ago(5),
         updated_at: days_ago(1),
-        versions: (1..=versions)
-            .map(|at| Version { refs: refs(id, at) })
-            .collect(),
+        versions: (1..).zip(versions).map(version).collect(),
     }
 }
 

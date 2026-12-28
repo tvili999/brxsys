@@ -9,6 +9,7 @@ use crate::{
     error::{ApiError, ApiResult},
     merge_requests,
     model::time,
+    versions,
 };
 
 pub fn router(mock: Shared) -> Router<Shared> {
@@ -17,6 +18,7 @@ pub fn router(mock: Shared) -> Router<Shared> {
         .route("/user", get(user))
         .route("/personal_access_tokens/self", get(own_token))
         .merge(merge_requests::router())
+        .merge(versions::router())
         .fallback(async || ApiError::no_route())
         .method_not_allowed_fallback(async || ApiError::method_not_allowed())
         .with_state(mock)

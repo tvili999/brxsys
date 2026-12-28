@@ -5,6 +5,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
+use crate::diff::File;
+
 pub type Time = DateTime<Utc>;
 
 /// A time as GitLab writes it.
@@ -67,7 +69,10 @@ pub struct MergeRequest {
 
 /// What the merge request was after a push.
 pub struct Version {
+    pub id: u64,
     pub refs: DiffRefs,
+    pub created_at: Time,
+    pub files: Vec<File>,
 }
 
 /// The commits a diff is between: `base` is where the branch started, `start` where the target

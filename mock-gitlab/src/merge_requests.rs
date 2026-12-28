@@ -135,6 +135,7 @@ fn merge_request_json(
             "full": format!("{}!{iid}", project.path),
         },
         "web_url": format!("{url}/{}/-/merge_requests/{iid}", project.path),
+        "changes_count": merge_request.latest().files.len().to_string(),
         "diff_refs": refs,
         "head_pipeline": null,
         "subscribed": user == Some(merge_request.author),

@@ -42,7 +42,7 @@ A token is taken from the `PRIVATE-TOKEN` header, from `Authorization: Bearer`, 
 
 | Project | Who sees it | Merge requests |
 |---|---|---|
-| `example/platform/web/shop` (101) | anna (maintainer), ben (developer) | `!1` to `!4`. `!4` is merged. |
+| `example/platform/web/shop` (101) | anna (maintainer), ben (developer) | `!2` is empty. `!4` is merged. |
 | `example/platform/api` (102) | ben | `!1` is a draft |
 | `example/handbook` (103) | Everyone, also without a token | `!1` |
 
@@ -56,3 +56,4 @@ exists, and the rest is a 404.
 | `GET /version`, `GET /user` | |
 | `GET /personal_access_tokens/self` | The token of the request: its scopes and when it expires |
 | `GET /projects/:id/merge_requests/:iid` | |
+| `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |

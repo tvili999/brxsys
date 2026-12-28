@@ -5,12 +5,14 @@
 
 mod api;
 mod auth;
+mod diff;
 mod error;
 mod merge_requests;
 mod model;
 mod sample;
 #[cfg(test)]
 mod tests;
+mod versions;
 
 use std::{
     env,
