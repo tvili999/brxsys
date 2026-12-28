@@ -48,3 +48,7 @@ export function table(head, rows) {
     ),
   )
 }
+
+export function time(at) {
+  return new Date(at).toLocaleString()
+}

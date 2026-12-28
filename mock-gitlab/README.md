@@ -25,8 +25,9 @@ curl -H 'PRIVATE-TOKEN: mock-anna' http://localhost:8929/api/v4/user
 
 ## The page
 
-http://localhost:8929 shows the merge requests and the users with their tokens, and brings
-the sample data back. It follows what clients do by itself.
+http://localhost:8929 shows the merge requests with their discussions at their lines, in each version,
+and the users with their tokens. New versions are pushed there, and the sample data brought back. It follows what clients do by
+itself, and the `web_url`s in the API's answers lead to it.
 
 ## Users and tokens
 

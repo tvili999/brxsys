@@ -2,16 +2,21 @@
 
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{Path, Query, State},
     http::{HeaderName, StatusCode, Uri, header},
     response::{Html, IntoResponse, Redirect, Response},
     routing::get,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
     Shared,
-    model::{Gitlab, MergeRequest, Token},
+    diff::{self, Content, File, Kind, Line},
+    discussions::discussion_json,
+    error::{ApiError, ApiResult},
+    merge_requests::{PATH, locate},
+    model::{Gitlab, MergeRequest, Token, Version, time},
 };
 
 /// The page shows what others sent, so nothing but its own script may run.
@@ -26,13 +31,19 @@ pub fn router() -> Router<Shared> {
         .route("/", get(page))
         .route("/page.js", script(include_str!("page/page.js")))
         .route("/dom.js", script(include_str!("page/dom.js")))
+        .route(
+            "/merge-request.js",
+            script(include_str!("page/merge-request.js")),
+        )
         .route("/page.css", text("text/css", include_str!("page/page.css")))
         .fallback(other)
 }
 
 /// Read by the page, under `/mock`.
 pub fn api() -> Router<Shared> {
-    Router::new().route("/state", get(state))
+    Router::new()
+        .route("/state", get(state))
+        .route(PATH, get(merge_request))
 }
 
 pub async fn page(State(mock): State<Shared>) -> impl IntoResponse {
@@ -41,12 +52,17 @@ pub async fn page(State(mock): State<Shared>) -> impl IntoResponse {
     ([(policy, POLICY)], Html(html))
 }
 
-/// GitLab's address for making a token leads to the page, which lists them.
+/// The addresses in the API's answers lead to the page.
 async fn other(State(mock): State<Shared>, uri: Uri) -> Response {
     let base = &mock.url.path;
     let path = uri.path().trim_matches('/');
     if path == "-/user_settings/personal_access_tokens" {
         return Redirect::to(&format!("{base}/#/users")).into_response();
+    }
+    if let Some((project, rest)) = path.split_once("/-/merge_requests/") {
+        let iid = rest.split('/').next().unwrap_or_default();
+        let project = project.replace('/', "%2F");
+        return Redirect::to(&format!("{base}/#/mr/{project}/{iid}")).into_response();
     }
     (StatusCode::NOT_FOUND, "The mock GitLab has no such page.\n").into_response()
 }
@@ -108,4 +124,95 @@ fn summary_json(gitlab: &Gitlab, merge_request: &MergeRequest) -> Value {
         "threads": threads.clone().count(),
         "open_threads": threads.filter(|it| !it.resolved()).count(),
     })
+}
+
+#[derive(Deserialize)]
+struct Shown {
+    /// A version's id, or the newest one.
+    version: Option<u64>,
+}
+
+async fn merge_request(
+    State(mock): State<Shared>,
+    Path((project, iid)): Path<(String, String)>,
+    Query(shown): Query<Shown>,
+) -> ApiResult<Json<Value>> {
+    let gitlab = mock.gitlab();
+    let merge_request = &gitlab.merge_requests[locate(&gitlab, &project, &iid, |_| true)?];
+    let mut versions = merge_request.versions.iter();
+    let version = match shown.version {
+        None => merge_request.latest(),
+        Some(id) => versions
+            .find(|version| version.id == id)
+            .ok_or_else(ApiError::no_record)?,
+    };
+    let discussions = merge_request.discussions.iter().map(|discussion| {
+        let mut body = discussion_json(&gitlab, merge_request, discussion, &mock.url.base);
+        let position = discussion.notes[0].position.as_ref();
+        let mut versions = merge_request.versions.iter();
+        let on = position.and_then(|it| versions.find(|version| version.refs == it.refs));
+        body["version_id"] = json!(on.map(|version| version.id));
+        body
+    });
+    let mut body = summary_json(&gitlab, merge_request);
+    body["project"] = gitlab.project(merge_request.project).path.into();
+    body["description"] = merge_request.description.into();
+    body["shown_version"] = version.id.into();
+    body["all_versions"] = merge_request.versions.iter().map(version_json).collect();
+    body["discussions"] = discussions.collect();
+    let files = version.files.iter();
+    body["changes"] = files
+        .map(|file| file_json(merge_request, version, file))
+        .collect();
+    Ok(Json(body))
+}
+
+fn version_json(version: &Version) -> Value {
+    json!({
+        "id": version.id,
+        "head": version.refs.head,
+        "created_at": time(version.created_at),
+    })
+}
+
+/// A file with the lines to show: its diff, and where there are comments.
+fn file_json(merge_request: &MergeRequest, version: &Version, file: &File) -> Value {
+    let discussions = merge_request.discussions.iter();
+    let commented: Vec<usize> = discussions
+        .filter_map(|discussion| discussion.notes[0].position.as_ref())
+        .filter(|position| position.refs == version.refs)
+        .flat_map(|position| position.lines_in(file))
+        .collect();
+    let in_diff = file.content == Content::Text;
+    let hunks = diff::hunks_with(&file.lines, |at| {
+        commented.contains(&at) || (in_diff && file.lines[at].kind != Kind::Unchanged)
+    });
+    let hunks = hunks.into_iter().map(|hunk| &file.lines[hunk]);
+    json!({
+        "old_path": file.old_path,
+        "new_path": file.new_path,
+        "added": file.old.is_none(),
+        "deleted": file.new.is_none(),
+        "generated": file.generated,
+        "left_out": match file.content {
+            Content::Text => None,
+            Content::Binary => Some("binary"),
+            Content::TooLarge => Some("too_large"),
+            Content::Collapsed => Some("collapsed"),
+        },
+        "hunks": hunks
+            .map(|hunk| json!({
+                "header": diff::hunk_header(hunk),
+                "lines": hunk.iter().map(line_json).collect::<Vec<_>>(),
+            }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn line_json(line: &Line) -> Value {
+    json!([
+        line.old_line(),
+        line.new_line(),
+        line.text.trim_end_matches('\n')
+    ])
 }

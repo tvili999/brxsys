@@ -1,6 +1,7 @@
 // The mock's page. It reads the state again and again, so what a client does shows by itself.
 
 import { h, send, table } from './dom.js'
+import { mergeRequest } from './merge-request.js'
 
 const POLL = 1500
 
@@ -8,6 +9,7 @@ const POLL = 1500
 const views = {
   '': mergeRequests,
   users,
+  mr: mergeRequest,
 }
 
 const main = document.querySelector('main')
@@ -28,7 +30,7 @@ function mergeRequests(state) {
       ['', 'Title', 'By', 'State', 'Files', 'Versions', 'Threads'],
       project.merge_requests.map((it) => [
         `!${it.iid}`,
-        it.title,
+        h('a', { href: `#/mr/${encodeURIComponent(project.path)}/${it.iid}` }, it.title),
         it.author,
         it.state,
         it.files,
@@ -60,14 +62,16 @@ async function refresh() {
   const address = location.hash
   try {
     const state = await send('GET', 'mock/state')
-    const view = address.replace(/^#?\/?/, '')
+    const [view, ...rest] = address.replace(/^#?\/?/, '').split('/').map(decodeURIComponent)
     const now = `${address} ${state.revision}`
     if (now !== shown) {
-      const content = (views[view] ?? mergeRequests)(state)
+      const content = await (views[view] ?? mergeRequests)(state, rest, refresh)
+      // Someone went on meanwhile, and that has its own refresh.
+      if (address !== location.hash) return
       main.replaceChildren(...content)
       shown = now
       for (const link of document.querySelectorAll('nav a')) {
-        const current = link.getAttribute('href') === `#/${view}`
+        const current = link.getAttribute('href') === `#/${view === 'mr' ? '' : view}`
         if (current) link.setAttribute('aria-current', 'page')
         else link.removeAttribute('aria-current')
       }

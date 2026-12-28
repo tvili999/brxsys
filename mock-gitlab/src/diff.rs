@@ -62,11 +62,13 @@ pub fn lines(old: &str, new: &str) -> Vec<Line> {
 
 /// The parts of the file that a diff shows: the changes with the lines around them.
 pub fn hunks(lines: &[Line]) -> Vec<Range<usize>> {
+    hunks_with(lines, |at| lines[at].kind != Kind::Unchanged)
+}
+
+/// The parts with the lines that `shown` picks by their index, and the lines around them.
+pub fn hunks_with(lines: &[Line], shown: impl Fn(usize) -> bool) -> Vec<Range<usize>> {
     let mut hunks: Vec<Range<usize>> = Vec::new();
-    for (at, line) in lines.iter().enumerate() {
-        if line.kind == Kind::Unchanged {
-            continue;
-        }
+    for at in (0..lines.len()).filter(|&at| shown(at)) {
         let from = at.saturating_sub(CONTEXT);
         let to = (at + CONTEXT + 1).min(lines.len());
         match hunks.last_mut() {

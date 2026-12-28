@@ -68,3 +68,85 @@ select {
   text-align: left;
   vertical-align: top;
 }
+.row {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.tag {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 13px;
+  padding: 0 6px;
+}
+.file {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin: 12px 0;
+}
+.file > summary {
+  background: var(--soft);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  padding: 6px 12px;
+}
+.file > p {
+  margin: 8px 12px;
+}
+.diff {
+  border-collapse: collapse;
+  font: 13px/1.5 ui-monospace, monospace;
+  min-width: 100%;
+}
+.diff td {
+  padding: 0 8px;
+  white-space: pre;
+}
+.diff .number {
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+  width: 1%;
+}
+.diff .added {
+  background: var(--added);
+}
+.diff .removed {
+  background: var(--removed);
+}
+.diff .commented .number {
+  box-shadow: inset 3px 0 var(--marked);
+}
+.diff .header {
+  background: var(--soft);
+  color: var(--muted);
+}
+.diff .comments {
+  font: 15px/1.5 system-ui, sans-serif;
+  padding: 0;
+  white-space: normal;
+}
+.discussion {
+  background: Canvas;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--marked);
+  border-radius: 6px;
+  box-sizing: border-box;
+  margin: 8px;
+  max-width: min(760px, 100vw - 64px);
+  padding: 8px 12px;
+}
+.discussion.done {
+  border-left-color: var(--line);
+}
+.note + .note {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

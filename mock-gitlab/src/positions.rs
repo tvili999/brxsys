@@ -94,6 +94,19 @@ impl Position {
         }
     }
 
+    /// The lines of the file that the comment is on, by their indexes.
+    pub fn lines_in(&self, file: &File) -> Vec<usize> {
+        if self.new_path != file.new_path || self.position_type == "file" {
+            return Vec::new();
+        }
+        let last = find_line(file, self.old_line, self.new_line);
+        let range = self.line_range.as_ref().and_then(|range| {
+            let start = find_line(file, range.start.old_line, range.start.new_line)?;
+            Some((start..=last?).collect())
+        });
+        range.unwrap_or_else(|| last.into_iter().collect())
+    }
+
     /// Where the comment is after a push from `from` to `to`, or `None` when its line isn't there
     /// any more.
     pub fn follow(&self, from: &Version, to: &Version) -> Option<Self> {
