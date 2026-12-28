@@ -249,6 +249,12 @@ export type BoardEvent = {
   at: string
 }
 
+/** Events, newest first, and whether the server has older ones. */
+export type EventPage = { events: BoardEvent[]; more: boolean }
+
+/** How many of a task's events are asked for at once. */
+const EVENT_PAGE = 200
+
 /** Calls the backend as the signed-in user; paths are relative to wherever the app is served. */
 async function request<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {}
@@ -337,7 +343,13 @@ export const api = {
   updateSettings: (changes: Partial<AgentLimits>) => patch<Settings>('settings', changes),
 
   events: (boardId: number) => request<BoardEvent[]>(`events?board_id=${boardId}&limit=50`),
-  taskEvents: (taskId: number) => request<BoardEvent[]>(`events?task_id=${taskId}&limit=200`),
+  /** A page of a task's events, newest first: the latest, or those before an event. */
+  taskEvents: async (taskId: number, before?: number): Promise<EventPage> => {
+    const from = before === undefined ? '' : `&before=${before}`
+    // One more than the page has, to know whether there are more.
+    const events = await request<BoardEvent[]>(`events?task_id=${taskId}&limit=${EVENT_PAGE + 1}${from}`)
+    return { events: events.slice(0, EVENT_PAGE), more: events.length > EVENT_PAGE }
+  },
 }
 
 /** The largest file a task takes, as the backend's `MAX_SIZE`: 200 MiB. */
