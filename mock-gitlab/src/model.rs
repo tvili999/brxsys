@@ -23,6 +23,8 @@ pub struct Gitlab {
     pub tokens: Vec<Token>,
     pub projects: Vec<Project>,
     pub merge_requests: Vec<MergeRequest>,
+    /// Goes up with every change, so that the page knows when to read again.
+    pub revision: u64,
     /// The newest id given to anything that was added.
     pub last_id: u64,
 }

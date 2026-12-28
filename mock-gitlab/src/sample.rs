@@ -40,6 +40,7 @@ pub fn gitlab() -> Gitlab {
         tokens: tokens(),
         projects: projects(),
         merge_requests: merge_requests(),
+        revision: 0,
         last_id: 1000,
     };
     discussions::add(&mut gitlab);

@@ -23,6 +23,11 @@ curl -H 'PRIVATE-TOKEN: mock-anna' http://localhost:8929/api/v4/user
 | `EXTERNAL_URL` | `http://localhost:8929` | The address in the links it answers with. With a path (`http://localhost:8929/gitlab`), everything is under that path, as in a GitLab that shares its host. |
 | `LISTEN_ADDR` | `0.0.0.0:8929` | |
 
+## The page
+
+http://localhost:8929 shows the merge requests and the users with their tokens, and brings
+the sample data back. It follows what clients do by itself.
+
 ## Users and tokens
 
 | Token | User | |

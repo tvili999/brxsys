@@ -13,6 +13,8 @@ use crate::{
     error::{ApiError, ApiResult},
     failures::{Active, Failure},
     merge_requests::{self, PATH},
+    model::Gitlab,
+    page,
     push::{self, Push},
     sample,
 };
@@ -24,6 +26,7 @@ pub fn router() -> Router<Shared> {
         .route(&format!("{PATH}/push"), post(push))
         .route("/failures", get(failures).post(fail).delete(work))
         .route("/failures/{id}", delete(work_again))
+        .merge(page::api())
         .fallback(async || ApiError::no_route())
         .method_not_allowed_fallback(async || ApiError::method_not_allowed())
 }
@@ -42,7 +45,13 @@ async fn clear(State(mock): State<Shared>) -> StatusCode {
 
 /// Everything is as it was at the start.
 async fn reset(State(mock): State<Shared>) -> StatusCode {
-    *mock.gitlab() = sample::gitlab();
+    let mut gitlab = mock.gitlab();
+    let revision = gitlab.revision + 1;
+    *gitlab = Gitlab {
+        revision,
+        ..sample::gitlab()
+    };
+    drop(gitlab);
     mock.traffic().reset();
     StatusCode::NO_CONTENT
 }
@@ -99,5 +108,6 @@ async fn push(
     let mut gitlab = mock.gitlab();
     let at = merge_requests::locate(&gitlab, &project, &iid, |_| true)?;
     let version = push::push(&mut gitlab, at, &push)?;
+    gitlab.revision += 1;
     Ok((StatusCode::CREATED, Json(json!({ "version_id": version }))))
 }

@@ -216,7 +216,12 @@ pub async fn middleware(
     } else if let Some(status) = fate.error {
         failures::error(status)
     } else {
-        next.run(Request::from_parts(parts, Body::from(body))).await
+        let writes = !parts.method.is_safe();
+        let response = next.run(Request::from_parts(parts, Body::from(body))).await;
+        if writes && response.status().is_success() {
+            mock.gitlab().revision += 1;
+        }
+        response
     };
     response.headers_mut().extend(headers);
     tokio::time::sleep(Duration::from_secs_f64(fate.delay)).await;

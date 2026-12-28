@@ -12,6 +12,7 @@ mod error;
 mod failures;
 mod merge_requests;
 mod model;
+mod page;
 mod paging;
 mod params;
 mod positions;
@@ -28,7 +29,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use axum::Router;
+use axum::{Router, routing::get};
 use tracing_subscriber::EnvFilter;
 
 use model::Gitlab;
@@ -86,11 +87,15 @@ fn app(mock: Shared) -> Router {
     let router = Router::new()
         .nest("/api/v4", api::router(mock.clone()))
         .nest("/mock", control::router())
-        .with_state(mock);
+        .merge(page::router())
+        .with_state(mock.clone());
     if path.is_empty() {
         router
     } else {
-        Router::new().nest(&path, router)
+        let home = Router::new().route(&format!("{path}/"), get(page::page));
+        Router::new()
+            .nest(&path, router)
+            .merge(home.with_state(mock))
     }
 }
 

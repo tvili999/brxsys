@@ -3,6 +3,7 @@
 mod discussions;
 mod failures;
 mod merge_requests;
+mod page;
 mod positions;
 mod push;
 mod routes;

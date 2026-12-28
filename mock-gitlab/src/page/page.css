@@ -1,0 +1,70 @@
+:root {
+  color-scheme: light dark;
+  --muted: light-dark(#5c6470, #9aa3af);
+  --line: light-dark(#d9dde3, #373d47);
+  --soft: light-dark(#f4f5f7, #20242b);
+  --added: light-dark(#e2f6e6, #15341f);
+  --removed: light-dark(#fde8e8, #42191c);
+  --marked: light-dark(#d9860f, #e8a33d);
+  --bad: light-dark(#b3261e, #ff8a80);
+  font: 15px/1.5 system-ui, sans-serif;
+}
+body {
+  margin: 0 auto;
+  max-width: 1200px;
+  padding: 0 16px 48px;
+}
+header {
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding: 12px 0;
+}
+h1 {
+  font-size: 18px;
+  margin: 0;
+}
+h2 {
+  font-size: 17px;
+  margin: 28px 0 8px;
+  overflow-wrap: anywhere;
+}
+nav {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+nav a[aria-current] {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+button,
+input,
+select {
+  font: inherit;
+  min-height: 32px;
+}
+.muted {
+  color: var(--muted);
+}
+.bad,
+#problem {
+  color: var(--bad);
+}
+.scroll {
+  overflow-x: auto;
+}
+.scroll > table:not(.diff) {
+  border-collapse: collapse;
+  width: 100%;
+}
+.scroll > table:not(.diff) > * > tr > * {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 12px 6px 0;
+  text-align: left;
+  vertical-align: top;
+}
