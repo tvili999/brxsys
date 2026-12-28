@@ -1,5 +1,5 @@
-import { cx } from '@brxsys/ui-kit'
-import { Activity, MessageSquare, Workflow } from '@brxsys/ui-kit/icons'
+import { Button, cx } from '@brxsys/ui-kit'
+import { Activity, ArrowDown, ArrowUp, MessageSquare, Workflow } from '@brxsys/ui-kit/icons'
 import { useId, useRef, type KeyboardEvent } from 'react'
 import { TABS, type Tab } from '../route'
 import { CommentList } from './Comments'
@@ -7,6 +7,7 @@ import { History } from './History'
 import { Runs } from './Runs'
 import { runDot, tabForKey } from './tabs'
 import { historyOf } from './timeline'
+import { useCommentOrder } from './useCommentOrder'
 import { useComments } from './useComments'
 import type { LoadedTask } from './useTask'
 
@@ -28,6 +29,7 @@ export function TaskTabs({ page, me, tab, onTab }: Props) {
   const id = useId()
   const buttons = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({})
   const comments = useComments(page)
+  const [order, toggleOrder] = useCommentOrder()
   const history = historyOf(page.events)
   const dot = runDot(page.runs)
   const counts: Partial<Record<Tab, number>> = { comments: page.task.comments.length, activity: history.length }
@@ -87,10 +89,22 @@ export function TaskTabs({ page, me, tab, onTab }: Props) {
             )
           })}
         </div>
+        {tab === 'comments' && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="task-tabs-order"
+            icon={order === 'oldest' ? <ArrowDown /> : <ArrowUp />}
+            title={order === 'oldest' ? 'Show the newest first' : 'Show the oldest first'}
+            onClick={toggleOrder}
+          >
+            {order === 'oldest' ? 'Oldest first' : 'Newest first'}
+          </Button>
+        )}
       </div>
       {/* Stays while it's hidden, so what's being written in it, or uploaded, isn't lost. */}
       <div {...panel('comments')}>
-        <CommentList page={page} comments={comments} me={me} />
+        <CommentList page={page} comments={comments} me={me} order={order} />
       </div>
       <div {...panel('activity')}>{tab === 'activity' && <History events={history} />}</div>
       <div {...panel('execution')}>{tab === 'execution' && <Runs runs={page.runs} onStop={(run) => void page.stopRun(run)} />}</div>

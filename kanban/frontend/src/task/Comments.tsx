@@ -3,29 +3,29 @@ import { Pencil, Trash2 } from '@brxsys/ui-kit/icons'
 import type { Comment } from '../api'
 import { Markdown } from '../Markdown'
 import { MarkdownEditor } from '../MarkdownEditor'
-import { orderComments } from './timeline'
+import { orderComments, type CommentOrder } from './timeline'
 import type { Comments } from './useComments'
 import type { LoadedTask } from './useTask'
 
 type Props = { page: LoadedTask; comments: Comments }
 
-/** The conversation, with the box for a new comment under it. */
-export function CommentList({ page, comments, me }: Props & { me: string | null }) {
-  const items = orderComments(page.task.comments)
-  return (
-    <>
-      {items.length ? (
-        <ol className="timeline">
-          {items.map((comment) => (
-            <CommentItem key={comment.id} comment={comment} page={page} comments={comments} mine={comment.author === me} />
-          ))}
-        </ol>
-      ) : (
-        <p className="muted">No comments yet.</p>
-      )}
-      <NewComment page={page} comments={comments} />
-    </>
+/** The conversation, with the box for a new comment at its newest end. */
+export function CommentList({ page, comments, me, order }: Props & { me: string | null; order: CommentOrder }) {
+  const items = orderComments(page.task.comments, order)
+  const list = items.length ? (
+    <ol key="list" className="timeline">
+      {items.map((comment) => (
+        <CommentItem key={comment.id} comment={comment} page={page} comments={comments} mine={comment.author === me} />
+      ))}
+    </ol>
+  ) : (
+    <p key="list" className="muted">
+      No comments yet.
+    </p>
   )
+  // Keyed, so switching the order moves the box with what's in it rather than making a new one.
+  const box = <NewComment key="new" page={page} comments={comments} />
+  return <>{order === 'newest' ? [box, list] : [list, box]}</>
 }
 
 /** A comment, or its editor. Its author can change and delete it. */

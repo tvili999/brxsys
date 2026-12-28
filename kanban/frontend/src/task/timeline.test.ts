@@ -27,8 +27,9 @@ const comments = [comment(1, 2), comment(2, 4), comment(3, 4)]
 const events = [event(9, 5), event(8, 4, 'comment.created'), event(7, 3), event(1, 1, 'task.created')]
 const ids = (items: { id: number }[]) => items.map((item) => item.id)
 
-it('orders comments from the oldest', () => {
-  expect(ids(orderComments(comments))).toEqual([1, 2, 3])
+it('orders comments from the oldest or the newest', () => {
+  expect(ids(orderComments(comments, 'oldest'))).toEqual([1, 2, 3])
+  expect(ids(orderComments(comments, 'newest'))).toEqual([3, 2, 1])
 })
 
 it('lists the history oldest first, without the events of comments', () => {
@@ -37,7 +38,7 @@ it('lists the history oldest first, without the events of comments', () => {
 
 it('keeps the lists it was given as they are', () => {
   const [givenComments, givenEvents] = [[...comments], [...events]]
-  orderComments(givenComments)
+  orderComments(givenComments, 'newest')
   historyOf(givenEvents)
   expect(givenComments).toEqual(comments)
   expect(givenEvents).toEqual(events)
