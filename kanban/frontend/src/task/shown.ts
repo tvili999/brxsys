@@ -47,3 +47,27 @@ export function runLabel(run: Run): string {
   const queued = run.steps.find((step) => step.status === 'queued')
   return queued ? `Queued · ${queued.name}` : 'Running'
 }
+
+/** What a step has to show: its session, its script's run, or why there's nothing. */
+export type StepContent =
+  | { kind: 'session'; agent: string; session: number }
+  | { kind: 'script'; pkg: string; run: number }
+  | { kind: 'queued' | 'unstarted' | 'removed' | 'private' }
+
+/** What to show of a step to the user `me`. Sessions are private to the run's user, so another's
+ * isn't asked for. */
+export function stepContent(run: Run, step: RunStep, me: string | null): StepContent {
+  if (step.kind === 'script') {
+    return step.script_package && step.script_run_id !== null
+      ? { kind: 'script', pkg: step.script_package, run: step.script_run_id }
+      : { kind: 'unstarted' }
+  }
+  if (step.status === 'queued') return { kind: 'queued' }
+  if (step.session_id === null || !step.agent) return { kind: 'unstarted' }
+  if (step.session_removed) return { kind: 'removed' }
+  if (run.username !== me) return { kind: 'private' }
+  return { kind: 'session', agent: step.agent, session: step.session_id }
+}
+
+/** Whether a report is folded until it's opened: when it's longer than the three lines left of it. */
+export const isLongReport = (text: string) => text.length > 360 || text.split('\n').length > 3

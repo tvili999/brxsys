@@ -114,7 +114,7 @@ export function TaskTabs({ page, me, tab, onTab, picked, onPick }: Props) {
       <div {...panel('activity')}>{tab === 'activity' && <History events={history} />}</div>
       <div {...panel('execution')}>
         {tab === 'execution' && (
-          <Execution runs={page.runs} picked={picked} onPick={onPick} onStop={(run) => void page.stopRun(run)} />
+          <Execution runs={page.runs} me={me} picked={picked} onPick={onPick} onStop={(run) => void page.stopRun(run)} />
         )}
       </div>
     </div>

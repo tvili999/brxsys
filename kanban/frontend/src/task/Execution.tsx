@@ -1,20 +1,26 @@
-import { Button, cx, formatTimeAgo } from '@brxsys/ui-kit'
+import { Button, cx } from '@brxsys/ui-kit'
 import { Check, LoaderCircle, Square, X } from '@brxsys/ui-kit/icons'
 import { useEffect, useRef } from 'react'
 import type { Run } from '../api'
 import { pickRun, pickStep, runLabel, shownRun, shownStep, type Picked } from './shown'
 import { STEP_LOOKS, StepExtras, StepView } from './StepView'
+import { formatMoment } from './times'
 
 type Props = {
   /** Newest first. */
   runs: Run[]
+  me: string | null
   picked: Picked
   onPick: (picked: Picked) => void
   onStop: (run: number) => void
 }
 
-/** The task's automation runs: a card for each, and of the one shown its steps and one step's report. */
-export function Execution({ runs, picked, onPick, onStop }: Props) {
+/** The task's automation runs: a card for each, and of the one shown its steps and one step's session. */
+export function Execution({ runs, me, picked, onPick, onStop }: Props) {
+  // While the user's token is asked for again there's none for a moment: the session stays.
+  const known = useRef(me)
+  if (me !== null) known.current = me
+
   const run = shownRun(runs, picked)
   if (!run) return <p className="muted">Nothing has run for this task yet.</p>
   const step = shownStep(run, picked)
@@ -48,7 +54,7 @@ export function Execution({ runs, picked, onPick, onStop }: Props) {
           ))}
         </ol>
       )}
-      {step && <StepView step={step} />}
+      {step && <StepView run={run} step={step} me={known.current} />}
     </>
   )
 }
@@ -84,7 +90,7 @@ function RunCards({ runs, shown, onPick }: { runs: Run[]; shown: Run; onPick: (r
                 <Icon className={cx(run.status === 'running' && 'run-card-spin')} aria-hidden />
                 <span>{runLabel(run)}</span>
               </span>
-              <time dateTime={run.started_at}>{formatTimeAgo(run.started_at)}</time>
+              <time dateTime={run.started_at}>{formatMoment(run.started_at)}</time>
             </button>
           </li>
         )

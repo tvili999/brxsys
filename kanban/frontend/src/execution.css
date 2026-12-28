@@ -1,4 +1,4 @@
-/* The task's Execution tab: its runs as cards, and the shown one's steps. */
+/* The task's Execution tab: its runs as cards, the shown one's steps, and a step's session. */
 
 .run-cards {
   display: flex;
@@ -160,4 +160,80 @@
 
 .step-extra {
   font-weight: 400;
+}
+
+.step-view {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--bx-line);
+  border-radius: 16px;
+}
+
+.step-view-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 12px 16px;
+}
+
+.step-view-head h3 {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--bx-text-body);
+  overflow-wrap: anywhere;
+}
+
+.step-view-times {
+  margin-left: auto;
+  color: var(--bx-text-3);
+  font-size: var(--bx-text-small);
+}
+
+.step-report {
+  padding: 0 16px 12px;
+  font-size: var(--bx-text-small);
+}
+
+.step-report p {
+  max-width: 90ch;
+  margin: 0;
+  color: var(--bx-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.step-report .step-report--folded {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.step-report .bx-button {
+  margin: 4px 0 0 -10px;
+}
+
+.step-view .bx-empty {
+  border: 0;
+  border-top: 1px solid var(--bx-line);
+  border-radius: 0;
+}
+
+/* As tall as the window allows with the step's name above it. The page in it scrolls by itself. */
+.step-frame {
+  display: block;
+  width: 100%;
+  height: clamp(300px, calc(100dvh - 130px), 820px);
+  border: 0;
+  border-top: 1px solid var(--bx-line);
+}
+
+/* Short enough that the page can still be scrolled past it, also on a phone on its side: a drag on
+ * the frame scrolls the frame. */
+@media (width < 640px), (hover: none), (pointer: coarse) {
+  .step-frame {
+    height: clamp(160px, 68dvh, 620px);
+  }
 }

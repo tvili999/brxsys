@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Run, RunStep } from '../api'
-import { followedStep, pickRun, pickStep, runLabel, shownRun, shownStep } from './shown'
+import { followedStep, isLongReport, pickRun, pickStep, runLabel, shownRun, shownStep, stepContent } from './shown'
 
 const FOLLOW = { run: null, step: null }
 
@@ -115,4 +115,34 @@ it("names a running run's step in its card", () => {
   expect(runLabel(run(1, 'running', [step(1, 'succeeded', 1), step(2, 'queued', null)]))).toBe('Queued · Step 2')
   expect(runLabel(run(1, 'running', []))).toBe('Running')
   expect(runLabel(run(1, 'succeeded', [step(1, 'succeeded', 1)]))).toBe('Done')
+})
+
+describe('what a step has to show', () => {
+  const kind = (of: RunStep, me: string | null = 'alice') => stepContent(run(1, 'running', [of]), of, me)
+
+  it("is its session, for the run's user only", () => {
+    expect(kind(step(1, 'running', 1))).toEqual({ kind: 'session', agent: 'agent', session: 101 })
+    expect(kind(step(1, 'running', 1), 'bob')).toEqual({ kind: 'private' })
+    expect(kind(step(1, 'running', 1), null)).toEqual({ kind: 'private' })
+  })
+
+  it('is why there is none', () => {
+    expect(kind(step(1, 'queued', null))).toEqual({ kind: 'queued' })
+    expect(kind(step(1, 'stopped', null))).toEqual({ kind: 'unstarted' })
+    expect(kind(step(1, 'failed', 1, { session_id: null }))).toEqual({ kind: 'unstarted' })
+    expect(kind(step(1, 'succeeded', 1, { session_removed: true }))).toEqual({ kind: 'removed' })
+    expect(kind(step(1, 'succeeded', 1, { session_removed: true }), 'bob')).toEqual({ kind: 'removed' })
+  })
+
+  it("is a script step's run", () => {
+    const script = { kind: 'script', agent: null, session_id: null, script_package: 'scripts' } as const
+    expect(kind(step(1, 'running', 1, { ...script, script_run_id: 6 }))).toEqual({ kind: 'script', pkg: 'scripts', run: 6 })
+    expect(kind(step(1, 'running', 1, script))).toEqual({ kind: 'unstarted' })
+  })
+})
+
+it('folds long reports', () => {
+  expect(isLongReport('Built it.\nTests pass.')).toBe(false)
+  expect(isLongReport('word '.repeat(80))).toBe(true)
+  expect(isLongReport('a\nb\nc\nd')).toBe(true)
 })

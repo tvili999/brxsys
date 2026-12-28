@@ -2578,29 +2578,6 @@ body,
   color: var(--bx-blue);
 }
 
-/* A step's session and report in the Execution tab. */
-.step-session {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--bx-accent);
-  font-variant-numeric: tabular-nums;
-  text-decoration: none;
-}
-
-.step-session .lucide {
-  width: 12px;
-  height: 12px;
-}
-
-.step-summary {
-  grid-column: 2 / -1;
-  margin: 2px 0 0;
-  color: var(--bx-text-2);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 /* Touch screens have no hover or drag and drop: each card has a "⋯" that moves it to another column. */
 @media (hover: none), (pointer: coarse) {
   .card-more {
