@@ -59,10 +59,40 @@ exists, and the rest is a 404.
 | `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |
 | `GET …/diffs` | In pages, with `unidiff` |
 | `GET …/discussions`, `GET …/discussions/:id` | In pages |
-| `POST …/discussions` | On the merge request |
+| `POST …/discussions` | On the merge request, or on a place in its changes with `position` |
 | `POST …/discussions/:id/notes` | A reply |
 | `PUT …/discussions/:id` | `resolved`, by a developer or who opened the merge request |
 | `PUT …/discussions/:id/notes/:note_id` | `body` of one's own note, or `resolved` |
 | `DELETE …/discussions/:id/notes/:note_id` | One's own note. Maintainers can change everyone's. |
 
-Parameters can be JSON, a form (also multipart) or in the address.
+Parameters can be JSON, a form (also multipart) or in the address, e.g. `position[new_line]=3`.
+
+### Commenting on a line
+
+```sh
+curl -H 'PRIVATE-TOKEN: mock-ben' -H 'Content-Type: application/json' \
+  http://localhost:8929/api/v4/projects/101/merge_requests/1/discussions -d '{
+    "body": "On an added line",
+    "position": {
+      "position_type": "text",
+      "base_sha": "…", "start_sha": "…", "head_sha": "…",
+      "old_path": "src/basket/summary.ts", "new_path": "src/basket/summary.ts",
+      "new_line": 9
+    }
+  }'
+```
+
+The three commits are the merge request's `diff_refs`, or those of one of its versions. Which line
+numbers it needs depends on the line:
+
+| Line | `old_line` | `new_line` |
+|---|---|---|
+| Added | | yes |
+| Removed | yes | |
+| Unchanged, also where the diff doesn't show it | yes | yes |
+
+Anything else, such as only one number for an unchanged line, is refused with the 400 GitLab gives:
+`Note {:line_code=>["can't be blank", "must be a valid line code"]}`. A comment on several lines has
+a `line_range` too, with the `line_code` or the numbers of its `start` and `end`. The mock also
+refuses one whose ends aren't lines of the file or are the wrong way round, so that a mistake there
+is noticed.

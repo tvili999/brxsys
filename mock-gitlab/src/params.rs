@@ -13,7 +13,12 @@ use crate::{
     error::{ApiError, ApiResult},
 };
 
-pub struct Params(Value);
+/// Some parameters: all of a call, or those inside another one.
+pub struct Params {
+    values: Value,
+    /// The parameter these are in, e.g. `position[line_range]`. Empty for the call's.
+    name: String,
+}
 
 type Pairs = Vec<(String, String)>;
 
@@ -67,7 +72,10 @@ impl FromRequest<Shared> for Params {
                 .collect();
             insert(&mut values, &path, value);
         }
-        Ok(Self(values))
+        Ok(Self {
+            values,
+            name: String::new(),
+        })
     }
 }
 
@@ -88,12 +96,20 @@ fn insert(values: &mut Value, path: &[&str], value: String) {
 }
 
 impl Params {
-    fn get(&self, key: &str) -> Option<&Value> {
-        self.0.get(key).filter(|value| !value.is_null())
+    fn name(&self, key: &str) -> String {
+        if self.name.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{}[{key}]", self.name)
+        }
     }
 
-    fn invalid(key: &str) -> ApiError {
-        ApiError::invalid(&format!("{} is invalid", key))
+    fn get(&self, key: &str) -> Option<&Value> {
+        self.values.get(key).filter(|value| !value.is_null())
+    }
+
+    fn invalid(&self, key: &str) -> ApiError {
+        ApiError::invalid(&format!("{} is invalid", self.name(key)))
     }
 
     /// Refuses the call when one of `keys` isn't there, naming all that aren't.
@@ -101,7 +117,7 @@ impl Params {
         let missing: Vec<String> = keys
             .iter()
             .filter(|key| self.get(key).is_none())
-            .map(|key| format!("{} is missing", key))
+            .map(|key| format!("{} is missing", self.name(key)))
             .collect();
         if missing.is_empty() {
             Ok(())
@@ -119,7 +135,15 @@ impl Params {
             None => Ok(None),
             Some(Value::String(text)) => Ok(Some(text.clone())),
             Some(value @ (Value::Number(_) | Value::Bool(_))) => Ok(Some(value.to_string())),
-            Some(_) => Err(Self::invalid(key)),
+            Some(_) => Err(self.invalid(key)),
+        }
+    }
+
+    /// An empty text counts as no number.
+    pub fn number(&self, key: &str) -> ApiResult<Option<u32>> {
+        match self.text(key)?.as_deref() {
+            None | Some("") => Ok(None),
+            Some(text) => text.parse().map(Some).map_err(|_| self.invalid(key)),
         }
     }
 
@@ -128,7 +152,19 @@ impl Params {
             None => Ok(None),
             Some("true" | "t" | "1" | "on") => Ok(Some(true)),
             Some("false" | "f" | "0" | "off") => Ok(Some(false)),
-            Some(_) => Err(Self::invalid(key)),
+            Some(_) => Err(self.invalid(key)),
+        }
+    }
+
+    /// The parameters inside another one.
+    pub fn inside(&self, key: &str) -> ApiResult<Option<Params>> {
+        match self.get(key) {
+            None => Ok(None),
+            Some(values @ Value::Object(_)) => Ok(Some(Self {
+                values: values.clone(),
+                name: self.name(key),
+            })),
+            Some(_) => Err(self.invalid(key)),
         }
     }
 }

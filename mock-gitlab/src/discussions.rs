@@ -18,6 +18,7 @@ use crate::{
     model::{DEVELOPER, Gitlab, MAINTAINER, MergeRequest, Time, sha, time},
     paging::Paging,
     params::Params,
+    positions::Position,
 };
 
 const MAX_BODY: usize = 1_000_000;
@@ -31,8 +32,9 @@ pub struct Discussion {
 pub enum Kind {
     /// A comment outside of any thread.
     Comment,
-    /// A part of a thread about the whole merge request.
+    /// A part of a thread about the whole merge request, or about a place in its changes.
     Thread,
+    Diff,
     /// What GitLab wrote about something that happened.
     System,
 }
@@ -44,13 +46,14 @@ pub struct Note {
     pub body: String,
     pub created_at: Time,
     pub updated_at: Time,
+    pub position: Option<Position>,
     /// By whom and when.
     pub resolved: Option<(u64, Time)>,
 }
 
 impl Note {
     fn resolvable(&self) -> bool {
-        self.kind == Kind::Thread
+        matches!(self.kind, Kind::Thread | Kind::Diff)
     }
 }
 
@@ -86,6 +89,7 @@ impl Gitlab {
             body: body.to_owned(),
             created_at: at,
             updated_at: at,
+            position: None,
             resolved: None,
         }
     }
@@ -141,6 +145,7 @@ async fn discussion(
     )))
 }
 
+/// On the merge request, or on a place in its changes when there's a `position`.
 async fn start(
     State(mock): State<Shared>,
     caller: Caller,
@@ -151,7 +156,17 @@ async fn start(
     let mut gitlab = mock.gitlab();
     let at = find(&gitlab, Some(user), &project, &iid)?;
     let body = read_body(&params)?;
-    let note = gitlab.new_note(Kind::Thread, user, &body, Utc::now());
+    let position = match params.inside("position")? {
+        Some(position) => Some(Position::read(&position, &gitlab.merge_requests[at])?),
+        None => None,
+    };
+    let kind = if position.is_some() {
+        Kind::Diff
+    } else {
+        Kind::Thread
+    };
+    let mut note = gitlab.new_note(kind, user, &body, Utc::now());
+    note.position = position;
     let discussion = Discussion::new(note);
     let merge_request = &gitlab.merge_requests[at];
     let answer = discussion_json(&gitlab, merge_request, &discussion, &mock.url.base);
@@ -178,8 +193,9 @@ async fn reply(
         Kind::System => return Err(ApiError::bad_request("Discussion is an individual note.")),
         // The first reply makes a thread of a comment.
         Kind::Comment => discussion.notes[0].kind = Kind::Thread,
-        Kind::Thread => {}
+        kind => note.kind = kind,
     }
+    note.position = discussion.notes[0].position.clone();
     // A reply doesn't open a resolved thread again.
     if discussion.resolved() {
         note.resolved = Some((user, Utc::now()));
@@ -366,6 +382,7 @@ fn note_json(gitlab: &Gitlab, merge_request: &MergeRequest, note: &Note, url: &s
         "id": note.id,
         "type": match note.kind {
             Kind::Thread => Some("DiscussionNote"),
+            Kind::Diff => Some("DiffNote"),
             Kind::Comment | Kind::System => None,
         },
         "body": note.body,
@@ -384,6 +401,10 @@ fn note_json(gitlab: &Gitlab, merge_request: &MergeRequest, note: &Note, url: &s
         "imported_from": "none",
         "commands_changes": {},
     });
+    if let Some(position) = &note.position {
+        body["commit_id"] = Value::Null;
+        body["position"] = json!(position);
+    }
     if note.resolvable() {
         let by = note.resolved.map(|(user, _)| gitlab.user_json(user, url));
         body["resolved"] = note.resolved.is_some().into();

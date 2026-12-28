@@ -12,6 +12,7 @@ mod merge_requests;
 mod model;
 mod paging;
 mod params;
+mod positions;
 mod sample;
 #[cfg(test)]
 mod tests;

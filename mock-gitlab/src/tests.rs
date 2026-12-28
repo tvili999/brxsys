@@ -2,6 +2,7 @@
 
 mod discussions;
 mod merge_requests;
+mod positions;
 mod routes;
 mod user;
 mod versions;
