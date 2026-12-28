@@ -145,6 +145,8 @@ export function useTask({ taskId, version, onBoard }: Options) {
     moveTo: (column: number) => act(() => api.moveTask(taskId, column, Number.MAX_SAFE_INTEGER)),
     setType: (type: number) => act(() => api.updateTask(taskId, { type_id: type })),
     clearFlag: () => act(() => api.clearFlag(taskId)),
+    /** Starts the automation of the column the task is in again. */
+    runAgain: () => act(() => api.runAgain(taskId)),
     stopRun: (run: number) => act(() => api.stopRun(run)),
     remove,
   }

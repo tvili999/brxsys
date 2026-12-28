@@ -16,6 +16,7 @@ import type { Picked } from './shown'
 import { Subtasks } from './Subtasks'
 import { TaskTabs } from './TaskTabs'
 import { TopBar } from './TopBar'
+import { useColumnPipeline } from './useColumnPipeline'
 import { useLinks } from './useLinks'
 import { useTask, type LoadedTask } from './useTask'
 
@@ -65,6 +66,7 @@ type LoadedProps = Omit<Props, 'taskId' | 'version' | 'onBoard'> & {
 function LoadedPage({ page, boards, me, live, tab, onTab, picked, onPick, onBack, onOpen, onDeleted, pipelineVersion, onPipeline }: LoadedProps) {
   const { task } = page
   const links = useLinks(page)
+  const pipeline = useColumnPipeline(task, pipelineVersion)
   const [dialog, setDialog] = useState<'move' | 'delete' | null>(null)
   const board = boards.find((b) => b.id === task.board_id)
 
@@ -79,13 +81,13 @@ function LoadedPage({ page, boards, me, live, tab, onTab, picked, onPick, onBack
           <WaitingNotice dependencies={task.depends_on} onOpen={onOpen} />
           <Description page={page} />
           <Subtasks task={task} links={links} onOpen={onOpen} />
-          <TaskTabs page={page} me={me} tab={tab} onTab={onTab} picked={picked} onPick={onPick} />
+          <TaskTabs page={page} runnable={pipeline !== null} me={me} tab={tab} onTab={onTab} picked={picked} onPick={onPick} />
         </div>
 
         <aside className="task-rail" aria-label="Details">
           <DetailsPanel page={page} links={links} board={board?.name ?? task.board_name} onOpen={onOpen} onMove={() => setDialog('move')} />
           <DependenciesPanel task={task} links={links} onOpen={onOpen} />
-          <PipelinePanel task={task} version={pipelineVersion} onEdit={() => onPipeline(task.board_id, task.column_id)} />
+          <PipelinePanel task={task} pipeline={pipeline} onEdit={() => onPipeline(task.board_id, task.column_id)} />
           <FilesPanel page={page} />
           <Button size="sm" variant="ghost" icon={<Trash2 />} className="rail-delete" onClick={() => setDialog('delete')}>
             Delete {task.type_name.toLowerCase()}
