@@ -14,6 +14,9 @@ export {
   MODAL_RESIZE,
   MODAL_SIZES,
   MODAL_TITLE,
+  TASK_VIEW_CHANGED,
+  TASK_VIEW_CONTEXT,
+  TASK_VIEW_FRAME_NAME,
   TOKEN_REQUEST,
   TOKEN_RESPONSE,
   UI_ANSWER,
@@ -33,6 +36,10 @@ export {
   type ModalResizeMessage,
   type ModalSize,
   type ModalTitleMessage,
+  type TaskViewChangedMessage,
+  type TaskViewContext,
+  type TaskViewContextAnswer,
+  type TaskViewContextRequest,
   type TokenRequest,
   type TokenResponse,
   type UiAnswerAnswer,
@@ -55,4 +62,5 @@ export {
   type SpeechEvent,
   type SpeechProblem,
 } from './speech'
+export { getTaskView, type TaskView } from './taskView'
 export { getUi, type Ui } from './ui'

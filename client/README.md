@@ -166,6 +166,28 @@ UI's frame is named `brxsys-ui-<n>`, which is how `getUi()` knows it's in one.
 | `brxsys:ui-answer` `{ id, result }`, with a `MessagePort` | UI page → chat | on the port: `brxsys:ui-answer` `{ id, error? }` |
 | `brxsys:modal-open`, with a `MessagePort` | UI page → chat → shell | as for any page (see Modals) |
 
+## Tabs in the kanban's tasks
+
+A package with the label `"brxsys.task-view": "1"` can show pages of its own as tabs of the kanban's
+tasks. [`kanban/task-view-api`](../kanban/task-view-api/README.md) describes the list its backend
+serves, what the kanban does with it, and the messages; this is the page's side:
+
+```ts
+import { getTaskView } from '@brxsys/client'
+
+const view = getTaskView() // null when the page isn't shown in a task
+if (view) {
+  const { task, metadata } = await view.context() // the task as it is now
+  const stop = view.onChange(({ task, metadata }) => {}) // whenever it changed
+}
+```
+
+- `task` has `id`, `board_id` and `title`. `metadata` has only the names the view needs.
+- The page runs as the signed-in user in its own package, as any page: `session.fetch` works as
+  usual. It gets no token for the kanban.
+- `openModal` works in it: the kanban passes the request on to the shell. The modal's page gets the
+  kanban as its `opener`.
+
 ## Previewing files
 
 `previewFiles` shows files in the file viewer package (any package whose manifest has the label
