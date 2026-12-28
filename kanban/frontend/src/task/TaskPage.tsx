@@ -30,13 +30,16 @@ import {
   type RunStep,
   type TaskDetail,
   type TaskRef,
-} from './api'
-import { Markdown } from './Markdown'
-import { MarkdownEditor } from './MarkdownEditor'
-import { Menu, MenuItem } from './Menu'
-import { openAttachment } from './preview'
-import { TaskPicker } from './TaskPicker'
-import { lookOf, TypeIcon } from './taskTypes'
+} from '../api'
+import { Markdown } from '../Markdown'
+import { MarkdownEditor } from '../MarkdownEditor'
+import { Menu, MenuItem } from '../Menu'
+import { openAttachment } from '../preview'
+import { TaskPicker } from '../TaskPicker'
+import { lookOf, TypeIcon } from '../taskTypes'
+import { columnColor } from './columnColor'
+import { subtaskProgress } from './progress'
+import { FILTERS, timeline, type Filter, type TimelineItem } from './timeline'
 
 type Props = {
   taskId: number
@@ -54,11 +57,6 @@ type Props = {
 }
 
 type Picking = 'parent' | 'dependency' | 'subtask' | null
-type Filter = 'All' | 'Comments' | 'History'
-
-/** A column's colour: done ones green, the first grey (not started), the rest blue (in progress). */
-const columnColor = (column: Pick<Column, 'done' | 'position'>) =>
-  column.done ? 'var(--bx-green)' : column.position === 0 ? 'var(--status-idle)' : 'var(--bx-blue)'
 
 /** A task as a page: header, description, subtasks and activity, and a rail of its details. */
 export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, onBoard, onDeleted }: Props) {
@@ -164,7 +162,7 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
   const board = boards.find((b) => b.id === task.board_id)
   const waiting = task.depends_on.filter((d) => !d.done)
   const comments = task.comments.length
-  const doneSubtasks = task.subtasks.filter((s) => s.done).length
+  const doneSubtasks = subtaskProgress(task.subtasks).done
 
   return (
     <div className="task-page">
@@ -393,7 +391,7 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
             count={`${comments} ${comments === 1 ? 'comment' : 'comments'}`}
             actions={
               <div className="segmented" role="tablist" aria-label="Show">
-                {(['All', 'Comments', 'History'] as const).map((f) => (
+                {FILTERS.map((f) => (
                   <button key={f} type="button" role="tab" aria-selected={filter === f} onClick={() => setFilter(f)}>
                     {f}
                   </button>
@@ -402,8 +400,7 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
             }
           >
             <Timeline
-              comments={filter === 'History' ? [] : task.comments}
-              events={filter === 'Comments' ? [] : events}
+              items={timeline(task.comments, events, filter)}
               me={me}
               taskId={task.id}
               files={task.attachments}
@@ -772,17 +769,15 @@ function Prop({ label, className, children }: { label: string; className?: strin
 
 /** Done, in progress and waiting subtasks, as a bar and a legend. */
 function Progress({ subtasks }: { subtasks: TaskRef[] }) {
-  const done = subtasks.filter((s) => s.done).length
-  const waiting = subtasks.filter((s) => !s.done && s.waiting_on > 0).length
-  const working = subtasks.length - done - waiting
+  const { total, done, waiting, open } = subtaskProgress(subtasks)
   const parts = [
     { n: done, label: 'done', className: 'seg--done' },
-    { n: working, label: 'to do or in progress', className: 'seg--open' },
+    { n: open, label: 'to do or in progress', className: 'seg--open' },
     { n: waiting, label: 'waiting', className: 'seg--waiting' },
   ]
   return (
     <div className="progress">
-      <div className="progress-bar" role="img" aria-label={`${done} of ${subtasks.length} done`}>
+      <div className="progress-bar" role="img" aria-label={`${done} of ${total} done`}>
         {parts.map((p) => p.n > 0 && <span key={p.label} className={p.className} style={{ flexGrow: p.n }} />)}
       </div>
       <div className="progress-legend">
@@ -849,35 +844,21 @@ function DependencyRow({ task, onOpen, onRemove }: { task: TaskRef; onOpen: (id:
 
 type Editing = { id: number; body: string } | null
 
-/** Comments and history in one timeline, oldest first. */
-function Timeline({
-  comments,
-  events,
-  ...rest
-}: {
-  comments: Comment[]
-  events: BoardEvent[]
-} & Omit<CommentProps, 'comment'>) {
-  // Comments are shown themselves; their events would only repeat them.
-  const history = events.filter((e) => !e.kind.startsWith('comment.'))
-  type Item = { at: string; key: string; comment?: Comment; event?: BoardEvent }
-  const items: Item[] = [
-    ...comments.map((comment) => ({ at: comment.created_at, key: `c${comment.id}`, comment })),
-    ...history.map((event) => ({ at: event.at, key: `e${event.id}`, event })),
-  ].sort((a, b) => a.at.localeCompare(b.at))
+/** Comments and history, oldest first. */
+function Timeline({ items, ...rest }: { items: TimelineItem[] } & Omit<CommentProps, 'comment'>) {
   if (!items.length) return <p className="muted">Nothing here yet.</p>
   return (
     <ol className="timeline">
       {items.map((item) =>
-        item.comment ? (
+        item.kind === 'comment' ? (
           <CommentItem key={item.key} comment={item.comment} {...rest} />
         ) : (
           <li key={item.key} className="history">
             <span className="history-dot" />
             <span>
-              <strong>{item.event!.actor}</strong> {item.event!.summary}
+              <strong>{item.event.actor}</strong> {item.event.summary}
             </span>
-            <time dateTime={item.event!.at}>· {formatTimeAgo(item.event!.at)}</time>
+            <time dateTime={item.event.at}>· {formatTimeAgo(item.event.at)}</time>
           </li>
         ),
       )}
