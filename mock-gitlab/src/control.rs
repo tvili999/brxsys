@@ -4,13 +4,14 @@ use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use serde_json::{Value, json};
 
 use crate::{
     Shared,
     error::{ApiError, ApiResult},
+    failures::{Active, Failure},
     merge_requests::{self, PATH},
     push::{self, Push},
     sample,
@@ -21,6 +22,8 @@ pub fn router() -> Router<Shared> {
         .route("/reset", post(reset))
         .route("/requests", get(requests).delete(clear))
         .route(&format!("{PATH}/push"), post(push))
+        .route("/failures", get(failures).post(fail).delete(work))
+        .route("/failures/{id}", delete(work_again))
         .fallback(async || ApiError::no_route())
         .method_not_allowed_fallback(async || ApiError::method_not_allowed())
 }
@@ -42,6 +45,49 @@ async fn reset(State(mock): State<Shared>) -> StatusCode {
     *mock.gitlab() = sample::gitlab();
     mock.traffic().reset();
     StatusCode::NO_CONTENT
+}
+
+async fn failures(State(mock): State<Shared>) -> Json<Value> {
+    let traffic = mock.traffic();
+    let failures: Vec<Value> = traffic.failures.iter().map(failure_json).collect();
+    Json(json!({ "failures": failures }))
+}
+
+fn failure_json(active: &Active) -> Value {
+    let mut body = json!(active.failure);
+    body["id"] = active.id.into();
+    body
+}
+
+/// Switches a failure on.
+async fn fail(
+    State(mock): State<Shared>,
+    failure: Result<Json<Failure>, JsonRejection>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let Json(failure) = failure.map_err(|error| ApiError::invalid(&error.body_text()))?;
+    failure.check()?;
+    let mut traffic = mock.traffic();
+    traffic.last_id += 1;
+    let active = Active::new(traffic.last_id, failure);
+    let answer = failure_json(&active);
+    traffic.failures.push(active);
+    Ok((StatusCode::CREATED, Json(answer)))
+}
+
+/// Switches all of them off.
+async fn work(State(mock): State<Shared>) -> StatusCode {
+    mock.traffic().failures.clear();
+    StatusCode::NO_CONTENT
+}
+
+async fn work_again(State(mock): State<Shared>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    let mut traffic = mock.traffic();
+    let mut failures = traffic.failures.iter();
+    let at = failures
+        .position(|active| active.id.to_string() == id)
+        .ok_or_else(|| ApiError::not_found("Failure"))?;
+    traffic.failures.remove(at);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn push(

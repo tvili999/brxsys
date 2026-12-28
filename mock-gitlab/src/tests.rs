@@ -1,6 +1,7 @@
 //! Tests of the mock through its API, as a client sees it.
 
 mod discussions;
+mod failures;
 mod merge_requests;
 mod positions;
 mod push;

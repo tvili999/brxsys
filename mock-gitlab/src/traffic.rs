@@ -3,7 +3,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -20,6 +20,7 @@ use crate::{
     Shared,
     auth::{find_token, sent_token},
     error::too_many_requests,
+    failures::{self, Active},
     model::time,
 };
 
@@ -33,7 +34,9 @@ const MAX_REQUEST: usize = 8 * 1024 * 1024;
 pub struct Traffic {
     /// Oldest first.
     pub requests: VecDeque<Logged>,
-    last_id: u64,
+    pub failures: Vec<Active>,
+    /// Of requests and failures.
+    pub last_id: u64,
     /// By user, with an empty name for those without one.
     limits: HashMap<String, Limit>,
 }
@@ -196,17 +199,27 @@ pub async fn middleware(
         }
     };
 
-    let (refused, headers) = {
+    let (fate, (refused, headers)) = {
         let mut traffic = mock.traffic();
-        let limit = traffic.limits.entry(user.unwrap_or_default().to_owned());
-        limit.or_default().count()
+        let failures = &mut traffic.failures;
+        let mut fate = failures::fate(failures, parts.method.as_str(), uri.path(), user);
+        let limited = fate.limited.take().unwrap_or_else(|| {
+            let limit = traffic.limits.entry(user.unwrap_or_default().to_owned());
+            limit.or_default().count()
+        });
+        (fate, limited)
     };
-    let mut response = if refused {
+    let mut response = if fate.no_answer {
+        std::future::pending().await
+    } else if refused {
         too_many_requests()
+    } else if let Some(status) = fate.error {
+        failures::error(status)
     } else {
         next.run(Request::from_parts(parts, Body::from(body))).await
     };
     response.headers_mut().extend(headers);
+    tokio::time::sleep(Duration::from_secs_f64(fate.delay)).await;
 
     let (parts, body) = response.into_parts();
     let body = to_bytes(body, usize::MAX).await.unwrap_or_default();

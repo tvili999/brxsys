@@ -9,6 +9,7 @@ mod control;
 mod diff;
 mod discussions;
 mod error;
+mod failures;
 mod merge_requests;
 mod model;
 mod paging;

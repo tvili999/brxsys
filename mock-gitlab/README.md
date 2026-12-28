@@ -108,6 +108,8 @@ Under `/mock`, without a token. The bodies are JSON.
 |---|---|
 | `POST /mock/reset` | Everything is as it was at the start |
 | `GET /mock/requests`, `DELETE /mock/requests` | The newest 500 requests to the API: whose token they came with (never the token itself), their body and their answer |
+| `GET /mock/failures`, `POST /mock/failures` | The failures that are on, and switching one on |
+| `DELETE /mock/failures/:id`, `DELETE /mock/failures` | Switching one or all of them off |
 | `POST /mock/projects/:id/merge_requests/:iid/push` | A new version |
 
 Without anything in its body (`{}`), a push puts a line at the top of the first file. Its comments
@@ -122,3 +124,21 @@ on, so its `head_sha` isn't the merge request's any more. What a push changes ca
 ```
 
 `null` deletes a file. A removed line is named by its `old_line`, and comes back.
+
+### Failures
+
+```sh
+curl http://localhost:8929/mock/failures -H 'Content-Type: application/json' \
+  -d '{"kind": "error", "status": 500, "path": "/discussions", "times": 2}'
+```
+
+| `kind` | |
+|---|---|
+| `error` | Answers with `status`, without carrying out the request. 502 to 504 are a page and not JSON, as from the server in front of GitLab. |
+| `no_answer` | Never answers, and doesn't carry out the request |
+| `delay` | Carries out the request, and answers `seconds` later. So a client that stops waiting has commented without knowing it. |
+| `rate_limit` | Only `limit` requests (0 by default) in `seconds` (60 by default), and 429 for the others |
+
+By default a failure is for every request, until it's switched off. `method`, `path` (a part of it)
+and `user` (a username) narrow it, and with `times` it switches itself off after that many requests.
+Several can be on at once. For a GitLab that's down, stop the container.
