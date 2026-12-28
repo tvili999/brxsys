@@ -1,15 +1,10 @@
 import { useEffect, useState } from 'react'
-import { api, attachmentBlob, type Attachment, type TaskDetail } from '../api'
+import { api, attachmentBlob, type Attachment } from '../api'
 import { openAttachment } from '../preview'
-
-type Page = {
-  task: TaskDetail
-  act: (change: () => Promise<unknown>) => Promise<boolean>
-  fail: (err: unknown) => void
-}
+import type { LoadedTask } from './useTask'
 
 /** The task's files: attaching, opening and removing them. */
-export function useFiles({ task, act, fail }: Page) {
+export function useFiles({ task, act, fail }: LoadedTask) {
   const [busy, setBusy] = useState(false)
   const images = task.attachments.filter((a) => a.content_type.startsWith('image/'))
   const others = task.attachments.filter((a) => !a.content_type.startsWith('image/'))

@@ -3,9 +3,10 @@ import { FileText, Plus, X } from '@brxsys/ui-kit/icons'
 import { useRef } from 'react'
 import { Panel } from './parts'
 import { useFiles, useImageUrl } from './useFiles'
+import type { LoadedTask } from './useTask'
 
 /** The task's files: images as thumbnails, others as rows. A click opens one in the file viewer. */
-export function FilesPanel({ page }: { page: Parameters<typeof useFiles>[0] }) {
+export function FilesPanel({ page }: { page: LoadedTask }) {
   const { images, others, busy, attach, open, remove } = useFiles(page)
   const input = useRef<HTMLInputElement>(null)
   return (

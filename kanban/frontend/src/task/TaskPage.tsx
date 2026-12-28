@@ -1,12 +1,8 @@
-import { Avatar, Button, copyText, cx, formatTimeAgo, IconButton, Modal, Pill, useToast } from '@brxsys/ui-kit'
+import { Avatar, Button, cx, formatTimeAgo, IconButton } from '@brxsys/ui-kit'
 import {
-  ArrowLeft,
   ArrowRight,
   Check,
   CornerLeftUp,
-  Diamond,
-  Ellipsis,
-  Flag,
   Link2,
   Lock,
   Pencil,
@@ -19,11 +15,7 @@ import {
   api,
   type Attachment,
   type Board,
-  type BoardEvent,
-  type Column,
   type Comment,
-  type Run,
-  type TaskDetail,
   type TaskRef,
 } from '../api'
 import { Markdown } from '../Markdown'
@@ -32,12 +24,18 @@ import { Menu, MenuItem } from '../Menu'
 import { TaskPicker } from '../TaskPicker'
 import { lookOf, TypeIcon } from '../taskTypes'
 import { columnColor } from './columnColor'
+import { DeleteDialog } from './DeleteDialog'
+import { Description } from './Description'
 import { FilesPanel } from './FilesPanel'
+import { Header } from './Header'
 import { MoveDialog } from './MoveDialog'
-import { ChevronMark, Panel, Prop, Section } from './parts'
+import { FlagNotice, WaitingNotice } from './Notices'
+import { ChevronMark, Panel, ParentChip, Prop, Section } from './parts'
 import { subtaskProgress } from './progress'
 import { Runs } from './Runs'
 import { FILTERS, timeline, type Filter, type TimelineItem } from './timeline'
+import { TopBar } from './TopBar'
+import { useTask, type LoadedTask } from './useTask'
 
 type Props = {
   taskId: number
@@ -57,263 +55,54 @@ type Props = {
 type Picking = 'parent' | 'dependency' | 'subtask' | null
 
 /** A task as a page: header, description, subtasks and activity, and a rail of its details. */
-export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, onBoard, onDeleted }: Props) {
-  const toast = useToast()
-  const [task, setTask] = useState<TaskDetail | null>(null)
-  const [columns, setColumns] = useState<Column[]>([])
-  const [events, setEvents] = useState<BoardEvent[]>([])
-  const [runs, setRuns] = useState<Run[]>([])
-  const [title, setTitle] = useState('')
-  const [description, setDescription] = useState<string | null>(null)
+export function TaskPage({ taskId, version, onBoard, ...rest }: Props) {
+  const page = useTask({ taskId, version, onBoard })
+  // Kept when another task is opened from this one.
+  const [filter, setFilter] = useState<Filter>('All')
+  const { task } = page
+
+  useEffect(() => {
+    window.scrollTo?.(0, 0)
+  }, [taskId])
+
+  if (!task) return <div className="task-page task-page--loading" aria-busy="true" />
+  return <LoadedPage page={{ ...page, task }} filter={filter} setFilter={setFilter} {...rest} />
+}
+
+type LoadedProps = Omit<Props, 'taskId' | 'version' | 'onBoard'> & {
+  page: LoadedTask
+  filter: Filter
+  setFilter: (filter: Filter) => void
+}
+
+/** The page of a loaded task. Opening another one removes it, with the drafts in it. */
+function LoadedPage({ page, filter, setFilter, boards, me, live, onBack, onOpen, onDeleted }: LoadedProps) {
+  const { task, columns, events, act, fail } = page
+  const [dialog, setDialog] = useState<'move' | 'delete' | null>(null)
   const [picking, setPicking] = useState<Picking>(null)
   const [newSubtask, setNewSubtask] = useState('')
   const [comment, setComment] = useState('')
   const [editingComment, setEditingComment] = useState<{ id: number; body: string } | null>(null)
-  const [filter, setFilter] = useState<Filter>('All')
-  const [moving, setMoving] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const titleFocused = useRef(false)
   const subtaskInput = useRef<HTMLInputElement>(null)
 
-  const fail = (err: unknown) => toast({ tone: 'rose', message: err instanceof Error ? err.message : String(err) })
-
-  // Another task opened: start fresh.
-  useEffect(() => {
-    setTask(null)
-    setDescription(null)
-    setPicking(null)
-    setNewSubtask('')
-    setComment('')
-    setEditingComment(null)
-    setConfirmDelete(false)
-    window.scrollTo?.(0, 0)
-  }, [taskId])
-
-  const load = async () => {
-    const [loaded, history, taskRuns] = await Promise.all([api.task(taskId), api.taskEvents(taskId), api.runs(taskId)])
-    setTask(loaded)
-    setEvents(history)
-    setRuns(taskRuns)
-    if (!titleFocused.current) setTitle(loaded.title)
-    return loaded
-  }
-
-  useEffect(() => {
-    let live = true
-    load().then(
-      (loaded) => live && onBoard(loaded.board_id, loaded.id),
-      (err) => live && fail(err),
-    )
-    return () => {
-      live = false
-    }
-  }, [taskId, version]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const boardId = task?.board_id
-  useEffect(() => {
-    if (boardId === undefined) return
-    let live = true
-    api.board(boardId).then((view) => live && setColumns(view.columns), fail)
-    return () => {
-      live = false
-    }
-  }, [boardId, version]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  /** Runs a change, then reloads the task. */
-  const act = async (change: () => Promise<unknown>) => {
-    try {
-      await change()
-      await load()
-      return true
-    } catch (err) {
-      fail(err)
-      return false
-    }
-  }
-
-  if (!task) return <div className="task-page task-page--loading" aria-busy="true" />
-
-  const saveTitle = () => {
-    titleFocused.current = false
-    const next = title.trim().replace(/\s+/g, ' ')
-    if (!next) setTitle(task.title)
-    else if (next !== task.title) void act(() => api.updateTask(task.id, { title: next }))
-  }
-  const saveDescription = () =>
-    description !== null && void act(() => api.updateTask(task.id, { description })).then((ok) => ok && setDescription(null))
   const sendComment = () =>
     comment.trim() && void act(() => api.comment(task.id, comment)).then((ok) => ok && setComment(''))
 
-  const copyLink = () => {
-    // The shell's address, which opens the task in the system; the frame's own if it's not
-    // reachable.
-    let url = window.location.href
-    try {
-      url = window.parent.location.href
-    } catch {
-      // Another origin: keep the frame's.
-    }
-    void copyText(url).then(() => toast({ tone: 'green', message: 'Link copied' }), fail)
-  }
-
   const column = columns.find((c) => c.id === task.column_id)
   const board = boards.find((b) => b.id === task.board_id)
-  const waiting = task.depends_on.filter((d) => !d.done)
   const comments = task.comments.length
   const doneSubtasks = subtaskProgress(task.subtasks).done
 
   return (
     <div className="task-page">
-      <div className="task-top">
-        <button type="button" className="task-back" onClick={() => onBack(task.board_id)}>
-          <ArrowLeft aria-hidden />
-          <span className="task-back-board">{task.board_name}</span>
-          <span className="task-back-sep">/</span>
-          <strong>#{task.id}</strong>
-        </button>
-        <div className="task-top-actions">
-          <Pill className="task-top-wide" tone={live ? 'green' : 'neutral'} dot title={live ? 'Changes show up live' : 'Reconnecting'}>
-            {live ? 'Live' : 'Offline'}
-          </Pill>
-          {/* On phones the pill and "Copy link" make room: the link is copied from the "⋯" menu. */}
-          <Button size="sm" variant="ghost" icon={<Link2 />} className="task-top-wide" onClick={copyLink}>
-            Copy link
-          </Button>
-          <Menu label="More" button={<Ellipsis aria-hidden />} buttonClassName="icon-round">
-            {(close) => (
-              <>
-                <MenuItem role="menuitem" aria-checked={undefined} lead={<Link2 aria-hidden />} className="menu-item--phone" onClick={() => (close(), copyLink())}>
-                  Copy link
-                </MenuItem>
-                <MenuItem lead={<ArrowRight aria-hidden />} onClick={() => (close(), setMoving(true))}>
-                  Move to another board…
-                </MenuItem>
-                <MenuItem lead={<Trash2 aria-hidden />} className="menu-item--danger" onClick={() => (close(), setConfirmDelete(true))}>
-                  Delete task
-                </MenuItem>
-              </>
-            )}
-          </Menu>
-        </div>
-      </div>
-
-      <header className="task-header">
-        {task.parent && (
-          <button type="button" className={cx('parent-chip', `bx-tone-${task.parent.type_color}`)} onClick={() => onOpen(task.parent!.id)}>
-            <Diamond aria-hidden />
-            {task.parent.title}
-          </button>
-        )}
-        <div className="task-title-row">
-          <TypeIcon type={lookOf(task)} className="type-icon--large" />
-          <textarea
-            className="task-title"
-            value={title}
-            rows={1}
-            maxLength={200}
-            aria-label="Title"
-            onFocus={() => (titleFocused.current = true)}
-            onChange={(event) => setTitle(event.target.value.replace(/\n/g, ' '))}
-            onBlur={saveTitle}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                event.currentTarget.blur()
-              }
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                setTitle(task.title)
-                titleFocused.current = false
-                event.currentTarget.blur()
-              }
-            }}
-          />
-        </div>
-        <p className="task-meta">
-          #{task.id} · added by {task.created_by} {formatTimeAgo(task.created_at)}
-          {task.updated_at !== task.created_at && ` · updated ${formatTimeAgo(task.updated_at)}`}
-        </p>
-      </header>
+      <TopBar page={page} live={live} onBack={() => onBack(task.board_id)} onMove={() => setDialog('move')} onDelete={() => setDialog('delete')} />
+      <Header page={page} onOpen={onOpen} />
 
       <div className="task-columns">
         <div className="task-main">
-          {task.flag && (
-            <div className="flagged" role="status">
-              <Flag aria-hidden />
-              <p>{task.flag}</p>
-              <Button size="sm" variant="ghost" onClick={() => void act(() => api.clearFlag(task.id))}>
-                Clear
-              </Button>
-            </div>
-          )}
-          {waiting.length > 0 && (
-            <div className="waiting" role="status">
-              <Lock aria-hidden />
-              <p>
-                {waiting.length === 1 ? (
-                  <>
-                    <strong>Waits on #{waiting[0].id}</strong> {waiting[0].title}, still in {waiting[0].column_name}.
-                  </>
-                ) : (
-                  <>
-                    <strong>Waits on {waiting.length} tasks:</strong> {waiting.map((w) => `#${w.id}`).join(', ')}.
-                  </>
-                )}{' '}
-                It can start once {waiting.length === 1 ? 'that’s' : 'they’re'} done.
-              </p>
-              <Button size="sm" onClick={() => onOpen(waiting[0].id)}>
-                Open #{waiting[0].id}
-              </Button>
-            </div>
-          )}
-
-          <Section
-            className="task-section--description"
-            title="Description"
-            actions={
-              description === null &&
-              task.description.trim() && (
-                <Button size="sm" variant="ghost" icon={<Pencil />} onClick={() => setDescription(task.description)}>
-                  Edit
-                </Button>
-              )
-            }
-          >
-            {description !== null ? (
-              <MarkdownEditor
-                label="Description"
-                taskId={task.id}
-                attachments={task.attachments}
-                value={description}
-                onChange={setDescription}
-                autoFocus
-                focused
-                rows={8}
-                placeholder="What, why, and what done looks like. Paste screenshots straight in."
-                onError={(message) => toast({ tone: 'rose', message })}
-                onSubmit={saveDescription}
-                actions={
-                  <>
-                    <Button size="sm" variant="ghost" onClick={() => setDescription(null)}>
-                      Cancel
-                    </Button>
-                    <Button size="sm" variant="primary" onClick={saveDescription}>
-                      Save
-                    </Button>
-                  </>
-                }
-              />
-            ) : task.description.trim() ? (
-              <div className="task-description" onDoubleClick={() => setDescription(task.description)}>
-                <Markdown text={task.description} files={task.attachments} />
-              </div>
-            ) : (
-              <button type="button" className="dashed-row" onClick={() => setDescription('')}>
-                <Plus aria-hidden />
-                Add a description: what, why, and what done looks like
-              </button>
-            )}
-          </Section>
+          {task.flag && <FlagNotice flag={task.flag} onClear={() => void page.clearFlag()} />}
+          <WaitingNotice dependencies={task.depends_on} onOpen={onOpen} />
+          <Description page={page} />
 
           <Section
             title="Subtasks"
@@ -371,7 +160,7 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
             </ul>
           </Section>
 
-          <Runs runs={runs} onStop={(run) => void act(() => api.stopRun(run))} />
+          <Runs runs={page.runs} onStop={(run) => void page.stopRun(run)} />
 
           <Section
             className="task-section--activity"
@@ -396,7 +185,7 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
               setEditing={setEditingComment}
               onSave={(id, body) => void act(() => api.updateComment(id, body)).then((ok) => ok && setEditingComment(null))}
               onDelete={(id) => void act(() => api.deleteComment(id))}
-              onError={(message) => toast({ tone: 'rose', message })}
+              onError={fail}
             />
             <MarkdownEditor
               compact
@@ -406,7 +195,7 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
               onChange={setComment}
               rows={2}
               placeholder="Write a comment…"
-              onError={(message) => toast({ tone: 'rose', message })}
+              onError={fail}
               onSubmit={sendComment}
               actions={
                 <Button size="sm" variant="primary" disabled={!comment.trim()} onClick={sendComment}>
@@ -446,14 +235,14 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
                         }
                         onClick={() => {
                           close()
-                          if (c.id !== task.column_id) void act(() => api.moveTask(task.id, c.id, Number.MAX_SAFE_INTEGER))
+                          if (c.id !== task.column_id) void page.moveTo(c.id)
                         }}
                       >
                         {c.name}
                       </MenuItem>
                     ))}
                     <div className="menu-divider" />
-                    <MenuItem lead={<ArrowRight aria-hidden />} onClick={() => (close(), setMoving(true))}>
+                    <MenuItem lead={<ArrowRight aria-hidden />} onClick={() => (close(), setDialog('move'))}>
                       Move to another board…
                     </MenuItem>
                   </>
@@ -481,7 +270,7 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
                       end={t.id === task.type_id && <Check aria-hidden className="menu-check" />}
                       onClick={() => {
                         close()
-                        if (t.id !== task.type_id) void act(() => api.updateTask(task.id, { type_id: t.id }))
+                        if (t.id !== task.type_id) void page.setType(t.id)
                       }}
                     >
                       {t.name}
@@ -493,10 +282,9 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
             <Prop label="Parent">
               {task.parent ? (
                 <span className="parent-value">
-                  <button type="button" className={cx('parent-chip', `bx-tone-${task.parent.type_color}`)} onClick={() => onOpen(task.parent!.id)}>
-                    <Diamond aria-hidden />
+                  <ParentChip parent={task.parent} onOpen={onOpen}>
                     <span>{task.parent.title}</span>
-                  </button>
+                  </ParentChip>
                   <IconButton size="sm" variant="ghost" label="Detach from the parent" icon={<X />} onClick={() => void act(() => api.updateTask(task.id, { parent_id: null }))} />
                 </span>
               ) : (
@@ -576,53 +364,32 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
             )}
           </Panel>
 
-          <FilesPanel page={{ task, act, fail }} />
+          <FilesPanel page={page} />
 
-          <Button size="sm" variant="ghost" icon={<Trash2 />} className="rail-delete" onClick={() => setConfirmDelete(true)}>
+          <Button size="sm" variant="ghost" icon={<Trash2 />} className="rail-delete" onClick={() => setDialog('delete')}>
             Delete {task.type_name.toLowerCase()}
           </Button>
         </aside>
       </div>
 
       <MoveDialog
-        open={moving}
+        open={dialog === 'move'}
         task={task}
         boards={boards}
-        onClose={() => setMoving(false)}
-        onMove={async (columnId) => {
-          const ok = await act(() => api.moveTask(task.id, columnId, Number.MAX_SAFE_INTEGER))
-          if (ok) setMoving(false)
+        onClose={() => setDialog(null)}
+        onMove={async (column) => {
+          if (await page.moveTo(column)) setDialog(null)
         }}
       />
-      <Modal
-        open={confirmDelete}
-        onClose={() => setConfirmDelete(false)}
-        icon={<Trash2 />}
-        tone="rose"
-        title={`Delete #${task.id}?`}
-        description={`“${task.title}”, its comments and files are deleted.${task.subtasks.length ? ' Its subtasks stay, as tasks of their own.' : ''}`}
-        actions={
-          <>
-            <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
-              Keep it
-            </Button>
-            <Button
-              variant="danger"
-              onClick={async () => {
-                try {
-                  await api.deleteTask(task.id)
-                  setConfirmDelete(false)
-                  toast({ tone: 'green', message: `Deleted #${task.id} “${task.title}”` })
-                  onDeleted(task.board_id)
-                } catch (err) {
-                  fail(err)
-                }
-              }}
-            >
-              Delete task
-            </Button>
-          </>
-        }
+      <DeleteDialog
+        open={dialog === 'delete'}
+        task={task}
+        onClose={() => setDialog(null)}
+        onDelete={async () => {
+          if (!(await page.remove())) return
+          setDialog(null)
+          onDeleted(task.board_id)
+        }}
       />
     </div>
   )

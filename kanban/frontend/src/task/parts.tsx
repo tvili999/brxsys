@@ -1,5 +1,7 @@
 import { cx } from '@brxsys/ui-kit'
+import { Diamond } from '@brxsys/ui-kit/icons'
 import type { ReactNode } from 'react'
+import type { TaskRef } from '../api'
 
 /** A part of the page's main column, with its title and buttons. */
 export function Section({
@@ -58,3 +60,13 @@ export const ChevronMark = () => (
     <path d="m6 9 6 6 6-6" />
   </svg>
 )
+
+/** The task's parent, which a click opens. */
+export function ParentChip({ parent, onOpen, children }: { parent: TaskRef; onOpen: (task: number) => void; children: ReactNode }) {
+  return (
+    <button type="button" className={cx('parent-chip', `bx-tone-${parent.type_color}`)} onClick={() => onOpen(parent.id)}>
+      <Diamond aria-hidden />
+      {children}
+    </button>
+  )
+}
