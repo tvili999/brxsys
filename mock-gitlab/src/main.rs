@@ -1,14 +1,23 @@
 //! A stand-in for GitLab's REST API, for developing and testing against. See README.md.
 
 mod api;
+mod auth;
 mod error;
+mod model;
+mod sample;
 #[cfg(test)]
 mod tests;
 
-use std::{env, net::SocketAddr, sync::Arc};
+use std::{
+    env,
+    net::SocketAddr,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 use axum::Router;
 use tracing_subscriber::EnvFilter;
+
+use model::Gitlab;
 
 const DEFAULT_URL: &str = "http://localhost:8929";
 
@@ -33,6 +42,7 @@ impl ExternalUrl {
 
 struct Mock {
     url: ExternalUrl,
+    gitlab: Mutex<Gitlab>,
 }
 
 type Shared = Arc<Mock>;
@@ -41,7 +51,12 @@ impl Mock {
     fn new(url: &str) -> Shared {
         Arc::new(Self {
             url: ExternalUrl::new(url),
+            gitlab: Mutex::new(sample::gitlab()),
         })
+    }
+
+    fn gitlab(&self) -> MutexGuard<'_, Gitlab> {
+        self.gitlab.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

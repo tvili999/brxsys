@@ -1,8 +1,9 @@
-//! Errors in GitLab's forms.
+//! Errors in GitLab's forms: `message` for what its code refuses, `error` for what its parameter
+//! checks do, and OAuth's `error` with `error_description` for tokens.
 
 use axum::{
     Json,
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -11,11 +12,71 @@ use serde_json::{Value, json};
 pub struct ApiError {
     status: StatusCode,
     body: Value,
+    /// For the `WWW-Authenticate` header.
+    challenge: Option<String>,
 }
+
+pub type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     fn new(status: StatusCode, body: Value) -> Self {
-        Self { status, body }
+        Self {
+            status,
+            body,
+            challenge: None,
+        }
+    }
+
+    fn oauth(status: StatusCode, error: &str, description: &str, scope: Option<&str>) -> Self {
+        let mut body = json!({ "error": error, "error_description": description });
+        let mut challenge = format!(
+            "Bearer realm=\"Protected by OAuth 2.0\", error=\"{error}\", error_description=\"{description}\""
+        );
+        if let Some(scope) = scope {
+            body["scope"] = scope.into();
+            challenge += &format!(", scope=\"{scope}\"");
+        }
+        Self {
+            status,
+            body,
+            challenge: Some(challenge),
+        }
+    }
+
+    /// No token, or one GitLab doesn't know.
+    pub fn unauthorized() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            json!({ "message": "401 Unauthorized" }),
+        )
+    }
+
+    pub fn expired() -> Self {
+        Self::oauth(
+            StatusCode::UNAUTHORIZED,
+            "invalid_token",
+            "Token is expired. You can either do re-authorization or token refresh.",
+            None,
+        )
+    }
+
+    pub fn revoked() -> Self {
+        Self::oauth(
+            StatusCode::UNAUTHORIZED,
+            "invalid_token",
+            "Token was revoked. You have to re-authorize from the user.",
+            None,
+        )
+    }
+
+    /// `scopes` are the ones that would do.
+    pub fn insufficient_scope(scopes: &[&str]) -> Self {
+        Self::oauth(
+            StatusCode::FORBIDDEN,
+            "insufficient_scope",
+            "The request requires higher privileges than provided by the access token.",
+            Some(&scopes.join(" ")),
+        )
     }
 
     pub fn no_route() -> Self {
@@ -32,6 +93,15 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.status, Json(self.body)).into_response()
+        let mut response = (self.status, Json(self.body)).into_response();
+        if let Some(value) = self
+            .challenge
+            .and_then(|value| HeaderValue::from_str(&value).ok())
+        {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, value);
+        }
+        response
     }
 }

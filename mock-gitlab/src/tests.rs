@@ -1,10 +1,11 @@
 //! Tests of the mock through its API, as a client sees it.
 
 mod routes;
+mod user;
 
 use axum::{
     body::{Body, to_bytes},
-    http::{Request, StatusCode, header},
+    http::{HeaderMap, Request, StatusCode, header},
 };
 use serde_json::Value;
 use tower::ServiceExt;
@@ -17,8 +18,19 @@ struct Client {
 
 struct Answer {
     status: StatusCode,
+    headers: HeaderMap,
     /// `Null` when it isn't JSON.
     json: Value,
+}
+
+impl Answer {
+    fn header(&self, name: &str) -> &str {
+        self.headers
+            .get(name)
+            .unwrap_or_else(|| panic!("no header {name}"))
+            .to_str()
+            .unwrap()
+    }
 }
 
 impl Client {
@@ -38,6 +50,7 @@ impl Client {
         let bytes = to_bytes(body, usize::MAX).await.unwrap();
         Answer {
             status: parts.status,
+            headers: parts.headers,
             json: serde_json::from_slice(&bytes).unwrap_or_default(),
         }
     }

@@ -15,13 +15,28 @@ this machine it's at http://localhost:8929, and from the containers on that netw
 `http://mock-gitlab:8929`. With a Rust toolchain, `cargo run` does the same without Docker.
 
 ```sh
-curl http://localhost:8929/api/v4/version
+curl -H 'PRIVATE-TOKEN: mock-anna' http://localhost:8929/api/v4/user
 ```
 
 | Variable | Default | |
 |---|---|---|
 | `EXTERNAL_URL` | `http://localhost:8929` | The address in the links it answers with. With a path (`http://localhost:8929/gitlab`), everything is under that path, as in a GitLab that shares its host. |
 | `LISTEN_ADDR` | `0.0.0.0:8929` | |
+
+## Users and tokens
+
+| Token | User | |
+|---|---|---|
+| `mock-anna` | anna | `api`: reads and comments |
+| `mock-anna-read` | anna | `read_api`: can't comment |
+| `mock-anna-user` | anna | `read_user`: only reads the user |
+| `mock-anna-expired` | anna | Expired |
+| `mock-anna-revoked` | anna | Revoked |
+| `mock-ben` | ben | `api` |
+| `mock-cara` | cara | `api` |
+
+A token is taken from the `PRIVATE-TOKEN` header, from `Authorization: Bearer`, or from the
+`private_token` parameter. Anything else is a wrong one.
 
 ## The API
 
@@ -30,4 +45,5 @@ exists, and the rest is a 404.
 
 | Endpoint | |
 |---|---|
-| `GET /version` | |
+| `GET /version`, `GET /user` | |
+| `GET /personal_access_tokens/self` | The token of the request: its scopes and when it expires |
