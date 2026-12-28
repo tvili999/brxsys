@@ -3,7 +3,9 @@
 
 mod api;
 mod diff;
+mod pages;
 mod samples;
+mod system;
 mod user;
 
 #[cfg(test)]
@@ -16,7 +18,9 @@ use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
 fn app() -> Router {
-    api::router().layer(TraceLayer::new_for_http())
+    api::router()
+        .merge(pages::router())
+        .layer(TraceLayer::new_for_http())
 }
 
 async fn shutdown_signal() {
@@ -46,6 +50,7 @@ async fn main() {
         .await
         .expect("failed to bind listener");
     tracing::info!(%addr, "listening");
+    tokio::spawn(system::register_pages());
 
     axum::serve(listener, app())
         .with_graceful_shutdown(shutdown_signal())
