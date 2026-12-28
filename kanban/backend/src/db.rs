@@ -36,6 +36,7 @@ mod tests {
     use sqlx::{Connection, SqliteConnection};
 
     use super::*;
+    use crate::metadata;
 
     /// Ids that were reused before are never handed out again, and a reused id's older history no
     /// longer points at the task that has it now.
@@ -179,5 +180,49 @@ mod tests {
             .await
             .unwrap();
         assert!(on);
+    }
+
+    /// The tasks from before metadata are kept, and can have some.
+    #[tokio::test]
+    async fn tasks_from_before_metadata_can_have_some() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("board.db");
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true);
+        let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+        let migrations: Vec<_> = MIGRATOR
+            .iter()
+            .take_while(|migration| migration.version < 20261228000000)
+            .collect();
+        for migration in &migrations {
+            sqlx::raw_sql(migration.sql.clone())
+                .execute(&mut conn)
+                .await
+                .unwrap();
+        }
+        sqlx::raw_sql(
+            "INSERT INTO boards (id, name) VALUES (1, 'One');
+             INSERT INTO columns (id, board_id, name, position) VALUES (1, 1, 'To do', 0);
+             INSERT INTO task_types (id, board_id, name, color, icon, position) VALUES (1, 1, 'Task', 'green', 'check', 0);
+             INSERT INTO tasks (id, board_id, column_id, type_id, position, title, created_by) VALUES (4, 1, 1, 1, 0, 'old', 'me');",
+        )
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        record_applied(&mut conn, &migrations).await;
+        conn.close().await.unwrap();
+
+        let pool = open(&path).await.unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        assert!(metadata::of_task(&mut conn, 4).await.unwrap().is_empty());
+        metadata::store(&mut conn, 4, "mr", "1").await.unwrap();
+        let title: String = sqlx::query_scalar(
+            "SELECT title FROM tasks JOIN task_metadata ON task_id = id WHERE name = 'mr'",
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(title, "old");
     }
 }
