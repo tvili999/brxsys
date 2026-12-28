@@ -1,4 +1,4 @@
-import { Avatar, Button, copyText, cx, formatBytes, formatTimeAgo, IconButton, Modal, Pill, Select, useToast } from '@brxsys/ui-kit'
+import { Avatar, Button, copyText, cx, formatTimeAgo, IconButton, Modal, Pill, useToast } from '@brxsys/ui-kit'
 import {
   ArrowLeft,
   ArrowRight,
@@ -6,39 +6,37 @@ import {
   CornerLeftUp,
   Diamond,
   Ellipsis,
-  FileText,
   Flag,
   Link2,
   Lock,
   Pencil,
   Plus,
-  SquareArrowOutUpRight,
-  Terminal,
   Trash2,
   X,
 } from '@brxsys/ui-kit/icons'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   api,
-  attachmentBlob,
   type Attachment,
   type Board,
   type BoardEvent,
   type Column,
   type Comment,
   type Run,
-  type RunStep,
   type TaskDetail,
   type TaskRef,
 } from '../api'
 import { Markdown } from '../Markdown'
 import { MarkdownEditor } from '../MarkdownEditor'
 import { Menu, MenuItem } from '../Menu'
-import { openAttachment } from '../preview'
 import { TaskPicker } from '../TaskPicker'
 import { lookOf, TypeIcon } from '../taskTypes'
 import { columnColor } from './columnColor'
+import { FilesPanel } from './FilesPanel'
+import { MoveDialog } from './MoveDialog'
+import { ChevronMark, Panel, Prop, Section } from './parts'
 import { subtaskProgress } from './progress'
+import { Runs } from './Runs'
 import { FILTERS, timeline, type Filter, type TimelineItem } from './timeline'
 
 type Props = {
@@ -373,17 +371,7 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
             </ul>
           </Section>
 
-          {runs.length > 0 && (
-            <Section className="task-section--runs" title="Automation runs" count={`${runs.length}`}>
-              <ul className="runs">
-                {runs.map((run) => (
-                  <li key={run.id}>
-                    <RunItem run={run} onStop={() => void act(() => api.stopRun(run.id))} />
-                  </li>
-                ))}
-              </ul>
-            </Section>
-          )}
+          <Runs runs={runs} onStop={(run) => void act(() => api.stopRun(run))} />
 
           <Section
             className="task-section--activity"
@@ -588,7 +576,7 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
             )}
           </Panel>
 
-          <Files task={task} act={act} onError={fail} />
+          <FilesPanel page={{ task, act, fail }} />
 
           <Button size="sm" variant="ghost" icon={<Trash2 />} className="rail-delete" onClick={() => setConfirmDelete(true)}>
             Delete {task.type_name.toLowerCase()}
@@ -636,133 +624,6 @@ export function TaskPage({ taskId, boards, me, live, version, onBack, onOpen, on
           </>
         }
       />
-    </div>
-  )
-}
-
-const runTone = { running: 'blue', succeeded: 'green', failed: 'rose', stopped: 'neutral' } as const
-const stepTone = { ...runTone, queued: 'neutral', waiting: 'peach' } as const
-
-/** A run: how it went, and its steps with their sessions. */
-function RunItem({ run, onStop }: { run: Run; onStop: () => void }) {
-  return (
-    <div className={cx('run', `run--${run.status}`)} aria-label={`Run ${run.id}`}>
-      <div className="run-head">
-        <Pill tone={runTone[run.status]}>{run.status}</Pill>
-        <span className="run-title">
-          Run {run.id} · {run.column_name}
-        </span>
-        <span className="run-when">
-          {run.username} · {formatTimeAgo(run.started_at)}
-        </span>
-        {run.status === 'running' && (
-          <Button size="sm" variant="ghost" onClick={onStop}>
-            Stop
-          </Button>
-        )}
-      </div>
-      {run.reason && run.status !== 'running' && <p className="run-reason">{run.reason}</p>}
-      {run.steps.length > 0 && (
-        <ol className="run-steps">
-          {run.steps.map((step) => (
-            <li key={step.id}>
-              <StepRow step={step} />
-            </li>
-          ))}
-        </ol>
-      )}
-    </div>
-  )
-}
-
-function StepRow({ step }: { step: RunStep }) {
-  const session =
-    step.session_id !== null && step.agent && !step.session_removed ? `/pages/${step.agent}/#${step.session_id}` : null
-  // A script step has a run in the scripts package rather than a session.
-  const scriptRun = step.kind === 'script' && step.script_package && step.script_run_id !== null ? `/pages/${step.script_package}/#/runs/${step.script_run_id}` : null
-  return (
-    <div className="run-step">
-      <span className={cx('step-dot', `bx-tone-${stepTone[step.status]}`)} aria-hidden />
-      <span className="step-name">
-        {step.name}
-        {step.round > 1 && <span className="step-round"> · round {step.round}</span>}
-        {step.nudges > 0 && (
-          <span className="step-round" title="The watchdog told it to go on after it stopped without reporting">
-            {' '}
-            · {step.nudges} {step.nudges === 1 ? 'nudge' : 'nudges'}
-          </span>
-        )}
-      </span>
-      <span className="step-status">{step.status}</span>
-      {session ? (
-        <a className="step-session" href={session} target="_top" title={`Open session ${step.session_id}`}>
-          <SquareArrowOutUpRight aria-hidden />
-          {step.session_id}
-        </a>
-      ) : (
-        step.session_id !== null && <span className="step-session step-session--gone">{step.session_id}</span>
-      )}
-      {scriptRun && (
-        <a className="step-session" href={scriptRun} target="_top" title={`Open the script's run ${step.script_run_id}`}>
-          <Terminal aria-hidden />
-          {step.script_run_id}
-        </a>
-      )}
-      {step.summary && <p className="step-summary">{step.summary}</p>}
-    </div>
-  )
-}
-
-const ChevronMark = () => (
-  <svg className="chevron-mark" viewBox="0 0 24 24" aria-hidden>
-    <path d="m6 9 6 6 6-6" />
-  </svg>
-)
-
-function Section({
-  title,
-  count,
-  actions,
-  className,
-  children,
-}: {
-  title: string
-  count?: string
-  actions?: ReactNode
-  className?: string
-  children: ReactNode
-}) {
-  return (
-    <section className={cx('task-section', className)} aria-label={title}>
-      <header>
-        <h2>
-          {title}
-          {count && <span className="task-section-count">{count}</span>}
-        </h2>
-        {actions && <div className="task-section-actions">{actions}</div>}
-      </header>
-      {children}
-    </section>
-  )
-}
-
-function Panel({ title, action, className, children }: { title: string; action?: ReactNode; className?: string; children: ReactNode }) {
-  return (
-    <section className={cx('rail-panel', className)} aria-label={title}>
-      <header>
-        <h2>{title}</h2>
-        {action}
-      </header>
-      {children}
-    </section>
-  )
-}
-
-function Prop({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
-  return (
-    <div className={cx('prop', className)}>
-      <span className="prop-label">{label}</span>
-      <span className="prop-value">{children}</span>
     </div>
   )
 }
@@ -924,145 +785,5 @@ function CommentItem({ comment, me, taskId, files, editing, setEditing, onSave, 
         )}
       </div>
     </li>
-  )
-}
-
-/** The task's files: images as thumbnails, others as rows. A click opens one in the file viewer. */
-function Files({ task, act, onError }: { task: TaskDetail; act: (change: () => Promise<unknown>) => Promise<boolean>; onError: (err: unknown) => void }) {
-  const input = useRef<HTMLInputElement>(null)
-  const [busy, setBusy] = useState(false)
-  const images = task.attachments.filter((a) => a.content_type.startsWith('image/'))
-  const others = task.attachments.filter((a) => !a.content_type.startsWith('image/'))
-  // In the order they're shown, so ←/→ in the viewer goes through them the same way.
-  const open = (file: Attachment) => openAttachment([...images, ...others], file.id).catch(onError)
-  return (
-    <Panel
-      title="Files"
-      className="rail-panel--files"
-      action={<IconButton size="sm" variant="ghost" label="Attach a file" icon={<Plus />} disabled={busy} onClick={() => input.current?.click()} />}
-    >
-      <input
-        ref={input}
-        type="file"
-        multiple
-        hidden
-        aria-label="Attach a file"
-        onChange={async (event) => {
-          const files = [...(event.target.files ?? [])]
-          event.target.value = ''
-          if (!files.length) return
-          setBusy(true)
-          await act(async () => {
-            for (const file of files) await api.upload(task.id, file)
-          })
-          setBusy(false)
-        }}
-      />
-      {!task.attachments.length && <p className="muted">Paste or drop files into the description or a comment, or attach them here.</p>}
-      {images.length > 0 && (
-        <div className="thumbs">
-          {images.map((file) => (
-            <div key={file.id} className="thumb">
-              <button type="button" className="thumb-open" onClick={() => void open(file)} title={file.filename}>
-                <Thumb id={file.id} name={file.filename} />
-                <span className="thumb-name">{file.filename}</span>
-              </button>
-              <IconButton size="sm" variant="ghost" label={`Remove ${file.filename}`} icon={<X />} className="row-remove" onClick={() => void act(() => api.deleteAttachment(file.id))} />
-            </div>
-          ))}
-        </div>
-      )}
-      {others.map((file) => (
-        <div key={file.id} className="file">
-          <button type="button" className="file-open" onClick={() => void open(file)}>
-            <FileText aria-hidden />
-            <span className="file-name">{file.filename}</span>
-            <span className="file-size">{formatBytes(file.size)}</span>
-          </button>
-          <IconButton size="sm" variant="ghost" label={`Remove ${file.filename}`} icon={<X />} className="row-remove" onClick={() => void act(() => api.deleteAttachment(file.id))} />
-        </div>
-      ))}
-    </Panel>
-  )
-}
-
-function Thumb({ id, name }: { id: number; name: string }) {
-  const [url, setUrl] = useState<string | null>(null)
-  useEffect(() => {
-    let live = true
-    attachmentBlob(id).then((blob) => live && setUrl(blob), () => {})
-    return () => {
-      live = false
-    }
-  }, [id])
-  return url ? <img src={url} alt={name} /> : <span className="thumb-loading" />
-}
-
-/** Moves the task to a column of another board. */
-function MoveDialog({ open, task, boards, onClose, onMove }: { open: boolean; task: TaskDetail; boards: Board[]; onClose: () => void; onMove: (column: number) => void }) {
-  const others = boards.filter((b) => b.id !== task.board_id)
-  const [board, setBoard] = useState<number | null>(null)
-  const [columns, setColumns] = useState<Column[]>([])
-  const [column, setColumn] = useState<number | null>(null)
-  useEffect(() => {
-    if (open) setBoard(others[0]?.id ?? null)
-  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (board === null) return
-    let live = true
-    api.board(board).then((view) => {
-      if (!live) return
-      setColumns(view.columns)
-      setColumn(view.columns[0]?.id ?? null)
-    })
-    return () => {
-      live = false
-    }
-  }, [board])
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      icon={<ArrowRight />}
-      title={`Move #${task.id} to another board`}
-      description="It keeps its comments, files, subtasks and dependencies; its type becomes the board's type of the same name, else its default."
-      actions={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" disabled={column === null} onClick={() => column !== null && onMove(column)}>
-            Move
-          </Button>
-        </>
-      }
-    >
-      {others.length ? (
-        <div className="move-form">
-          <label>
-            <span>Board</span>
-            <Select value={board ?? ''} onChange={(event) => setBoard(Number(event.target.value))}>
-              {others.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </Select>
-          </label>
-          <label>
-            <span>Column</span>
-            <Select value={column ?? ''} onChange={(event) => setColumn(Number(event.target.value))}>
-              {columns.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
-          </label>
-        </div>
-      ) : (
-        <p>There's no other board yet.</p>
-      )}
-    </Modal>
   )
 }
