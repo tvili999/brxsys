@@ -1,0 +1,73 @@
+/* The pages, and what's in the viewer's place while it has nothing to show. Tokens, base styles and
+   components come from @brxsys/ui-kit. */
+
+/* A little room for the shadows and focus rings, which the frame would cut off. */
+.in-task #root {
+  padding: 2px;
+}
+
+.open-page {
+  padding-top: 32px;
+  padding-bottom: 48px;
+}
+
+.open-form {
+  display: flex;
+  gap: 10px;
+  margin: 20px 0;
+}
+
+.open-form .bx-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.open-form .bx-button {
+  height: var(--bx-control-height);
+}
+
+.notice {
+  max-width: 560px;
+  margin: 40px auto;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+
+.loading {
+  display: flex;
+  justify-content: center;
+  padding: 80px 0;
+  color: var(--bx-text-2);
+}
+
+.connect-frame {
+  display: block;
+  width: 100%;
+  height: calc(100dvh - 4px);
+  min-height: 420px;
+  border: 0;
+  border-radius: var(--bx-radius-card);
+  background: var(--bx-surface-2);
+}
+
+/* In a card of the page, there's something above it. */
+.open-card .connect-frame {
+  height: 520px;
+}
+
+@media (width < 640px) {
+  .in-task #root {
+    padding: 0;
+  }
+
+  .open-page {
+    padding-top: 20px;
+  }
+
+  /* The changes go to the screen's edges, on this page too. */
+  .open-card {
+    margin: 0 -16px;
+    padding: 16px 0;
+    border-radius: 0;
+  }
+}

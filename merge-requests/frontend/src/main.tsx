@@ -1,12 +1,21 @@
 import '@brxsys/ui-kit/styles.css'
-import { Container, PageHeader } from '@brxsys/ui-kit'
+import './index.css'
+import './viewer.css'
+import './tree.css'
+import './files.css'
+import { getTaskView } from '@brxsys/client'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { OpenPage } from './OpenPage'
+import { TaskPage } from './TaskPage'
+
+// Closing the sheet of files steps back in the history, which mustn't undo going to a file.
+window.history.scrollRestoration = 'manual'
+
+const view = getTaskView()
+// In a task the page has no margins of its own.
+document.documentElement.classList.toggle('in-task', view !== null)
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Container>
-      <PageHeader title="Merge requests" />
-    </Container>
-  </StrictMode>,
+  <StrictMode>{view ? <TaskPage view={view} /> : <OpenPage />}</StrictMode>,
 )
