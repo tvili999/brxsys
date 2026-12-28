@@ -25,7 +25,10 @@ use crate::{
 };
 use index::{IndexModel, Trouble};
 pub use index::start;
+#[cfg(test)]
+pub use index::sync;
 pub use provider::Providers;
+pub use query::{Found, search as find};
 
 #[derive(Clone)]
 pub struct Search(Arc<Inner>);

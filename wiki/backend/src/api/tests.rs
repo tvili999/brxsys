@@ -1073,3 +1073,53 @@ async fn older_versions_are_kept_with_where_their_moves_came_from() {
         ]
     );
 }
+
+#[tokio::test]
+async fn a_change_says_what_it_did_in_the_history() {
+    let api = Api::new().await;
+    let new = json!({ "title": "Backups", "content": "a", "summary": " How they're made " });
+    let id = api.ok(SESSION, Method::POST, "/pages", new).await["id"]
+        .as_i64()
+        .unwrap();
+    let edit = json!({ "version": 1, "content": "b", "summary": "Corrected the time" });
+    api.edit(SESSION, id, edit).await;
+    // A new name is told whatever the summary says.
+    let edit = json!({ "version": 2, "title": "Copies", "summary": "A clearer name" });
+    api.edit(SESSION, id, edit).await;
+    let edit = json!({ "version": 3, "content": "c", "summary": "  " });
+    api.edit(SESSION, id, edit).await;
+    assert_eq!(
+        api.versions(id).await,
+        [
+            "edit: Edited the text",
+            "rename: Renamed from “Backups” to “Copies”: A clearer name",
+            "edit: Corrected the time",
+            "create: Created the page: How they're made",
+        ]
+    );
+
+    let page = format!("/pages/{id}");
+    for summary in ["x".repeat(301), "two\nlines".into()] {
+        let edit = json!({ "version": 4, "content": "d", "summary": summary });
+        let (status, answer) = api.call(SESSION, Method::PATCH, &page, edit).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        let new = json!({ "title": "x", "summary": summary });
+        let (status, _) = api.call(SESSION, Method::POST, "/pages", new).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(api.get(&page).await["version"], 4);
+}
+
+/// A person's own saves are merged, but not one with a summary into those before it.
+#[tokio::test]
+async fn a_summary_doesnt_describe_the_saves_before_it() {
+    let api = Api::new().await;
+    let id = api.page("Home", None).await;
+    api.edit(ALICE, id, json!({ "version": 1, "content": "a" })).await;
+    let edit = json!({ "version": 2, "content": "b", "summary": "Only b" });
+    api.edit(ALICE, id, edit).await;
+    assert_eq!(
+        api.versions(id).await,
+        ["edit: Only b", "edit: Edited the text", "create: Created the page"]
+    );
+}

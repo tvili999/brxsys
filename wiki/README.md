@@ -79,6 +79,16 @@ Ctrl/Cmd+K, or the box over the tree, searches all pages by words and by meaning
 - While the provider is down, search is by words, and the settings page says what's wrong. What's
   missing is embedded once it's back.
 
+## For agent sessions
+
+- **The tool** `search` (`wiki_search` in a session, `backend/src/tools.rs`) gives the search's best passages
+  as text: each with its page, heading, place in the tree and link, and in full. It gives 5 by default and at
+  most 20, and needs no approval.
+- **Two skills** (`backend/src/skills/`): `reading` for finding and linking pages, and `writing` for where
+  things go and how to change pages safely. A test runs their examples, the `http` blocks.
+- Sessions change pages through the HTTP API with the agent's `brx_request`, as their user. Each change is
+  in the page's history with its session.
+
 ## HTTP API
 
 Under `/pkg/wiki/api`, e.g. with the agent's `brx_request`. Bodies and answers are JSON; errors are
@@ -88,8 +98,8 @@ Under `/pkg/wiki/api`, e.g. with the agent's `brx_request`. Bodies and answers a
 |---|---|
 | `GET /tree` | `{ pages: [{ id, parent_id, position, title, version, updated_at, depth }] }`, each page followed by its subpages. |
 | `GET /pages/<id>` | The page: `title`, `content`, `version`, `parent_id`, `position`, `path` (the pages it's under, from the top), `subpages`, and who created and changed it when. |
-| `POST /pages` | `{ title, content?, parent_id?, index? }`. `index` is the place among its siblings, from 0; the end without it. |
-| `PATCH /pages/<id>` | `{ version, title?, content? }`, or `{ version, title?, replacements: [{ old_text, new_text }] }`. |
+| `POST /pages` | `{ title, content?, parent_id?, index?, summary? }`. `index` is the place among its siblings, from 0; the end without it. |
+| `PATCH /pages/<id>` | `{ version, title?, content? }`, or `{ version, title?, replacements: [{ old_text, new_text }] }`, each with a `summary?`. |
 | `POST /pages/<id>/move` | `{ parent_id?, index? }`. `parent_id: null` is the top; without it, the parent stays. `index` doesn't count the page itself; without it, the page goes to the end of a new parent, and stays where it is under the same one. |
 | `DELETE /pages/<id>` | |
 | `POST /pages/<id>/revert` | `{ before, version }`: goes back to before the version `before`. `version` is the page's latest; `409` as with `PATCH` when it isn't. Answers with the page, and in `stays` why it couldn't go back to its old place, else `null`. |
@@ -107,6 +117,9 @@ Under `/pkg/wiki/api`, e.g. with the agent's `brx_request`. Bodies and answers a
 - `PATCH` answers `409` with the page as it is now in `current` when `version` isn't the latest.
 - Each `old_text` must be in the page exactly once. Replacements are made one after the other, all of
   them or none.
+- A `summary` is what the page's history says about the change, in at most 300 characters on one line.
+  Without one it only says that the text was edited. Such a change is a version of its own, but the same
+  person's own edits in the 10 minutes after it are still merged into it, and describe it anew.
 
 ## Development
 
