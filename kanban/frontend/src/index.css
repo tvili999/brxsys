@@ -1262,6 +1262,10 @@ body,
   font-weight: 700;
 }
 
+.rail-panel--pipeline .bx-button {
+  align-self: flex-start;
+}
+
 .prop {
   display: flex;
   align-items: center;
@@ -2855,6 +2859,7 @@ body,
   }
 
   .rail-panel--dependencies,
+  .rail-panel--pipeline,
   .rail-panel--files {
     order: 1;
   }
