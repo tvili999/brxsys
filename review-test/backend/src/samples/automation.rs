@@ -2,15 +2,17 @@
 
 use brxsys_review_provider_api::File;
 
-use crate::diff::{changed, hunk};
+use crate::diff::{added, changed, hunk};
 
 pub fn files() -> Vec<File> {
     vec![
+        added("migrations/0012_runs.sql", RUNS_SQL),
         changed(
             "src/api/runs.rs",
             hunk(14, 14, "pub fn router() -> Router {", API),
         ),
         changed("src/board.rs", hunk(41, 41, "impl Board {", BOARD)),
+        added("src/pipeline.rs", PIPELINE),
         changed(
             "src/runner.rs",
             hunk(80, 80, "impl Runner {", RUNNER) + &hunk(131, 138, "impl Runner {", RUNNER_END),
@@ -21,6 +23,20 @@ pub fn files() -> Vec<File> {
         ),
     ]
 }
+
+const RUNS_SQL: &str = "\
+-- What a card's stage started.
+CREATE TABLE runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    card_id INTEGER NOT NULL REFERENCES cards (id) ON DELETE CASCADE,
+    pipeline_id INTEGER NOT NULL REFERENCES pipelines (id),
+    state TEXT NOT NULL DEFAULT 'running',
+    started_at TEXT NOT NULL,
+    ended_at TEXT
+);
+
+CREATE INDEX runs_card ON runs (card_id, started_at);
+";
 
 const API: &str = r#"     Router::new()
          .route("/runs", get(list))
@@ -48,6 +64,28 @@ const BOARD: &str = "     pub async fn move_card(&self, card: CardId, to: Column
 +        self.runner.on_card_moved(&task, to).await
      }
  
+";
+
+const PIPELINE: &str = "\
+use crate::{board::ColumnId, step::Step};
+
+/// What a column does with the cards that enter it.
+pub struct Pipeline {
+    pub id: PipelineId,
+    pub column: ColumnId,
+    steps: Vec<Step>,
+}
+
+impl Pipeline {
+    /// The steps that wait for no other one.
+    pub fn first_steps(&self) -> impl Iterator<Item = &Step> {
+        self.steps.iter().filter(|step| step.after.is_empty())
+    }
+
+    pub fn next_steps(&self, done: StepId) -> impl Iterator<Item = &Step> {
+        self.steps.iter().filter(move |step| step.after.contains(&done))
+    }
+}
 ";
 
 const RUNNER: &str =

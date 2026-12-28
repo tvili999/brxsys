@@ -2,7 +2,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use brxsys_review_provider_api::{Error, Files, Provider, Review};
+use brxsys_review_provider_api::{Error, Files, NoDiff, Provider, Review};
 use serde::de::DeserializeOwned;
 use tower::ServiceExt;
 
@@ -73,7 +73,7 @@ async fn gives_the_samples_at_the_addresses_it_says() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!((found.number.as_str(), found.url), ("!41", address(41)));
     let (_, found) = client.get::<Files>(&files(41)).await;
-    assert_eq!(found.files.len(), 4);
+    assert_eq!(found.files.len(), 6);
 }
 
 #[test]
@@ -85,6 +85,22 @@ fn an_address_can_go_on_after_the_merge_request() {
         assert_eq!(samples::number_in(wrong), None, "{wrong}");
     }
     assert_eq!(samples::number_in(&(address(41) + "x")), None);
+}
+
+#[tokio::test]
+async fn has_every_kind_of_file_and_a_large_one() {
+    let client = Client::new();
+    let (_, every) = client.get::<Files>(&files(42)).await;
+    let why = |why| every.files.iter().any(|file| file.no_diff == Some(why));
+    assert!(why(NoDiff::Binary) && why(NoDiff::TooLarge));
+
+    let (_, large) = client.get::<Files>(&files(43)).await;
+    let changed: u32 = large
+        .files
+        .iter()
+        .map(|file| file.added.unwrap() + file.removed.unwrap())
+        .sum();
+    assert_eq!((large.files.len(), changed), (300, 20_000));
 }
 
 #[tokio::test]

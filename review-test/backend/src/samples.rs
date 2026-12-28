@@ -1,6 +1,8 @@
 //! The sample merge requests. All of them are made up, and so is where they are.
 
 mod automation;
+mod every_kind;
+mod large;
 
 use brxsys_review_provider_api::{File, Files, Review, State};
 
@@ -55,11 +57,32 @@ pub fn number_in(url: &str) -> Option<u32> {
 }
 
 pub fn all() -> Vec<Sample> {
-    vec![Sample {
-        number: 41,
-        title: "Run a stage’s automation when a card enters it",
+    let sample = |number, title, changes| Sample {
+        number,
+        title,
         state: State::Open,
         source_branch: "34-run-on-card",
-        changes: automation::files,
-    }]
+        changes,
+    };
+    const AUTOMATION: &str = "Run a stage’s automation when a card enters it";
+    vec![
+        sample(41, AUTOMATION, automation::files),
+        Sample {
+            state: State::Draft,
+            source_branch: "feature/<i>every-kind</i>-of-file-and-a-long-branch-name-to-go-with-it",
+            ..sample(
+                42,
+                "Escape <script>alert(\"&amp;\")</script> & <b>friends</b>",
+                every_kind::files,
+            )
+        },
+        Sample {
+            state: State::Merged,
+            ..sample(43, "Move every module to the new format", large::files)
+        },
+        Sample {
+            state: State::Closed,
+            ..sample(45, "Prepare the next one", Vec::new)
+        },
+    ]
 }
