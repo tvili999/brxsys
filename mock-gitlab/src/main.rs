@@ -9,6 +9,7 @@ mod diff;
 mod error;
 mod merge_requests;
 mod model;
+mod paging;
 mod sample;
 #[cfg(test)]
 mod tests;

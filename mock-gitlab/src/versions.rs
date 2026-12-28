@@ -3,6 +3,7 @@
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
+    response::Response,
     routing::get,
 };
 use serde::Deserialize;
@@ -11,16 +12,18 @@ use serde_json::{Value, json};
 use crate::{
     Shared,
     auth::Caller,
-    diff::File,
+    diff::{Content, File},
     error::{ApiError, ApiResult},
     merge_requests::{PATH, find},
     model::{MergeRequest, Version, sha, time},
+    paging::Paging,
 };
 
 pub fn router() -> Router<Shared> {
     Router::new()
         .route(&format!("{PATH}/versions"), get(versions))
         .route(&format!("{PATH}/versions/{{version}}"), get(version))
+        .route(&format!("{PATH}/diffs"), get(diffs))
 }
 
 #[derive(Deserialize)]
@@ -40,16 +43,13 @@ async fn versions(
     State(mock): State<Shared>,
     caller: Caller,
     Path((project, iid)): Path<(String, String)>,
-) -> ApiResult<Json<Value>> {
+    paging: Paging,
+) -> ApiResult<Response> {
     let user = caller.reader()?;
     let gitlab = mock.gitlab();
     let merge_request = &gitlab.merge_requests[find(&gitlab, user, &project, &iid)?];
-    let versions = merge_request.versions.iter().rev();
-    Ok(Json(
-        versions
-            .map(|version| version_json(merge_request, version))
-            .collect(),
-    ))
+    let versions: Vec<&Version> = merge_request.versions.iter().rev().collect();
+    Ok(paging.answer(&versions, |version| version_json(merge_request, version)))
 }
 
 /// One version with all its files: this endpoint has no pages.
@@ -101,6 +101,21 @@ async fn version(
     Ok(Json(body))
 }
 
+/// The files of the newest version.
+async fn diffs(
+    State(mock): State<Shared>,
+    caller: Caller,
+    Path((project, iid)): Path<(String, String)>,
+    Query(form): Query<DiffForm>,
+    paging: Paging,
+) -> ApiResult<Response> {
+    let user = caller.reader()?;
+    let gitlab = mock.gitlab();
+    let merge_request = &gitlab.merge_requests[find(&gitlab, user, &project, &iid)?];
+    let files = &merge_request.latest().files;
+    Ok(paging.answer(files, |file| file_json(file, form.headers())))
+}
+
 fn version_json(merge_request: &MergeRequest, version: &Version) -> Value {
     let empty = version.files.is_empty();
     json!({
@@ -120,8 +135,8 @@ fn file_json(file: &File, headers: bool) -> Value {
     let mode = |there| if there { "100644" } else { "0" };
     json!({
         "diff": file.diff(headers),
-        "collapsed": false,
-        "too_large": false,
+        "collapsed": file.content == Content::Collapsed,
+        "too_large": file.content == Content::TooLarge,
         "new_path": file.new_path,
         "old_path": file.old_path,
         "a_mode": mode(file.old.is_some()),
@@ -129,6 +144,6 @@ fn file_json(file: &File, headers: bool) -> Value {
         "new_file": file.old.is_none(),
         "renamed_file": file.old_path != file.new_path,
         "deleted_file": file.new.is_none(),
-        "generated_file": false,
+        "generated_file": file.generated,
     })
 }

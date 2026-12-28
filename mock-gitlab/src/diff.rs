@@ -94,6 +94,16 @@ pub fn hunk_header(hunk: &[Line]) -> String {
     )
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Content {
+    Text,
+    Binary,
+    /// GitLab leaves the diff out: for good when it's too large, or until it's asked for when the
+    /// diffs before it were already a lot.
+    TooLarge,
+    Collapsed,
+}
+
 #[derive(Clone)]
 pub struct File {
     pub old_path: String,
@@ -101,6 +111,8 @@ pub struct File {
     /// The text before and after. `None` when the file isn't there then.
     pub old: Option<String>,
     pub new: Option<String>,
+    pub content: Content,
+    pub generated: bool,
     pub lines: Vec<Line>,
 }
 
@@ -111,8 +123,28 @@ impl File {
             new_path: path.to_owned(),
             old: old.map(str::to_owned),
             new: new.map(str::to_owned),
+            content: Content::Text,
+            generated: false,
             lines: lines(old.unwrap_or_default(), new.unwrap_or_default()),
         }
+    }
+
+    pub fn renamed_from(self, old_path: &str) -> Self {
+        Self {
+            old_path: old_path.to_owned(),
+            ..self
+        }
+    }
+
+    pub fn generated(self) -> Self {
+        Self {
+            generated: true,
+            ..self
+        }
+    }
+
+    pub fn content(self, content: Content) -> Self {
+        Self { content, ..self }
     }
 
     /// The diff as the API gives it. With `headers` it starts with the file names, as Git's does.
@@ -123,6 +155,11 @@ impl File {
         };
         let old = name("a", &self.old_path, self.old.is_some());
         let new = name("b", &self.new_path, self.new.is_some());
+        match self.content {
+            Content::TooLarge | Content::Collapsed => return String::new(),
+            Content::Binary => return format!("Binary files {old} and {new} differ\n"),
+            Content::Text => {}
+        }
         let hunks = hunks(&self.lines);
         let mut diff = String::new();
         if headers && !hunks.is_empty() {

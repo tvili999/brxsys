@@ -67,19 +67,20 @@ pub fn refs(merge_request: u64, version: usize) -> DiffRefs {
 }
 
 fn merge_requests() -> Vec<MergeRequest> {
+    let basket = vec![files::basket(1), files::basket(2)];
     let shop = |iid, author, title, versions| merge_request(iid, 101, iid, author, title, versions);
     vec![
         MergeRequest {
             description: "The basket says when the order arrives.\n\n- [x] Weekends are skipped",
-            ..shop(
-                1,
-                ANNA,
-                "Show the delivery date in the basket",
-                vec![vec![]],
-            )
+            ..shop(1, ANNA, "Show the delivery date in the basket", basket)
         },
         shop(2, BEN, "Prepare the new checkout", vec![vec![]]),
-        shop(3, BEN, "Move the catalog to the new format", vec![vec![]]),
+        shop(
+            3,
+            BEN,
+            "Move the catalog to the new format",
+            vec![files::catalog()],
+        ),
         MergeRequest {
             state: "merged",
             ..shop(4, ANNA, "Remove the old banner", vec![files::banner()])
@@ -101,7 +102,7 @@ fn merge_requests() -> Vec<MergeRequest> {
             1,
             ANNA,
             "Describe <code> & \"quotes\"",
-            vec![vec![]],
+            vec![files::handbook()],
         ),
     ]
 }
