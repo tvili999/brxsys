@@ -6,8 +6,9 @@ use brxsys_review_provider_api::{FOR_USER_HEADER, USER_HEADER};
 
 use crate::api::Refusal;
 
-/// The signed-in user in person.
-pub struct User;
+/// The signed-in user's id.
+#[derive(Clone, Copy)]
+pub struct User(pub i64);
 
 impl<S: Send + Sync> FromRequestParts<S> for User {
     type Rejection = Refusal;
@@ -22,8 +23,8 @@ impl<S: Send + Sync> FromRequestParts<S> for User {
         parts
             .headers
             .get(USER_HEADER)
-            .and_then(|id| id.to_str().ok()?.parse::<i64>().ok())
-            .map(|_| Self)
+            .and_then(|id| id.to_str().ok()?.parse().ok())
+            .map(Self)
             .ok_or_else(|| Refusal::new(StatusCode::UNAUTHORIZED, "Nobody is signed in."))
     }
 }

@@ -54,7 +54,12 @@ fn address(number: u32) -> String {
 async fn answers_only_people() {
     let client = Client::new();
     let for_user = [("x-brxsys-user", "1"), ("x-brxsys-for-user", "1")];
-    for path in ["/review/v1/provider", &review(41), &files(41)] {
+    for path in [
+        "/review/v1/provider",
+        &review(41),
+        &files(41),
+        "/api/account",
+    ] {
         let (status, _) = client.send("GET", path, &for_user).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
         let (status, _) = client.send("GET", path, &[]).await;
@@ -110,4 +115,27 @@ async fn fails_as_the_contract_says() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = client.get::<Error>("/review/v1/review?url=nonsense").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = client.get::<Error>(&review(47)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
+async fn an_account_is_connected_for_its_user_only() {
+    let client = Client::new();
+    let (status, error) = client.get::<Error>(&files(44)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(error.connect.as_deref(), Some("/connect"));
+
+    client
+        .send("PUT", "/api/account", &[("x-brxsys-user", "2")])
+        .await;
+    assert_eq!(client.get::<Error>(&files(44)).await.0, status);
+    client
+        .send("PUT", "/api/account", &[("x-brxsys-user", "1")])
+        .await;
+    assert_eq!(client.get::<Files>(&files(44)).await.0, StatusCode::OK);
+    client
+        .send("DELETE", "/api/account", &[("x-brxsys-user", "1")])
+        .await;
+    assert_eq!(client.get::<Error>(&files(44)).await.0, status);
 }

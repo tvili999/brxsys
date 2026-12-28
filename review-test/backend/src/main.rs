@@ -1,5 +1,5 @@
 //! A review provider with sample data, to try the `merge-requests` viewer with and to copy when
-//! writing a provider.
+//! writing a provider. It keeps nothing: a restart forgets the connected accounts.
 
 mod api;
 mod diff;
