@@ -11,6 +11,7 @@ mod error;
 mod merge_requests;
 mod model;
 mod paging;
+mod params;
 mod sample;
 #[cfg(test)]
 mod tests;

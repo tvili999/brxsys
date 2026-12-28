@@ -59,3 +59,7 @@ exists, and the rest is a 404.
 | `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |
 | `GET …/diffs` | In pages, with `unidiff` |
 | `GET …/discussions`, `GET …/discussions/:id` | In pages |
+| `POST …/discussions` | On the merge request |
+| `POST …/discussions/:id/notes` | A reply |
+
+Parameters can be JSON, a form (also multipart) or in the address.

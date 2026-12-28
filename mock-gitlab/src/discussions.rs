@@ -1,11 +1,13 @@
-//! The discussions of a merge request: reading them.
+//! The discussions of a merge request: reading them and commenting.
 
 use axum::{
     Json, Router,
     extract::{Path, State},
+    http::StatusCode,
     response::Response,
-    routing::get,
+    routing::{get, post},
 };
+use chrono::Utc;
 use serde_json::{Value, json};
 
 use crate::{
@@ -15,7 +17,10 @@ use crate::{
     merge_requests::{PATH, find},
     model::{Gitlab, MergeRequest, Time, sha, time},
     paging::Paging,
+    params::Params,
 };
+
+const MAX_BODY: usize = 1_000_000;
 
 pub struct Discussion {
     pub id: String,
@@ -92,8 +97,9 @@ impl Discussion {
 pub fn router() -> Router<Shared> {
     let one = format!("{PATH}/discussions/{{discussion}}");
     Router::new()
-        .route(&format!("{PATH}/discussions"), get(discussions))
+        .route(&format!("{PATH}/discussions"), get(discussions).post(start))
         .route(&one, get(discussion))
+        .route(&format!("{one}/notes"), post(reply))
 }
 
 /// Oldest first.
@@ -128,12 +134,78 @@ async fn discussion(
     )))
 }
 
-/// On the merge request, or on a place in its changes when there's a `position`.
+async fn start(
+    State(mock): State<Shared>,
+    caller: Caller,
+    Path((project, iid)): Path<(String, String)>,
+    params: Params,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let user = caller.writer()?;
+    let mut gitlab = mock.gitlab();
+    let at = find(&gitlab, Some(user), &project, &iid)?;
+    let body = read_body(&params)?;
+    let note = gitlab.new_note(Kind::Thread, user, &body, Utc::now());
+    let discussion = Discussion::new(note);
+    let merge_request = &gitlab.merge_requests[at];
+    let answer = discussion_json(&gitlab, merge_request, &discussion, &mock.url.base);
+    gitlab.merge_requests[at].discussions.push(discussion);
+    gitlab.merge_requests[at].updated_at = Utc::now();
+    Ok((StatusCode::CREATED, Json(answer)))
+}
+
+async fn reply(
+    State(mock): State<Shared>,
+    caller: Caller,
+    Path((project, iid, id)): Path<(String, String, String)>,
+    params: Params,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let user = caller.writer()?;
+    let mut gitlab = mock.gitlab();
+    let at = find(&gitlab, Some(user), &project, &iid)?;
+    let in_discussion = find_discussion(&gitlab.merge_requests[at], &id)?;
+    let body = read_body(&params)?;
+    let mut note = gitlab.new_note(Kind::Thread, user, &body, Utc::now());
+    let merge_request = &mut gitlab.merge_requests[at];
+    let discussion = &mut merge_request.discussions[in_discussion];
+    match discussion.notes[0].kind {
+        Kind::System => return Err(ApiError::bad_request("Discussion is an individual note.")),
+        // The first reply makes a thread of a comment.
+        Kind::Comment => discussion.notes[0].kind = Kind::Thread,
+        Kind::Thread => {}
+    }
+    // A reply doesn't open a resolved thread again.
+    if discussion.resolved() {
+        note.resolved = Some((user, Utc::now()));
+    }
+    discussion.notes.push(note);
+    merge_request.updated_at = Utc::now();
+    let merge_request = &gitlab.merge_requests[at];
+    let note = merge_request.discussions[in_discussion].notes.last();
+    let note = note.expect("it was just added");
+    Ok((
+        StatusCode::CREATED,
+        Json(note_json(&gitlab, merge_request, note, &mock.url.base)),
+    ))
+}
+
 fn find_discussion(merge_request: &MergeRequest, id: &str) -> ApiResult<usize> {
     let mut discussions = merge_request.discussions.iter();
     discussions
         .position(|discussion| discussion.id == id)
         .ok_or_else(|| ApiError::not_found("Discussion"))
+}
+
+fn read_body(params: &Params) -> ApiResult<String> {
+    params.require(&["body"])?;
+    let body = params.text("body")?.unwrap_or_default();
+    if body.trim().is_empty() {
+        return Err(ApiError::note("note", &["can't be blank"]));
+    }
+    if body.chars().count() > MAX_BODY {
+        let error = format!("is too long (maximum is {MAX_BODY} characters)");
+        return Err(ApiError::note("note", &[&error]));
+    }
+    Ok(body)
 }
 
 pub fn discussion_json(

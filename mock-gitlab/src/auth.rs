@@ -11,7 +11,8 @@ use crate::{
     model::{Gitlab, Token},
 };
 
-/// The scopes that let a token read, and read the user it belongs to.
+/// The scopes that let a token write, read, and read the user it belongs to.
+const WRITE: &[&str] = &["api"];
 const READ: &[&str] = &["api", "read_api"];
 const READ_USER: &[&str] = &["api", "read_api", "read_user"];
 
@@ -61,6 +62,11 @@ impl Caller {
     /// Who reads, or `None` without a token: public projects can be read by anyone.
     pub fn reader(&self) -> ApiResult<Option<u64>> {
         self.with_scope(READ)
+    }
+
+    /// Who writes: never without a token.
+    pub fn writer(&self) -> ApiResult<u64> {
+        self.with_scope(WRITE)?.ok_or_else(ApiError::unauthorized)
     }
 
     /// The caller's own token, whatever it may do.

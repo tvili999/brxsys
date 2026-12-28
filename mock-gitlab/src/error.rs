@@ -19,7 +19,7 @@ pub struct ApiError {
 pub type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
-    fn new(status: StatusCode, body: Value) -> Self {
+    pub fn new(status: StatusCode, body: Value) -> Self {
         Self {
             status,
             body,
@@ -59,6 +59,16 @@ impl ApiError {
     /// A parameter of a wrong form, e.g. `page is invalid`.
     pub fn invalid(error: &str) -> Self {
         Self::new(StatusCode::BAD_REQUEST, json!({ "error": error }))
+    }
+
+    pub fn bad_request(message: &str) -> Self {
+        let message = format!("400 Bad request - {message}");
+        Self::new(StatusCode::BAD_REQUEST, json!({ "message": message }))
+    }
+
+    /// A note GitLab doesn't save. It shows the errors as Ruby writes them.
+    pub fn note(field: &str, errors: &[&str]) -> Self {
+        Self::bad_request(&format!("Note {{:{field}=>{errors:?}}}"))
     }
 
     /// No token, or one GitLab doesn't know.
