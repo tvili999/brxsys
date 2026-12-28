@@ -1,0 +1,7 @@
+{
+  "name": "merge-requests",
+  "version": "0.1.0",
+  "icon": "icon.svg",
+  "port": 8080,
+  "labels": { "brxsys.task-view": "1" }
+}
