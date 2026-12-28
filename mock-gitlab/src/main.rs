@@ -5,6 +5,7 @@
 
 mod api;
 mod auth;
+mod control;
 mod diff;
 mod discussions;
 mod error;
@@ -13,6 +14,7 @@ mod model;
 mod paging;
 mod params;
 mod positions;
+mod push;
 mod sample;
 #[cfg(test)]
 mod tests;
@@ -74,6 +76,7 @@ fn app(mock: Shared) -> Router {
     let path = mock.url.path.clone();
     let router = Router::new()
         .nest("/api/v4", api::router(mock.clone()))
+        .nest("/mock", control::router())
         .with_state(mock);
     if path.is_empty() {
         router

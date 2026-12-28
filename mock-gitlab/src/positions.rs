@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 use crate::{
-    diff::{File, Kind, Line},
+    diff::{self, File, Kind, Line},
     error::{ApiError, ApiResult},
     model::{DiffRefs, MergeRequest, Version, sha},
     params::Params,
@@ -92,6 +92,43 @@ impl Position {
             new_line: None,
             line_range: None,
         }
+    }
+
+    /// Where the comment is after a push from `from` to `to`, or `None` when its line isn't there
+    /// any more.
+    pub fn follow(&self, from: &Version, to: &Version) -> Option<Self> {
+        let named = |file: &&File| file.new_path == self.new_path;
+        let (before, file) = (from.files.iter().find(named)?, to.files.iter().find(named)?);
+        if self.position_type == "file" {
+            return Some(Self::on_file(to, file));
+        }
+        let moves = diff::lines(
+            before.new.as_deref().unwrap_or_default(),
+            file.new.as_deref().unwrap_or_default(),
+        );
+        let follow = |old_line: Option<u32>, new_line: Option<u32>| match new_line {
+            // It only has to be in the new file still, changed or not compared to the old one.
+            Some(new_line) => {
+                let mut stayed = moves.iter().filter(|line| line.kind == Kind::Unchanged);
+                let now = stayed.find(|line| line.old == new_line)?.new;
+                let mut lines = file.lines.iter();
+                lines.position(|line| line.new_line() == Some(now))
+            }
+            None => find_line(file, old_line, None),
+        };
+        let line = follow(self.old_line, self.new_line)?;
+        let mut position = Self::on_lines(to, file, line, line);
+        if let Some(LineRange { start, end }) = &self.line_range {
+            let end_at = |end: &RangeEnd| {
+                let line = follow(end.old_line, end.new_line)?;
+                Some(RangeEnd::new(file, &file.lines[line]))
+            };
+            position.line_range = Some(LineRange {
+                start: end_at(start)?,
+                end: end_at(end)?,
+            });
+        }
+        Some(position)
     }
 
     /// Reads the `position` of a new comment, as strictly as GitLab: it must be a line of one of

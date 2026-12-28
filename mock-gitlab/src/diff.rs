@@ -129,6 +129,18 @@ impl File {
         }
     }
 
+    /// The same file with another text after the change.
+    pub fn with_new(&self, new: Option<String>) -> Self {
+        Self {
+            lines: lines(
+                self.old.as_deref().unwrap_or_default(),
+                new.as_deref().unwrap_or_default(),
+            ),
+            new,
+            ..self.clone()
+        }
+    }
+
     pub fn renamed_from(self, old_path: &str) -> Self {
         Self {
             old_path: old_path.to_owned(),

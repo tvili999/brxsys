@@ -37,6 +37,15 @@ impl Project {
 /// Finds a merge request the way a path names it: the project by its id or its path. One the user
 /// can't see is answered as if it weren't there.
 pub fn find(gitlab: &Gitlab, user: Option<u64>, project: &str, iid: &str) -> ApiResult<usize> {
+    locate(gitlab, project, iid, |project| project.visible_to(user))
+}
+
+pub fn locate(
+    gitlab: &Gitlab,
+    project: &str,
+    iid: &str,
+    visible: impl Fn(&Project) -> bool,
+) -> ApiResult<usize> {
     let iid: u64 = iid
         .parse()
         .map_err(|_| ApiError::invalid("merge_request_iid is invalid"))?;
@@ -44,7 +53,7 @@ pub fn find(gitlab: &Gitlab, user: Option<u64>, project: &str, iid: &str) -> Api
         .projects
         .iter()
         .find(|it| it.path.eq_ignore_ascii_case(project) || it.id.to_string() == project)
-        .filter(|it| it.visible_to(user))
+        .filter(|it| visible(it))
         .ok_or_else(|| ApiError::not_found("Project"))?;
     gitlab
         .merge_requests

@@ -383,6 +383,8 @@ fn note_json(gitlab: &Gitlab, merge_request: &MergeRequest, note: &Note, url: &s
         "type": match note.kind {
             Kind::Thread => Some("DiscussionNote"),
             Kind::Diff => Some("DiffNote"),
+            // As the one that says that the discussion it's in is outdated.
+            Kind::System if note.position.is_some() => Some("DiffNote"),
             Kind::Comment | Kind::System => None,
         },
         "body": note.body,

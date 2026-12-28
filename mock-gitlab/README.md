@@ -96,3 +96,25 @@ Anything else, such as only one number for an unchanged line, is refused with th
 a `line_range` too, with the `line_code` or the numbers of its `start` and `end`. The mock also
 refuses one whose ends aren't lines of the file or are the wrong way round, so that a mistake there
 is noticed.
+
+## Changing it from a test
+
+Under `/mock`, without a token. The bodies are JSON.
+
+| Endpoint | |
+|---|---|
+| `POST /mock/reset` | Everything is as it was at the start |
+| `POST /mock/projects/:id/merge_requests/:iid/push` | A new version |
+
+Without anything in its body (`{}`), a push puts a line at the top of the first file. Its comments
+move along with their lines. A comment whose line changes is outdated: it stays at the version it was
+on, so its `head_sha` isn't the merge request's any more. What a push changes can be said:
+
+```json
+{
+  "files": { "docs/new.md": "The whole text\n", "src/basket/delivery.ts": null },
+  "change_lines": [{ "path": "src/basket/summary.ts", "new_line": 9 }]
+}
+```
+
+`null` deletes a file. A removed line is named by its `old_line`, and comes back.
