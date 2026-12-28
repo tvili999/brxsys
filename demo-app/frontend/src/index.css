@@ -38,6 +38,12 @@
   overflow-wrap: anywhere;
 }
 
+/* The tab in the kanban's tasks (`/task`), whose page is around it. */
+.task-view {
+  padding: 2px;
+  overflow-wrap: anywhere;
+}
+
 /* The page shown in the modal. The shell draws its close button over the top right corner, so the
    heading leaves room for it. */
 .modal-page {

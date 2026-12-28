@@ -47,6 +47,11 @@ export default defineConfig(({ command }) => ({
         target: backendUrl,
         rewrite: (path) => path.slice(publicPath.length - 1),
       },
+      // Its tab in the kanban's tasks (see the backend's task_view.rs).
+      [`${publicPath}task-view/`]: {
+        target: backendUrl,
+        rewrite: (path) => path.slice(publicPath.length - 1),
+      },
       // The UIs it has for the agent's chat (see the backend's ui.rs).
       [`${publicPath}ai/`]: {
         target: backendUrl,

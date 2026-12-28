@@ -1,5 +1,6 @@
 mod spa;
 mod system;
+mod task_view;
 mod ui;
 
 use std::{env, net::SocketAddr, path::PathBuf};
@@ -56,7 +57,10 @@ fn app(static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
         .route("/me", get(me));
-    let router = Router::new().nest("/api", api).merge(ui::router());
+    let router = Router::new()
+        .nest("/api", api)
+        .merge(ui::router())
+        .merge(task_view::router());
 
     // In dev, Vite serves the frontend and proxies /api here.
     let router = match static_dir {
