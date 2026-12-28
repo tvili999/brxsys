@@ -112,6 +112,7 @@ impl Kanban {
                 Scripts::at("http://127.0.0.1:9"),
                 "kanban".into(),
             )),
+            views: Default::default(),
         };
         (crate::api::router(state.clone()), state)
     }

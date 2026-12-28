@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 axum = "0.8.9"
+brxsys-task-view-api = { path = "../task-view-api" }
 brxsys-tool-api = { path = "../../agent/tool-api" }
 futures-util = "0.3.34"
 # The keys automation steps report with.
