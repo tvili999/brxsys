@@ -543,6 +543,7 @@ impl Automations {
                 };
                 drop(conn);
                 let Some(target) = target else {
+                    // The frontend knows a move that failed by this reason (`pipelineRun.ts`).
                     let reason = "a move had no column to move to".to_owned();
                     return self
                         .end(state, run.id, "failed", &reason, Some(&reason))
