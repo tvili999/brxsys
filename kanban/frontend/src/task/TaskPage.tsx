@@ -52,7 +52,8 @@ export function TaskPage({ taskId, version, onBoard, ...rest }: Props) {
     window.scrollTo?.(0, 0)
   }, [taskId])
 
-  if (!task) return <div className="task-page task-page--loading" aria-busy="true" />
+  // Another task's runs mustn't be taken for this one's.
+  if (task?.id !== taskId) return <div className="task-page task-page--loading" aria-busy="true" />
   return <LoadedPage page={{ ...page, task }} {...rest} />
 }
 

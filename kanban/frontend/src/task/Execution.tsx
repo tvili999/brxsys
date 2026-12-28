@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react'
 import type { Run, RunStep } from '../api'
 import { attemptsOf } from './pipelineRun'
 import { RunPipeline } from './RunPipeline'
-import { pickRun, pickStep, runLabel, shownRun, shownStep, type Picked } from './shown'
+import { knownPick, pickRun, pickStep, runLabel, shownRun, shownStep, type Picked } from './shown'
 import { StepView } from './StepView'
 import { formatMoment } from './times'
 import { useRunPipeline } from './useRunPipeline'
@@ -23,6 +23,12 @@ export function Execution({ runs, me, picked, onPick, onStop }: Props) {
   // While the user's token is asked for again there's none for a moment: the session stays.
   const known = useRef(me)
   if (me !== null) known.current = me
+
+  // The address names what's shown. Checked after every change, as it's rarely wrong.
+  useEffect(() => {
+    const known = knownPick(runs, picked)
+    if (known !== picked) onPick(known)
+  })
 
   const run = shownRun(runs, picked)
   const { pipeline, error, retry } = useRunPipeline(run?.id ?? null)
