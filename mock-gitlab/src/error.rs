@@ -43,6 +43,24 @@ impl ApiError {
         }
     }
 
+    /// What isn't there, or what the caller may not know about, e.g. `Project`.
+    pub fn not_found(what: &str) -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            json!({ "message": format!("404 {what} Not Found") }),
+        )
+    }
+
+    /// A record that isn't there, where GitLab doesn't say which.
+    pub fn no_record() -> Self {
+        Self::new(StatusCode::NOT_FOUND, json!({ "message": "404 Not found" }))
+    }
+
+    /// A parameter of a wrong form, e.g. `page is invalid`.
+    pub fn invalid(error: &str) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, json!({ "error": error }))
+    }
+
     /// No token, or one GitLab doesn't know.
     pub fn unauthorized() -> Self {
         Self::new(

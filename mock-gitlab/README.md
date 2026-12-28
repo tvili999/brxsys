@@ -38,6 +38,14 @@ curl -H 'PRIVATE-TOKEN: mock-anna' http://localhost:8929/api/v4/user
 A token is taken from the `PRIVATE-TOKEN` header, from `Authorization: Bearer`, or from the
 `private_token` parameter. Anything else is a wrong one.
 
+## Projects and merge requests
+
+| Project | Who sees it | Merge requests |
+|---|---|---|
+| `example/platform/web/shop` (101) | anna (maintainer), ben (developer) | `!1` to `!4`. `!4` is merged. |
+| `example/platform/api` (102) | ben | `!1` is a draft |
+| `example/handbook` (103) | Everyone, also without a token | `!1` |
+
 ## The API
 
 Under `/api/v4`, by [GitLab's documentation](https://docs.gitlab.com/api/rest/). Only what's here
@@ -47,3 +55,4 @@ exists, and the rest is a 404.
 |---|---|
 | `GET /version`, `GET /user` | |
 | `GET /personal_access_tokens/self` | The token of the request: its scopes and when it expires |
+| `GET /projects/:id/merge_requests/:iid` | |

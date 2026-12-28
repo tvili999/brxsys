@@ -2,11 +2,16 @@
 
 use chrono::{Duration, Utc};
 
-use crate::model::{Gitlab, Time, Token, User};
+use crate::model::{DiffRefs, Gitlab, MergeRequest, Project, Time, Token, User, Version, sha};
 
 const ANNA: u64 = 11;
 const BEN: u64 = 12;
 const CARA: u64 = 13;
+
+const DEVELOPER: u8 = 30;
+const MAINTAINER: u8 = 40;
+
+const SHOP: &str = "example/platform/web/shop";
 
 /// So that the times look the same relative to today whenever it's started.
 fn days_ago(days: i64) -> Time {
@@ -27,6 +32,79 @@ pub fn gitlab() -> Gitlab {
             user(CARA, "cara", "Cara Example"),
         ],
         tokens: tokens(),
+        projects: projects(),
+        merge_requests: merge_requests(),
+    }
+}
+
+fn projects() -> Vec<Project> {
+    let project = |id, path, public, members: &[(u64, u8)]| Project {
+        id,
+        path,
+        public,
+        members: members.to_vec(),
+    };
+    vec![
+        project(101, SHOP, false, &[(ANNA, MAINTAINER), (BEN, DEVELOPER)]),
+        project(102, "example/platform/api", false, &[(BEN, DEVELOPER)]),
+        project(103, "example/handbook", true, &[(ANNA, DEVELOPER)]),
+    ]
+}
+
+/// The refs of a merge request's version. The commits don't exist, only their ids.
+pub fn refs(merge_request: u64, version: usize) -> DiffRefs {
+    let base = sha(&format!("base of {merge_request}"));
+    DiffRefs {
+        start: base.clone(),
+        base,
+        head: sha(&format!("version {version} of {merge_request}")),
+    }
+}
+
+fn merge_requests() -> Vec<MergeRequest> {
+    let shop = |iid, author, title, versions| merge_request(iid, 101, iid, author, title, versions);
+    vec![
+        MergeRequest {
+            description: "The basket says when the order arrives.\n\n- [x] Weekends are skipped",
+            ..shop(1, ANNA, "Show the delivery date in the basket", 2)
+        },
+        shop(2, BEN, "Prepare the new checkout", 1),
+        shop(3, BEN, "Move the catalog to the new format", 1),
+        MergeRequest {
+            state: "merged",
+            ..shop(4, ANNA, "Remove the old banner", 1)
+        },
+        MergeRequest {
+            draft: true,
+            ..merge_request(5, 102, 1, BEN, "Draft: Limit the size of uploads", 1)
+        },
+        merge_request(6, 103, 1, ANNA, "Describe <code> & \"quotes\"", 1),
+    ]
+}
+
+fn merge_request(
+    id: u64,
+    project: u64,
+    iid: u64,
+    author: u64,
+    title: &'static str,
+    versions: usize,
+) -> MergeRequest {
+    MergeRequest {
+        id,
+        iid,
+        project,
+        title,
+        description: "",
+        state: "opened",
+        draft: false,
+        author,
+        source_branch: format!("feature-{iid}"),
+        created_at: days_ago(5),
+        updated_at: days_ago(1),
+        versions: (1..=versions)
+            .map(|at| Version { refs: refs(id, at) })
+            .collect(),
     }
 }
 

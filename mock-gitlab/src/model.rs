@@ -1,7 +1,9 @@
 //! What the mock GitLab has. All of it is in memory.
 
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use serde::Serialize;
 use serde_json::{Value, json};
+use sha1::{Digest, Sha1};
 
 pub type Time = DateTime<Utc>;
 
@@ -13,6 +15,8 @@ pub fn time(at: Time) -> String {
 pub struct Gitlab {
     pub users: Vec<User>,
     pub tokens: Vec<Token>,
+    pub projects: Vec<Project>,
+    pub merge_requests: Vec<MergeRequest>,
 }
 
 pub struct User {
@@ -34,6 +38,64 @@ pub struct Token {
     pub revoked: bool,
 }
 
+pub struct Project {
+    pub id: u64,
+    /// With its groups, e.g. `example/platform/shop`.
+    pub path: &'static str,
+    /// Anyone can read a public project, also without a token.
+    pub public: bool,
+    /// Users with their access level.
+    pub members: Vec<(u64, u8)>,
+}
+
+pub struct MergeRequest {
+    pub id: u64,
+    pub iid: u64,
+    pub project: u64,
+    pub title: &'static str,
+    pub description: &'static str,
+    /// `opened`, `closed` or `merged`.
+    pub state: &'static str,
+    pub draft: bool,
+    pub author: u64,
+    pub source_branch: String,
+    pub created_at: Time,
+    pub updated_at: Time,
+    /// Oldest first, and there's always one.
+    pub versions: Vec<Version>,
+}
+
+/// What the merge request was after a push.
+pub struct Version {
+    pub refs: DiffRefs,
+}
+
+/// The commits a diff is between: `base` is where the branch started, `start` where the target
+/// branch was, and `head` the newest commit.
+#[derive(Clone, PartialEq, Serialize)]
+pub struct DiffRefs {
+    #[serde(rename = "base_sha")]
+    pub base: String,
+    #[serde(rename = "head_sha")]
+    pub head: String,
+    #[serde(rename = "start_sha")]
+    pub start: String,
+}
+
+impl MergeRequest {
+    pub fn latest(&self) -> &Version {
+        self.versions.last().expect("there's always a version")
+    }
+}
+
+/// The SHA-1 of a text: file names in line codes, and the made-up commits.
+pub fn sha(text: &str) -> String {
+    Sha1::digest(text)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 impl Token {
     pub fn expired(&self) -> bool {
         self.expires_at <= Utc::now().date_naive()
@@ -46,6 +108,13 @@ impl Gitlab {
         self.users
             .iter()
             .find(|user| user.id == id)
+            .expect("ids come from the data")
+    }
+
+    pub fn project(&self, id: u64) -> &Project {
+        self.projects
+            .iter()
+            .find(|project| project.id == id)
             .expect("ids come from the data")
     }
 

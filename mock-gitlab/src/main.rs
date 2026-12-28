@@ -1,8 +1,12 @@
 //! A stand-in for GitLab's REST API, for developing and testing against. See README.md.
 
+// For the `json!` of a merge request, which has many fields.
+#![recursion_limit = "256"]
+
 mod api;
 mod auth;
 mod error;
+mod merge_requests;
 mod model;
 mod sample;
 #[cfg(test)]
