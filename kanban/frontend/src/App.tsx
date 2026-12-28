@@ -11,6 +11,7 @@ import { KanbanSettings } from './KanbanSettings'
 import { Menu, MenuItem } from './Menu'
 import { session } from './session'
 import { Sidebar, type Item } from './Sidebar'
+import { reloadsTask } from './task/reloads'
 import { TaskPage } from './task/TaskPage'
 
 /**
@@ -200,6 +201,8 @@ export default function App() {
   const loads = useRef(0)
   const boardRef = useRef(route.board)
   boardRef.current = route.board
+  const taskRef = useRef(route.task)
+  taskRef.current = route.task
   // For loads to leave a board that's gone; navigate is stable, the ref just saves an argument.
   const navigateRef = useRef(navigate)
   navigateRef.current = navigate
@@ -277,7 +280,7 @@ export default function App() {
           if (kind === 'board.deleted') navigateRef.current({ board: null, task: null }, true)
           else void loadBoard()
         }
-        if (/^(task|comment|attachment|column|type)\./.test(kind)) setTaskVersion((v) => v + 1)
+        if (reloadsTask(message.event, taskRef.current)) setTaskVersion((v) => v + 1)
         if (kind.startsWith('settings.')) setSettingsVersion((v) => v + 1)
         // Columns come and go with their pipelines.
         if (/^(pipeline|column)\./.test(kind) && board_id === boardRef.current) setPipelineVersion((v) => v + 1)
