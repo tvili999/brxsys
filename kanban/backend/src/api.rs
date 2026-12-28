@@ -1064,6 +1064,41 @@ mod tests {
         assert_eq!((&data["column"], &data["board"]), (&view["column_name"], &json!("Ops")));
     }
 
+    #[tokio::test]
+    async fn events_page_back() {
+        let api = Api::new().await;
+        let (b, _) = board(&api, "Dev", None).await;
+        let t = task(&api, b, "0", json!({})).await;
+        for title in 1..=6 {
+            // Another task's events in between aren't this one's.
+            task(&api, b, "other", json!({})).await;
+            let title = json!({ "title": title.to_string() });
+            api.ok(Method::PATCH, &format!("/tasks/{t}"), title).await;
+        }
+        let ids = |events: Value| -> Vec<i64> {
+            let events = events.as_array().unwrap();
+            events.iter().map(|e| e["id"].as_i64().unwrap()).collect()
+        };
+        let path = format!("/events?task_id={t}");
+        let all = ids(api.ok(Method::GET, &path, Value::Null).await);
+        assert_eq!(all.len(), 7);
+        let mut paged = Vec::new();
+        let mut page = ids(api
+            .ok(Method::GET, &format!("{path}&limit=3"), Value::Null)
+            .await);
+        while let Some(last) = page.last().copied() {
+            paged.extend(page);
+            let path = format!("{path}&limit=3&before={last}");
+            page = ids(api.ok(Method::GET, &path, Value::Null).await);
+        }
+        assert_eq!(paged, all);
+
+        let (status, _) = api
+            .call(Method::GET, &format!("{path}&before=x"), Value::Null)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
     async fn event_count(api: &Api, board: i64) -> usize {
         let path = format!("/events?board_id={board}");
         api.ok(Method::GET, &path, Value::Null)
