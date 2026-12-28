@@ -1,0 +1,99 @@
+import { cx } from '@brxsys/ui-kit'
+import { Activity, MessageSquare, Workflow } from '@brxsys/ui-kit/icons'
+import { useId, useRef, type KeyboardEvent } from 'react'
+import { TABS, type Tab } from '../route'
+import { CommentList } from './Comments'
+import { History } from './History'
+import { Runs } from './Runs'
+import { runDot, tabForKey } from './tabs'
+import { historyOf } from './timeline'
+import { useComments } from './useComments'
+import type { LoadedTask } from './useTask'
+
+const LOOKS = {
+  comments: { name: 'Comments', Icon: MessageSquare },
+  activity: { name: 'Activity', Icon: Activity },
+  execution: { name: 'Execution', Icon: Workflow },
+}
+
+type Props = {
+  page: LoadedTask
+  me: string | null
+  tab: Tab
+  onTab: (tab: Tab) => void
+}
+
+/** The task's conversation, its history and its automation runs, as tabs. */
+export function TaskTabs({ page, me, tab, onTab }: Props) {
+  const id = useId()
+  const buttons = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({})
+  const comments = useComments(page)
+  const history = historyOf(page.events)
+  const dot = runDot(page.runs)
+  const counts: Partial<Record<Tab, number>> = { comments: page.task.comments.length, activity: history.length }
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    // With a modifier it's the browser's, e.g. Alt+← goes back.
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const next = tabForKey(tab, event.key)
+    if (!next) return
+    event.preventDefault()
+    onTab(next)
+    buttons.current[next]?.focus()
+  }
+
+  const panel = (of: Tab) => ({
+    id: `${id}-${of}-panel`,
+    className: 'task-tabpanel',
+    role: 'tabpanel',
+    'aria-labelledby': `${id}-${of}`,
+    tabIndex: 0,
+    hidden: tab !== of,
+  })
+
+  return (
+    <div className="task-tabs">
+      <div className="task-tabs-bar">
+        <div className="task-tablist" role="tablist" aria-label="Task sections" onKeyDown={onKeyDown}>
+          {TABS.map((of) => {
+            const { name, Icon } = LOOKS[of]
+            return (
+              <button
+                key={of}
+                ref={(button) => {
+                  buttons.current[of] = button
+                }}
+                type="button"
+                role="tab"
+                id={`${id}-${of}`}
+                className="task-tab"
+                aria-selected={tab === of}
+                aria-controls={`${id}-${of}-panel`}
+                tabIndex={tab === of ? 0 : -1}
+                onClick={() => onTab(of)}
+              >
+                <span className="task-tab-icon" aria-hidden>
+                  <Icon />
+                </span>
+                {name}
+                {counts[of] !== undefined && <span className="task-tab-count">{counts[of]}</span>}
+                {of === 'execution' && dot && (
+                  <>
+                    <span className={cx('task-tab-dot', `bx-tone-${dot.tone}`)} title={`The latest run: ${dot.label}`} aria-hidden />
+                    <span className="bx-visually-hidden">{dot.label}</span>
+                  </>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      {/* Stays while it's hidden, so what's being written in it, or uploaded, isn't lost. */}
+      <div {...panel('comments')}>
+        <CommentList page={page} comments={comments} me={me} />
+      </div>
+      <div {...panel('activity')}>{tab === 'activity' && <History events={history} />}</div>
+      <div {...panel('execution')}>{tab === 'execution' && <Runs runs={page.runs} onStop={(run) => void page.stopRun(run)} />}</div>
+    </div>
+  )
+}

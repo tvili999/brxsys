@@ -1,8 +1,20 @@
 import { formatTimeAgo } from '@brxsys/ui-kit'
 import type { BoardEvent } from '../api'
 
+/** What happened to the task, oldest first. */
+export function History({ events }: { events: BoardEvent[] }) {
+  if (!events.length) return <p className="muted">Nothing has happened yet.</p>
+  return (
+    <ol className="timeline">
+      {events.map((event) => (
+        <HistoryItem key={event.id} event={event} />
+      ))}
+    </ol>
+  )
+}
+
 /** Something that happened to the task, as a line of the timeline. */
-export function HistoryItem({ event }: { event: BoardEvent }) {
+function HistoryItem({ event }: { event: BoardEvent }) {
   return (
     <li className="history">
       <span className="history-dot" />
