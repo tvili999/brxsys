@@ -18,6 +18,7 @@ mod push;
 mod sample;
 #[cfg(test)]
 mod tests;
+mod traffic;
 mod versions;
 
 use std::{
@@ -30,6 +31,7 @@ use axum::Router;
 use tracing_subscriber::EnvFilter;
 
 use model::Gitlab;
+use traffic::Traffic;
 
 const DEFAULT_URL: &str = "http://localhost:8929";
 
@@ -55,6 +57,7 @@ impl ExternalUrl {
 struct Mock {
     url: ExternalUrl,
     gitlab: Mutex<Gitlab>,
+    traffic: Mutex<Traffic>,
 }
 
 type Shared = Arc<Mock>;
@@ -64,11 +67,16 @@ impl Mock {
         Arc::new(Self {
             url: ExternalUrl::new(url),
             gitlab: Mutex::new(sample::gitlab()),
+            traffic: Mutex::default(),
         })
     }
 
     fn gitlab(&self) -> MutexGuard<'_, Gitlab> {
         self.gitlab.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn traffic(&self) -> MutexGuard<'_, Traffic> {
+        self.traffic.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

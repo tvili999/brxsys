@@ -1,6 +1,6 @@
 //! GitLab's REST API v4, the part a merge request's viewer needs.
 
-use axum::{Json, Router, extract::State, routing::get};
+use axum::{Json, Router, extract::State, middleware, routing::get};
 use serde_json::{Value, json};
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
     error::{ApiError, ApiResult},
     merge_requests,
     model::time,
-    versions,
+    traffic, versions,
 };
 
 pub fn router(mock: Shared) -> Router<Shared> {
@@ -23,6 +23,10 @@ pub fn router(mock: Shared) -> Router<Shared> {
         .merge(discussions::router())
         .fallback(async || ApiError::no_route())
         .method_not_allowed_fallback(async || ApiError::method_not_allowed())
+        .layer(middleware::from_fn_with_state(
+            mock.clone(),
+            traffic::middleware,
+        ))
         .with_state(mock)
 }
 

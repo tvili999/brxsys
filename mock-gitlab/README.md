@@ -67,6 +67,9 @@ exists, and the rest is a 404.
 
 Parameters can be JSON, a form (also multipart) or in the address, e.g. `position[new_line]=3`.
 
+Every answer has the `RateLimit-*` headers. A user can send 7200 requests in an hour, and then gets a
+429 with `Retry-After`.
+
 ### Commenting on a line
 
 ```sh
@@ -104,6 +107,7 @@ Under `/mock`, without a token. The bodies are JSON.
 | Endpoint | |
 |---|---|
 | `POST /mock/reset` | Everything is as it was at the start |
+| `GET /mock/requests`, `DELETE /mock/requests` | The newest 500 requests to the API: whose token they came with (never the token itself), their body and their answer |
 | `POST /mock/projects/:id/merge_requests/:iid/push` | A new version |
 
 Without anything in its body (`{}`), a push puts a line at the top of the first file. Its comments

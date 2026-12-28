@@ -123,6 +123,11 @@ impl ApiError {
     }
 }
 
+/// Over the rate limit: the one answer of GitLab's API that isn't JSON.
+pub fn too_many_requests() -> Response {
+    (StatusCode::TOO_MANY_REQUESTS, "Retry later\n").into_response()
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut response = (self.status, Json(self.body)).into_response();

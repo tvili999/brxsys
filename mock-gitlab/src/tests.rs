@@ -5,6 +5,7 @@ mod merge_requests;
 mod positions;
 mod push;
 mod routes;
+mod traffic;
 mod user;
 mod versions;
 
