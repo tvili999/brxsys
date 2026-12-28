@@ -1,0 +1,108 @@
+/* The task page's Metadata panel, and the dialog of a value. */
+
+.metadata {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.metadata-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  font-size: 13px;
+}
+
+.metadata-name {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  color: var(--bx-text-2);
+  font-family: var(--bx-font-mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* It has its place also while it's hidden, so that it covers neither the name nor the value. */
+.metadata-edit {
+  position: relative;
+  flex: none;
+  opacity: 0;
+}
+
+.metadata-row:hover .metadata-edit,
+.metadata-edit:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .metadata-edit {
+    opacity: 1;
+  }
+}
+
+.metadata-value {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metadata-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--bx-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.metadata-link:hover {
+  text-decoration: underline;
+}
+
+.metadata-link:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Right to left, an address that's still too long is cut at its start. */
+.metadata-address {
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metadata-link .lucide {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.metadata-title {
+  font-family: var(--bx-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.metadata-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.metadata-form textarea {
+  overflow-wrap: anywhere;
+}
+
+.metadata-copy {
+  align-self: flex-start;
+}
+
+.metadata-remove {
+  margin-right: auto;
+}
