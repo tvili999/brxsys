@@ -1,11 +1,11 @@
-//! The discussions of a merge request: reading them and commenting.
+//! The discussions of a merge request: reading them, commenting and resolving.
 
 use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
     response::Response,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ use crate::{
     auth::Caller,
     error::{ApiError, ApiResult},
     merge_requests::{PATH, find},
-    model::{Gitlab, MergeRequest, Time, sha, time},
+    model::{DEVELOPER, Gitlab, MAINTAINER, MergeRequest, Time, sha, time},
     paging::Paging,
     params::Params,
 };
@@ -68,6 +68,12 @@ impl Discussion {
             .iter()
             .filter(|note| note.resolvable() && note.resolved.is_none())
     }
+
+    pub fn set_resolved(&mut self, by: Option<u64>) {
+        for note in self.notes.iter_mut().filter(|note| note.resolvable()) {
+            note.resolved = by.map(|user| (user, Utc::now()));
+        }
+    }
 }
 
 impl Gitlab {
@@ -98,8 +104,9 @@ pub fn router() -> Router<Shared> {
     let one = format!("{PATH}/discussions/{{discussion}}");
     Router::new()
         .route(&format!("{PATH}/discussions"), get(discussions).post(start))
-        .route(&one, get(discussion))
+        .route(&one, get(discussion).put(resolve))
         .route(&format!("{one}/notes"), post(reply))
+        .route(&format!("{one}/notes/{{note}}"), put(edit).delete(delete))
 }
 
 /// Oldest first.
@@ -188,11 +195,126 @@ async fn reply(
     ))
 }
 
+async fn resolve(
+    State(mock): State<Shared>,
+    caller: Caller,
+    Path((project, iid, id)): Path<(String, String, String)>,
+    params: Params,
+) -> ApiResult<Json<Value>> {
+    let user = caller.writer()?;
+    let mut gitlab = mock.gitlab();
+    let at = find(&gitlab, Some(user), &project, &iid)?;
+    params.require(&["resolved"])?;
+    let resolved = params.flag("resolved")? == Some(true);
+    let in_discussion = find_discussion(&gitlab.merge_requests[at], &id)?;
+    let may = may_resolve(&gitlab, &gitlab.merge_requests[at], user);
+    let discussion = &mut gitlab.merge_requests[at].discussions[in_discussion];
+    if !may || !discussion.resolvable() {
+        return Err(ApiError::forbidden());
+    }
+    discussion.set_resolved(resolved.then_some(user));
+    let merge_request = &gitlab.merge_requests[at];
+    Ok(Json(discussion_json(
+        &gitlab,
+        merge_request,
+        &merge_request.discussions[in_discussion],
+        &mock.url.base,
+    )))
+}
+
+/// Changes a note's text, or resolves only that one.
+async fn edit(
+    State(mock): State<Shared>,
+    caller: Caller,
+    Path((project, iid, id, note)): Path<(String, String, String, String)>,
+    params: Params,
+) -> ApiResult<Json<Value>> {
+    let user = caller.writer()?;
+    let mut gitlab = mock.gitlab();
+    let at = find(&gitlab, Some(user), &project, &iid)?;
+    match (params.has("body"), params.has("resolved")) {
+        (true, true) => {
+            return Err(ApiError::invalid("body, resolved are mutually exclusive"));
+        }
+        (false, false) => {
+            return Err(ApiError::invalid(
+                "body, resolved are missing, exactly one parameter must be provided",
+            ));
+        }
+        _ => {}
+    }
+    let (in_discussion, in_notes) = find_note(&gitlab.merge_requests[at], &id, &note)?;
+    let merge_request = &gitlab.merge_requests[at];
+    let note = &merge_request.discussions[in_discussion].notes[in_notes];
+    let may_edit = may_edit(&gitlab, merge_request, note, user);
+    let may_resolve = may_resolve(&gitlab, merge_request, user);
+    let note = &mut gitlab.merge_requests[at].discussions[in_discussion].notes[in_notes];
+    if let Some(resolved) = params.flag("resolved")? {
+        if !may_resolve {
+            return Err(ApiError::forbidden());
+        }
+        if !note.resolvable() {
+            return Err(ApiError::bad_request("Note is not resolvable"));
+        }
+        note.resolved = resolved.then(|| (user, Utc::now()));
+    } else {
+        if !may_edit {
+            return Err(ApiError::forbidden());
+        }
+        note.body = read_body(&params)?;
+        note.updated_at = Utc::now();
+    }
+    let merge_request = &gitlab.merge_requests[at];
+    let note = &merge_request.discussions[in_discussion].notes[in_notes];
+    Ok(Json(note_json(
+        &gitlab,
+        merge_request,
+        note,
+        &mock.url.base,
+    )))
+}
+
+/// Deletes a note, and with the last one its discussion.
+async fn delete(
+    State(mock): State<Shared>,
+    caller: Caller,
+    Path((project, iid, id, note)): Path<(String, String, String, String)>,
+) -> ApiResult<StatusCode> {
+    let user = caller.writer()?;
+    let mut gitlab = mock.gitlab();
+    let at = find(&gitlab, Some(user), &project, &iid)?;
+    let (in_discussion, in_notes) = find_note(&gitlab.merge_requests[at], &id, &note)?;
+    let merge_request = &gitlab.merge_requests[at];
+    let note = &merge_request.discussions[in_discussion].notes[in_notes];
+    if !may_edit(&gitlab, merge_request, note, user) {
+        return Err(ApiError::forbidden());
+    }
+    let discussions = &mut gitlab.merge_requests[at].discussions;
+    let notes = &mut discussions[in_discussion].notes;
+    notes.remove(in_notes);
+    if notes.iter().all(|note| note.kind == Kind::System) {
+        discussions.remove(in_discussion);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 fn find_discussion(merge_request: &MergeRequest, id: &str) -> ApiResult<usize> {
     let mut discussions = merge_request.discussions.iter();
     discussions
         .position(|discussion| discussion.id == id)
         .ok_or_else(|| ApiError::not_found("Discussion"))
+}
+
+fn find_note(merge_request: &MergeRequest, id: &str, note: &str) -> ApiResult<(usize, usize)> {
+    let note: u64 = note
+        .parse()
+        .map_err(|_| ApiError::invalid("note_id is invalid"))?;
+    let at = find_discussion(merge_request, id)?;
+    let mut notes = merge_request.discussions[at].notes.iter();
+    let note = notes
+        .position(|it| it.id == note)
+        .ok_or_else(|| ApiError::not_found("Note"))?;
+    Ok((at, note))
 }
 
 fn read_body(params: &Params) -> ApiResult<String> {
@@ -206,6 +328,19 @@ fn read_body(params: &Params) -> ApiResult<String> {
         return Err(ApiError::note("note", &[&error]));
     }
     Ok(body)
+}
+
+/// Developers resolve, and whoever opened the merge request.
+fn may_resolve(gitlab: &Gitlab, merge_request: &MergeRequest, user: u64) -> bool {
+    let project = gitlab.project(merge_request.project);
+    merge_request.author == user || project.level(Some(user)) >= DEVELOPER
+}
+
+/// One's own notes, and for maintainers everyone's.
+fn may_edit(gitlab: &Gitlab, merge_request: &MergeRequest, note: &Note, user: u64) -> bool {
+    let project = gitlab.project(merge_request.project);
+    let maintainer = project.level(Some(user)) >= MAINTAINER;
+    note.kind != Kind::System && (maintainer || note.author == user)
 }
 
 pub fn discussion_json(

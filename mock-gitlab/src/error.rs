@@ -71,6 +71,10 @@ impl ApiError {
         Self::bad_request(&format!("Note {{:{field}=>{errors:?}}}"))
     }
 
+    pub fn forbidden() -> Self {
+        Self::new(StatusCode::FORBIDDEN, json!({ "message": "403 Forbidden" }))
+    }
+
     /// No token, or one GitLab doesn't know.
     pub fn unauthorized() -> Self {
         Self::new(

@@ -61,5 +61,8 @@ exists, and the rest is a 404.
 | `GET …/discussions`, `GET …/discussions/:id` | In pages |
 | `POST …/discussions` | On the merge request |
 | `POST …/discussions/:id/notes` | A reply |
+| `PUT …/discussions/:id` | `resolved`, by a developer or who opened the merge request |
+| `PUT …/discussions/:id/notes/:note_id` | `body` of one's own note, or `resolved` |
+| `DELETE …/discussions/:id/notes/:note_id` | One's own note. Maintainers can change everyone's. |
 
 Parameters can be JSON, a form (also multipart) or in the address.

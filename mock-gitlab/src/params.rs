@@ -110,11 +110,24 @@ impl Params {
         }
     }
 
+    pub fn has(&self, key: &str) -> bool {
+        self.get(key).is_some()
+    }
+
     pub fn text(&self, key: &str) -> ApiResult<Option<String>> {
         match self.get(key) {
             None => Ok(None),
             Some(Value::String(text)) => Ok(Some(text.clone())),
             Some(value @ (Value::Number(_) | Value::Bool(_))) => Ok(Some(value.to_string())),
+            Some(_) => Err(Self::invalid(key)),
+        }
+    }
+
+    pub fn flag(&self, key: &str) -> ApiResult<Option<bool>> {
+        match self.text(key)?.as_deref() {
+            None => Ok(None),
+            Some("true" | "t" | "1" | "on") => Ok(Some(true)),
+            Some("false" | "f" | "0" | "off") => Ok(Some(false)),
             Some(_) => Err(Self::invalid(key)),
         }
     }
