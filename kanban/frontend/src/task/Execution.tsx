@@ -1,9 +1,11 @@
 import { Button, cx } from '@brxsys/ui-kit'
 import { Check, LoaderCircle, Square, X } from '@brxsys/ui-kit/icons'
 import { useEffect, useRef } from 'react'
-import type { Run } from '../api'
+import type { Run, RunStep } from '../api'
+import { attemptsOf } from './pipelineRun'
 import { pickRun, pickStep, runLabel, shownRun, shownStep, type Picked } from './shown'
-import { STEP_LOOKS, StepExtras, StepView } from './StepView'
+import { STEP_LOOKS } from './stepLooks'
+import { StepView } from './StepView'
 import { formatMoment } from './times'
 
 type Props = {
@@ -24,6 +26,7 @@ export function Execution({ runs, me, picked, onPick, onStop }: Props) {
   const run = shownRun(runs, picked)
   if (!run) return <p className="muted">Nothing has run for this task yet.</p>
   const step = shownStep(run, picked)
+  const pick = (of: RunStep) => onPick(pickStep(runs, run, of))
   return (
     <>
       <RunCards runs={runs} shown={run} onPick={(next) => onPick(pickRun(runs, next))} />
@@ -42,11 +45,11 @@ export function Execution({ runs, me, picked, onPick, onStop }: Props) {
         <ol className="run-steps" aria-label="Steps">
           {run.steps.map((of) => (
             <li key={of.id}>
-              <button type="button" className="run-step" aria-pressed={of.id === step?.id} onClick={() => onPick(pickStep(runs, run, of))}>
+              <button type="button" className="run-step" aria-pressed={of.id === step?.id} onClick={() => pick(of)}>
                 <span className={cx('step-dot', `bx-tone-${STEP_LOOKS[of.status].tone}`)} aria-hidden />
                 <span className="step-name">
                   {of.name}
-                  <StepExtras step={of} />
+                  {of.round > 1 && <span className="step-extra"> · round {of.round}</span>}
                 </span>
                 <span className="step-status">{STEP_LOOKS[of.status].label}</span>
               </button>
@@ -54,7 +57,7 @@ export function Execution({ runs, me, picked, onPick, onStop }: Props) {
           ))}
         </ol>
       )}
-      {step && <StepView run={run} step={step} me={known.current} />}
+      {step && <StepView run={run} step={step} attempts={attemptsOf(run, step.node_id)} onPick={pick} me={known.current} />}
     </>
   )
 }

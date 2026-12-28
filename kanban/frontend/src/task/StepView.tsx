@@ -1,57 +1,58 @@
 import { Button, cx, EmptyState, Pill } from '@brxsys/ui-kit'
 import { CirclePause, Clock, LockKeyhole, MessageSquareX, Terminal } from '@brxsys/ui-kit/icons'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { Run, RunStep } from '../api'
+import { Attempts } from './Attempts'
 import { isLongReport, stepContent, type StepContent } from './shown'
 import { SessionFrame } from './SessionFrame'
+import { STEP_LOOKS } from './stepLooks'
 import { formatDuration, formatMoment } from './times'
 
-export const STEP_LOOKS = {
-  queued: { tone: 'neutral', label: 'Queued' },
-  running: { tone: 'blue', label: 'Running' },
-  waiting: { tone: 'peach', label: 'Waiting' },
-  succeeded: { tone: 'green', label: 'Done' },
-  failed: { tone: 'rose', label: 'Failed' },
-  stopped: { tone: 'neutral', label: 'Stopped' },
-} as const
-
-/** What the step's name goes with: its round when it's not the first, and the watchdog's nudges. */
-export function StepExtras({ step }: { step: RunStep }) {
-  return (
-    <>
-      {step.round > 1 && <span className="step-extra"> · round {step.round}</span>}
-      {step.nudges > 0 && (
-        <span className="step-extra" title="The watchdog told it to go on after it stopped without reporting">
-          {' '}
-          · {step.nudges} {step.nudges === 1 ? 'nudge' : 'nudges'}
-        </span>
-      )}
-    </>
-  )
+type Props = {
+  run: Run
+  step: RunStep
+  /** Every time the step ran in the run, with `step` among them. */
+  attempts: RunStep[]
+  onPick: (attempt: RunStep) => void
+  me: string | null
 }
 
 /** A step: how it went, its report, and its session as the agent's own page. The frame stays the
  * same one from step to step, so nothing here may be keyed by the step above it. */
-export function StepView({ run, step, me }: { run: Run; step: RunStep; me: string | null }) {
+export function StepView({ run, step, attempts, onPick, me }: Props) {
+  const panel = useId()
   const look = STEP_LOOKS[step.status]
   const content = stepContent(run, step, me)
-  const times = step.started_at && [formatMoment(step.started_at), step.ended_at && formatDuration(step.started_at, step.ended_at)]
+  const repeated = attempts.length > 1
+  const facts = [
+    repeated && `Attempt ${attempts.indexOf(step) + 1} of ${attempts.length}`,
+    step.started_at && formatMoment(step.started_at),
+    step.started_at && step.ended_at && formatDuration(step.started_at, step.ended_at),
+  ].filter(Boolean)
   return (
     <section className="step-view" aria-label={`Step ${step.name}`}>
       <header className="step-view-head">
         <h3>
           {step.name}
-          <StepExtras step={step} />
+          {step.nudges > 0 && (
+            <span className="step-extra" title="The watchdog told it to go on after it stopped without reporting">
+              {' '}
+              · {step.nudges} {step.nudges === 1 ? 'nudge' : 'nudges'}
+            </span>
+          )}
         </h3>
         <Pill tone={look.tone}>{look.label}</Pill>
-        {times && <span className="step-view-times">{times.filter(Boolean).join(' · ')}</span>}
+        {facts.length > 0 && <span className="step-view-times">{facts.join(' · ')}</span>}
       </header>
-      {step.ended_at && step.summary.trim() && <Report key={step.id} text={step.summary.trim()} />}
-      {content.kind === 'session' ? (
-        <SessionFrame key={content.agent} agent={content.agent} session={content.session} title={`The session of ${step.name}`} />
-      ) : (
-        <NoSession content={content} step={step} owner={run.username} />
-      )}
+      {repeated && <Attempts attempts={attempts} shown={step} onPick={onPick} panel={panel} />}
+      <div id={panel} {...(repeated && { role: 'tabpanel', 'aria-labelledby': `${panel}-${step.id}` })}>
+        {step.ended_at && step.summary.trim() && <Report key={step.id} text={step.summary.trim()} />}
+        {content.kind === 'session' ? (
+          <SessionFrame key={content.agent} agent={content.agent} session={content.session} title={`The session of ${step.name}`} />
+        ) : (
+          <NoSession content={content} step={step} owner={run.username} />
+        )}
+      </div>
     </section>
   )
 }
