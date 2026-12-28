@@ -150,3 +150,27 @@ select {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.fields {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 16px 0;
+}
+.fields label:not([hidden]) {
+  display: grid;
+  font-size: 13px;
+}
+.fields input {
+  box-sizing: border-box;
+  width: 150px;
+}
+code,
+pre {
+  font: 13px/1.5 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+pre {
+  margin: 8px 0;
+  white-space: pre-wrap;
+}

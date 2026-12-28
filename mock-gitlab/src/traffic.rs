@@ -37,6 +37,8 @@ pub struct Traffic {
     pub failures: Vec<Active>,
     /// Of requests and failures.
     pub last_id: u64,
+    /// Goes up when a request arrives or is answered, for the page.
+    pub changes: u64,
     /// By user, with an empty name for those without one.
     limits: HashMap<String, Limit>,
 }
@@ -46,6 +48,7 @@ impl Traffic {
         // The ids go on, because a request from before can still be waiting for its answer.
         *self = Self {
             last_id: self.last_id,
+            changes: self.changes + 1,
             ..Self::default()
         };
     }
@@ -139,6 +142,7 @@ struct Pending {
 impl Pending {
     fn finish(&self, change: impl FnOnce(&mut Logged)) {
         let mut traffic = self.mock.traffic();
+        traffic.changes += 1;
         let mut requests = traffic.requests.iter_mut();
         if let Some(logged) = requests.find(|logged| logged.id == self.id) {
             logged.milliseconds = Some(self.since.elapsed().as_millis() as u64);
@@ -189,6 +193,7 @@ pub async fn middleware(
             gave_up: false,
         };
         traffic.requests.push_back(logged);
+        traffic.changes += 1;
         if traffic.requests.len() > KEPT {
             traffic.requests.pop_front();
         }

@@ -1,7 +1,9 @@
 // The mock's page. It reads the state again and again, so what a client does shows by itself.
 
 import { h, send, table } from './dom.js'
+import { failures } from './failures.js'
 import { mergeRequest } from './merge-request.js'
+import { requests } from './requests.js'
 
 const POLL = 1500
 
@@ -10,12 +12,15 @@ const views = {
   '': mergeRequests,
   users,
   mr: mergeRequest,
+  requests,
+  failures,
 }
 
 const main = document.querySelector('main')
+const failing = document.getElementById('failing')
 const problem = document.getElementById('problem')
 
-/** What's shown now: the address, and the revision of the data. */
+/** What's shown now: the address, and what says that the data changed. */
 let shown = ''
 
 function mergeRequests(state) {
@@ -63,12 +68,17 @@ async function refresh() {
   try {
     const state = await send('GET', 'mock/state')
     const [view, ...rest] = address.replace(/^#?\/?/, '').split('/').map(decodeURIComponent)
-    const now = `${address} ${state.revision}`
+    failing.textContent = state.failing ? ` (${state.failing} on)` : ''
+    const live = view === 'requests' || view === 'failures'
+    const now = `${address} ${state.revision} ${live ? `${state.failing} ${state.requests}` : ''}`
     if (now !== shown) {
       const content = await (views[view] ?? mergeRequests)(state, rest, refresh)
       // Someone went on meanwhile, and that has its own refresh.
       if (address !== location.hash) return
+      const focused = document.activeElement
       main.replaceChildren(...content)
+      // The form for failures stays the same, but loses the focus when it's put in again.
+      if (focused.isConnected) focused.focus()
       shown = now
       for (const link of document.querySelectorAll('nav a')) {
         const current = link.getAttribute('href') === `#/${view === 'mr' ? '' : view}`

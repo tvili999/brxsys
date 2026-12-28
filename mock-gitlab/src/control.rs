@@ -39,7 +39,9 @@ async fn requests(State(mock): State<Shared>) -> Json<Value> {
 }
 
 async fn clear(State(mock): State<Shared>) -> StatusCode {
-    mock.traffic().requests.clear();
+    let mut traffic = mock.traffic();
+    traffic.requests.clear();
+    traffic.changes += 1;
     StatusCode::NO_CONTENT
 }
 
@@ -80,6 +82,7 @@ async fn fail(
     let active = Active::new(traffic.last_id, failure);
     let answer = failure_json(&active);
     traffic.failures.push(active);
+    traffic.changes += 1;
     Ok((StatusCode::CREATED, Json(answer)))
 }
 

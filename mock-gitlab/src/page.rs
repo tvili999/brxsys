@@ -35,6 +35,8 @@ pub fn router() -> Router<Shared> {
             "/merge-request.js",
             script(include_str!("page/merge-request.js")),
         )
+        .route("/failures.js", script(include_str!("page/failures.js")))
+        .route("/requests.js", script(include_str!("page/requests.js")))
         .route("/page.css", text("text/css", include_str!("page/page.css")))
         .fallback(other)
 }
@@ -68,6 +70,10 @@ async fn other(State(mock): State<Shared>, uri: Uri) -> Response {
 }
 
 async fn state(State(mock): State<Shared>) -> Json<Value> {
+    let (failing, requests) = {
+        let traffic = mock.traffic();
+        (traffic.failures.len(), traffic.changes)
+    };
     let gitlab = mock.gitlab();
     let users = gitlab.users.iter().map(|user| {
         let tokens = gitlab.tokens.iter().filter(|token| token.user == user.id);
@@ -93,6 +99,8 @@ async fn state(State(mock): State<Shared>) -> Json<Value> {
     Json(json!({
         "url": mock.url.base,
         "revision": gitlab.revision,
+        "failing": failing,
+        "requests": requests,
         "users": users.collect::<Vec<_>>(),
         "projects": projects.collect::<Vec<_>>(),
     }))
