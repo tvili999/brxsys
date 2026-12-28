@@ -42,7 +42,7 @@ A token is taken from the `PRIVATE-TOKEN` header, from `Authorization: Bearer`, 
 
 | Project | Who sees it | Merge requests |
 |---|---|---|
-| `example/platform/web/shop` (101) | anna (maintainer), ben (developer) | `!1` has every kind of change, in two versions. `!2` is empty. `!3` is very large: 320 files, one `too_large` and the last ones `collapsed`. `!4` is merged. |
+| `example/platform/web/shop` (101) | anna (maintainer), ben (developer) | `!1` has every kind of change, in two versions. `!2` is empty. `!3` is very large: 320 files, one `too_large` and the last ones `collapsed`, with 130 discussions. `!4` is merged. |
 | `example/platform/api` (102) | ben | `!1` is a draft |
 | `example/handbook` (103) | Everyone, also without a token | `!1` has texts that are easy to show wrong |
 
@@ -58,3 +58,4 @@ exists, and the rest is a 404.
 | `GET /projects/:id/merge_requests/:iid` | |
 | `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |
 | `GET …/diffs` | In pages, with `unidiff` |
+| `GET …/discussions`, `GET …/discussions/:id` | In pages |

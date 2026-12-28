@@ -10,8 +10,9 @@ use serde_json::{Value, json};
 use crate::{
     Shared,
     auth::Caller,
+    discussions::Kind,
     error::{ApiError, ApiResult},
-    model::{Gitlab, MergeRequest, Project, sha, time},
+    model::{DEVELOPER, Gitlab, MergeRequest, Project, sha, time},
 };
 
 pub const PATH: &str = "/projects/{project}/merge_requests/{iid}";
@@ -21,7 +22,7 @@ pub fn router() -> Router<Shared> {
 }
 
 impl Project {
-    fn level(&self, user: Option<u64>) -> u8 {
+    pub fn level(&self, user: Option<u64>) -> u8 {
         self.members
             .iter()
             .find(|(member, _)| Some(*member) == user)
@@ -135,11 +136,21 @@ fn merge_request_json(
             "full": format!("{}!{iid}", project.path),
         },
         "web_url": format!("{url}/{}/-/merge_requests/{iid}", project.path),
+        "user_notes_count": merge_request
+            .discussions
+            .iter()
+            .flat_map(|discussion| &discussion.notes)
+            .filter(|note| note.kind != Kind::System)
+            .count(),
+        "blocking_discussions_resolved": merge_request
+            .discussions
+            .iter()
+            .all(|discussion| !discussion.resolvable() || discussion.resolved()),
         "changes_count": merge_request.latest().files.len().to_string(),
         "diff_refs": refs,
         "head_pipeline": null,
         "subscribed": user == Some(merge_request.author),
         "first_contribution": false,
-        "user": { "can_merge": project.level(user) >= 30 },
+        "user": { "can_merge": project.level(user) >= DEVELOPER },
     })
 }

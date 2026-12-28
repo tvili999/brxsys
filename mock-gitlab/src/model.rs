@@ -5,9 +5,13 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::diff::File;
+use crate::{diff::File, discussions::Discussion};
 
 pub type Time = DateTime<Utc>;
+
+/// Access levels.
+pub const DEVELOPER: u8 = 30;
+pub const MAINTAINER: u8 = 40;
 
 /// A time as GitLab writes it.
 pub fn time(at: Time) -> String {
@@ -19,6 +23,8 @@ pub struct Gitlab {
     pub tokens: Vec<Token>,
     pub projects: Vec<Project>,
     pub merge_requests: Vec<MergeRequest>,
+    /// The newest id given to anything that was added.
+    pub last_id: u64,
 }
 
 pub struct User {
@@ -65,6 +71,8 @@ pub struct MergeRequest {
     pub updated_at: Time,
     /// Oldest first, and there's always one.
     pub versions: Vec<Version>,
+    /// Oldest first.
+    pub discussions: Vec<Discussion>,
 }
 
 /// What the merge request was after a push.

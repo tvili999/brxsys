@@ -6,6 +6,7 @@
 mod api;
 mod auth;
 mod diff;
+mod discussions;
 mod error;
 mod merge_requests;
 mod model;

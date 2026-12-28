@@ -1,20 +1,21 @@
 //! The sample data the mock starts with. All of it is made up.
 
+mod discussions;
 mod files;
 
 use chrono::{Duration, Utc};
 
 use crate::{
     diff::File,
-    model::{DiffRefs, Gitlab, MergeRequest, Project, Time, Token, User, Version, sha},
+    model::{
+        DEVELOPER, DiffRefs, Gitlab, MAINTAINER, MergeRequest, Project, Time, Token, User, Version,
+        sha,
+    },
 };
 
 const ANNA: u64 = 11;
 const BEN: u64 = 12;
 const CARA: u64 = 13;
-
-const DEVELOPER: u8 = 30;
-const MAINTAINER: u8 = 40;
 
 const SHOP: &str = "example/platform/web/shop";
 
@@ -30,7 +31,7 @@ pub fn gitlab() -> Gitlab {
         name,
         created_at: days_ago(400),
     };
-    Gitlab {
+    let mut gitlab = Gitlab {
         users: vec![
             user(ANNA, "anna", "Anna Example"),
             user(BEN, "ben", "Ben Example"),
@@ -39,7 +40,10 @@ pub fn gitlab() -> Gitlab {
         tokens: tokens(),
         projects: projects(),
         merge_requests: merge_requests(),
-    }
+        last_id: 1000,
+    };
+    discussions::add(&mut gitlab);
+    gitlab
 }
 
 fn projects() -> Vec<Project> {
@@ -135,6 +139,7 @@ fn merge_request(
         created_at: days_ago(5),
         updated_at: days_ago(1),
         versions: (1..).zip(versions).map(version).collect(),
+        discussions: vec![],
     }
 }
 
