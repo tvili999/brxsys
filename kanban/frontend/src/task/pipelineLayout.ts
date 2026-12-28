@@ -117,6 +117,33 @@ export function layoutFor(nodes: RunPipelineNode[], width: number): Layout {
   return turned.extent.width < flat.extent.width ? turned : flat
 }
 
+/** Room for the captions of the marks, which stick out of them, and for the controls below. */
+export const PADDING = { x: 34, top: 20, bottom: 46 }
+/** A pipeline that only fits smaller than this starts at a readable size instead, partly in view. */
+const LEAST_FIT = 0.5
+
+/** Where one axis starts, for `size` in `room`: in the middle, or as near to having `focus` there as
+ * leaves no gap at an end. */
+const startOf = (size: number, room: number, focus: number) =>
+  size <= room ? (room - size) / 2 : Math.min(0, Math.max(room - size, room / 2 - focus))
+
+/** The view a pipeline too long to fit its box starts with, around `focus` or else its beginning.
+ * Null when it fits. */
+export function longView({ boxes }: Layout, box: Size, focus?: Box): { x: number; y: number; zoom: number } | null {
+  const { width, height } = extentOf(boxes.values())
+  const room = { width: box.width - 2 * PADDING.x, height: box.height - PADDING.top - PADDING.bottom }
+  if (Math.min(room.width / width, room.height / height) >= LEAST_FIT) return null
+  const zoom = READABLE
+  const left = Math.min(...[...boxes.values()].map(({ x }) => x))
+  const top = Math.min(...[...boxes.values()].map(({ y }) => y))
+  const middle = focus ? { x: focus.x + focus.width / 2 - left, y: focus.y + focus.height / 2 - top } : { x: 0, y: 0 }
+  return {
+    x: PADDING.x + startOf(width * zoom, room.width, middle.x * zoom) - left * zoom,
+    y: PADDING.top + startOf(height * zoom, room.height, middle.y * zoom) - top * zoom,
+    zoom,
+  }
+}
+
 /** The nodes as they're read, along the way the pipeline goes. */
 export const inReadingOrder = <T extends { id: number }>(nodes: T[], boxes: Map<number, Box>, turned = false): T[] =>
   nodes.toSorted((a, b) => {

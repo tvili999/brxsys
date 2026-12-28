@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { NodeKind, RunPipelineNode } from '../api'
-import { extentOf, inReadingOrder, layout, layoutFor, sidesOf, type Box } from './pipelineLayout'
+import { extentOf, inReadingOrder, layout, layoutFor, longView, sidesOf, type Box } from './pipelineLayout'
 
 const node = (id: number, kind: NodeKind, x: number, y: number): RunPipelineNode => ({ id, kind, name: '', x, y, config: {}, target_column_id: null })
 
@@ -49,6 +49,33 @@ it('turns a pipeline that would be too small to read otherwise', () => {
   expect(layoutFor(TWO_CHECKS, 560).turned).toBe(false)
   expect(layoutFor(TWO_CHECKS, 340).turned).toBe(true)
   expect(layoutFor(TWO_CHECKS.slice(0, 2), 340).turned).toBe(false)
+})
+
+describe('the view of a long pipeline', () => {
+  const chain = layoutFor(Array.from({ length: 45 }, (_, i) => node(i + 1, 'agent', i * 300, 0)), 800)
+  const box = { width: 800, height: 600 }
+  /** Where a node's middle is in the box. */
+  const seen = (id: number, focus?: number) => {
+    const { x, y, zoom } = longView(chain, box, focus === undefined ? undefined : chain.boxes.get(focus))!
+    const at = chain.boxes.get(id)!
+    return { x: (at.x + at.width / 2) * zoom + x, y: (at.y + at.height / 2) * zoom + y }
+  }
+
+  it('is left to the fit when it fits', () => {
+    expect(longView(layoutFor(TWO_CHECKS, 800), box)).toBeNull()
+  })
+
+  it('starts at the beginning, at a size that can be read', () => {
+    expect(longView(chain, box)!.zoom).toBeGreaterThanOrEqual(0.7)
+    expect(seen(1).x).toBeCloseTo(400)
+    expect(seen(1).y).toBeCloseTo(20 + 27 * 0.7)
+  })
+
+  it('has the shown step in the middle, without a gap past the ends', () => {
+    expect(seen(20, 20).y).toBeCloseTo(20 + (600 - 66) / 2)
+    expect(seen(1, 1)).toEqual(seen(1))
+    expect(seen(45, 45).y).toBeCloseTo(600 - 46 - 27 * 0.7)
+  })
 })
 
 it('reads the nodes from left to right', () => {

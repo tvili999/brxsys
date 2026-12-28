@@ -18,7 +18,7 @@ import '@xyflow/react/dist/style.css'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from 'react'
 import type { Run, RunPipeline as Pipeline, RunPipelineNode, RunStep } from '../api'
 import { isStep, PORT_COLORS, portTone } from '../pipeline'
-import { inReadingOrder, layoutFor, sidesOf, type Layout } from './pipelineLayout'
+import { inReadingOrder, layoutFor, longView, PADDING, sidesOf, type Box, type Layout } from './pipelineLayout'
 import { attemptsOf, linkId, moveFailed, pathOf, spokenStep, stateLabel } from './pipelineRun'
 import { STEP_LOOKS } from './stepLooks'
 import { formatTime } from './times'
@@ -171,12 +171,15 @@ function toFlow({ run, pipeline, layout: { boxes, turned }, shown, onPick }: Vie
   return { nodes, edges }
 }
 
-/** Room for the captions of the marks, which stick out of them, and for the controls below. */
-const FIT = { maxZoom: 1, padding: { x: '34px', top: '20px', bottom: '46px' } } as const
+const FIT = { maxZoom: 1, padding: { x: `${PADDING.x}px`, top: `${PADDING.top}px`, bottom: `${PADDING.bottom}px` } } as const
 
-/** Fits the pipeline again when its box changes, e.g. as a phone is turned, unless it was moved. One
- * whose nodes got other places is always fitted. */
-function Refit({ moved, turned }: { moved: { current: boolean }; turned: boolean }) {
+type RefitProps = { moved: { current: boolean }; layout: Layout; focus: { current: Box | undefined } }
+
+/** Fits the pipeline at first, and again when its box changes, e.g. as a phone is turned, unless it
+ * was moved. One whose nodes got other places is always fitted. One too long to be read whole shows
+ * the part around `focus`. */
+function Refit({ moved, layout, focus }: RefitProps) {
+  const { turned } = layout
   const flow = useReactFlow()
   const width = useStore((state) => state.width)
   const height = useStore((state) => state.height)
@@ -184,8 +187,10 @@ function Refit({ moved, turned }: { moved: { current: boolean }; turned: boolean
   useEffect(() => {
     if (last.current !== turned) moved.current = false
     last.current = turned
-    if (width && height && !moved.current) void flow.fitView(FIT)
-  }, [flow, width, height, moved, turned])
+    if (!width || !height || moved.current) return
+    const long = longView(layout, { width, height }, focus.current)
+    void (long ? flow.setViewport(long) : flow.fitView(FIT))
+  }, [flow, width, height, moved, turned, layout, focus])
   return null
 }
 
@@ -222,6 +227,8 @@ export function RunPipeline({ run, pipeline, shown, onPick }: Props) {
     () => toFlow({ run, pipeline, layout, shown, onPick: (step) => pick.current(step) }),
     [run, pipeline, layout, shown],
   )
+  const focus = useRef<Box>(undefined)
+  focus.current = shown ? layout.boxes.get(shown.node_id) : undefined
   // As high as the pipeline is once it's fitted to the width.
   const { width: wide, height: high } = layout.extent
 
@@ -263,14 +270,12 @@ export function RunPipeline({ run, pipeline, shown, onPick }: Props) {
           preventScrolling={false}
           // Null when it's moved from here, not by the user.
           onMoveStart={(event) => event && onMoved()}
-          fitView
-          fitViewOptions={FIT}
           minZoom={0.2}
           maxZoom={1.6}
         >
           <Background gap={20} size={1.2} />
           <Controls orientation="horizontal" showInteractive={false} fitViewOptions={FIT} onZoomIn={onMoved} onZoomOut={onMoved} onFitView={() => (moved.current = false)} />
-          <Refit moved={moved} turned={layout.turned} />
+          <Refit moved={moved} layout={layout} focus={focus} />
         </ReactFlow>
       </div>
     </section>
