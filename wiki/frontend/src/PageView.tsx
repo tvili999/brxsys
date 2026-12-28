@@ -1,14 +1,20 @@
-import { Banner, Button, copyText, EmptyState, IconButton, Modal, useToast } from '@brxsys/ui-kit'
-import { ChevronRight, Ellipsis, FileQuestion, FileText, FolderInput, History, Link2, Plus, Trash2 } from '@brxsys/ui-kit/icons'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { ApiError } from './api'
+import { Banner, Button, copyText, cx, EmptyState, IconButton, Modal, useToast } from '@brxsys/ui-kit'
+import { ChevronRight, Ellipsis, FileQuestion, FileText, FolderInput, History, Link2, MessageSquareText, Plus, Trash2 } from '@brxsys/ui-kit/icons'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { api, ApiError, type Thread } from './api'
 import { ChunkBoundary } from './ChunkBoundary'
+import { CommentColumn, CommentSheet, LostThreads, ResolvedThreads } from './comments/Comments'
+import type { Places } from './comments/stack'
+import type { ThreadTools } from './comments/ThreadCard'
+import { useThreads, written } from './comments/threads'
 import type { DraftState, PageDraft } from './draft'
 import { dropDraft, getDraft, openDraft } from './drafts'
+import type { ThreadKey } from './editor/comments'
 import type { EditorHandle } from './editor/Editor'
 import { PageHistory } from './history/PageHistory'
+import { useSessionTitles } from './history/sessions'
 import { pageUrl } from './links'
-import { PHONE_MEDIA, useMedia } from './media'
+import { PHONE_MEDIA, THREADS_MEDIA, useMedia } from './media'
 import { Menu, MenuItem } from './Menu'
 import type { Tree } from './tree'
 
@@ -97,6 +103,8 @@ const STATUS: Record<DraftState['status'], string> = {
   deleted: 'Deleted',
 }
 
+const NONE: Thread[] = []
+
 type LoadedProps = Props & {
   draft: PageDraft
   /** Shown after the history was closed: the focus goes back to its button. */
@@ -106,7 +114,7 @@ type LoadedProps = Props & {
 
 function LoadedPage({ id, tree, fresh, target, treeButton, onOpen, onCreate, onMove, onDelete, draft, fromHistory, onHistory }: LoadedProps) {
   const toast = useToast()
-  const { text, status, conflict, problem } = useSyncExternalStore(draft.subscribe, draft.getState)
+  const { text, base, status, conflict, problem } = useSyncExternalStore(draft.subscribe, draft.getState)
   const [deleting, setDeleting] = useState(false)
   const title = useRef<HTMLTextAreaElement>(null)
   const editor = useRef<EditorHandle>(null)
@@ -123,7 +131,70 @@ function LoadedPage({ id, tree, fresh, target, treeButton, onOpen, onCreate, onM
   const fail = (message: string) => toast({ tone: 'rose', message })
   const subpages = tree.children(id)
   const under = tree.countUnder(id)
-  const name = draft.getState().base.title
+  const name = base.title
+
+  const { threads: loaded, load, put } = useThreads(id)
+  const wide = useMedia(THREADS_MEDIA)
+  const [active, setActive] = useState<ThreadKey | null>(null)
+  const [places, setPlaces] = useState<Places>(new Map())
+  /** The text a thread is being started on. */
+  const [starting, setStarting] = useState<string | null>(null)
+  const [showResolved, setShowResolved] = useState(false)
+  // A deleted page's can't be seen, like the page.
+  const all = status === 'deleted' ? NONE : loaded
+  const threads = useMemo(() => all?.filter((thread) => thread.resolved_at === null) ?? null, [all])
+  const resolved = useMemo(() => all?.filter((thread) => thread.resolved_at !== null) ?? NONE, [all])
+  const titleOf = useSessionTitles(useMemo(() => all?.flatMap((thread) => thread.comments) ?? [], [all]))
+
+  const endNew = (thread?: number) => {
+    editor.current?.endNew(thread)
+    setStarting(null)
+    setActive(thread ?? null)
+  }
+  const activate = (thread: ThreadKey | null) => {
+    // One that nothing was written in goes by itself.
+    if (starting !== null && thread !== 'new' && !written.get(`new:${id}`)?.trim()) endNew()
+    setActive(thread)
+  }
+  const reopened = (thread: Thread) => {
+    put(thread)
+    setShowResolved(false)
+    setActive(thread.id)
+  }
+  const reopen = (thread: Thread) =>
+    api.reopen(thread.id).then(reopened, (err: unknown) => {
+      fail(err instanceof Error ? err.message : String(err))
+      return load()
+    })
+  const threadTools: ThreadTools = {
+    titleOf,
+    put,
+    load,
+    onResolved: (thread) => {
+      put(thread)
+      setActive(null)
+      toast({ message: 'Thread resolved', action: { label: 'Reopen', onClick: () => void reopen(thread) } })
+    },
+  }
+  const shared = { active, tools: threadTools, onActivate: activate }
+  const newThread =
+    starting === null
+      ? null
+      : {
+          page: id,
+          quote: starting,
+          onSubmit: async (body: string) => {
+            const anchor = editor.current?.newAnchor()
+            if (!anchor) throw new Error('the text it’s about is gone')
+            const thread = await api.startThread(id, anchor, body)
+            put(thread)
+            endNew(thread.id)
+          },
+          onCancel: () => {
+            endNew()
+            editor.current?.focus()
+          },
+        }
 
   useEffect(() => {
     if (fresh) title.current?.select()
@@ -190,6 +261,11 @@ function LoadedPage({ id, tree, fresh, target, treeButton, onOpen, onCreate, onM
                 >
                   Copy link
                 </MenuItem>
+                {resolved.length > 0 && (
+                  <MenuItem lead={<MessageSquareText aria-hidden />} onClick={() => (close(), setShowResolved(true))}>
+                    Resolved comments ({resolved.length})
+                  </MenuItem>
+                )}
                 <MenuItem className="menu-item--danger" lead={<Trash2 aria-hidden />} onClick={() => (close(), setDeleting(true))}>
                   Delete
                 </MenuItem>
@@ -249,67 +325,95 @@ function LoadedPage({ id, tree, fresh, target, treeButton, onOpen, onCreate, onM
         </Banner>
       )}
 
-      <article className="wk-doc">
-        <textarea
-          ref={title}
-          className="wk-title"
-          rows={1}
-          maxLength={200}
-          value={text.title}
-          placeholder="Title"
-          aria-label="Title"
-          onChange={(event) => draft.edit({ title: event.target.value.replace(/[\r\n]+/g, ' ') })}
-          onBlur={() => {
-            draft.tidyTitle()
-            void draft.flush()
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-            event.preventDefault()
-            if (editor.current) editor.current.focus()
-            else goOn.current = true
-          }}
-        />
-        <ChunkBoundary note="The editor didn't load. What you typed is kept.">
-          <Suspense fallback={<div className="wk-loading" role="status" aria-label="Loading the text" />}>
-            <Editor
-              ref={setEditor}
-              value={text.content}
-              onChange={(content) => draft.edit({ content })}
-              onLate={(markdown) => {
-                const { content } = draft.getState().text
-                draft.edit({ content: content.trim() ? `${content.trimEnd()}\n\n${markdown}\n` : markdown })
-              }}
-              onError={fail}
-              tools={tools}
-              target={target}
-            />
-          </Suspense>
-        </ChunkBoundary>
+      <div
+        className={cx('wk-body', wide && [...places.values()].some(Boolean) && 'wk-body--threads')}
+        onPointerDown={(event) => {
+          // The text tells itself what a click on it is for.
+          if (!(event.target as Element).closest('.wk-thread, .wk-editor, dialog')) activate(null)
+        }}
+      >
+        <article className="wk-doc">
+          <textarea
+            ref={title}
+            className="wk-title"
+            rows={1}
+            maxLength={200}
+            value={text.title}
+            placeholder="Title"
+            aria-label="Title"
+            onChange={(event) => draft.edit({ title: event.target.value.replace(/[\r\n]+/g, ' ') })}
+            onBlur={() => {
+              draft.tidyTitle()
+              void draft.flush()
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              if (editor.current) editor.current.focus()
+              else goOn.current = true
+            }}
+          />
+          <ChunkBoundary note="The editor didn't load. What you typed is kept.">
+            <Suspense fallback={<div className="wk-loading" role="status" aria-label="Loading the text" />}>
+              <Editor
+                ref={setEditor}
+                value={text.content}
+                onChange={(content) => draft.edit({ content })}
+                onLate={(markdown) => {
+                  const { content } = draft.getState().text
+                  draft.edit({ content: content.trim() ? `${content.trimEnd()}\n\n${markdown}\n` : markdown })
+                }}
+                onError={fail}
+                tools={tools}
+                target={target}
+                comments={{
+                  page: id,
+                  threads,
+                  active,
+                  saved: status === 'saved' ? base.version : null,
+                  onActivate: activate,
+                  onStart: () => {
+                    setStarting(editor.current?.newAnchor()?.quote ?? '')
+                    setActive('new')
+                  },
+                  onPlaced: setPlaces,
+                }}
+              />
+            </Suspense>
+          </ChunkBoundary>
 
-        {status !== 'deleted' && (
-          <section className="wk-subpages">
-            <h2>Subpages</h2>
-            <ul>
-              {subpages.map((page) => (
-                <li key={page.id}>
-                  <button type="button" onClick={() => onOpen(page.id)}>
-                    <FileText aria-hidden />
-                    <span>{page.title}</span>
-                    <ChevronRight aria-hidden />
+          {status !== 'deleted' && (
+            <section className="wk-subpages">
+              <h2>Subpages</h2>
+              <ul>
+                {subpages.map((page) => (
+                  <li key={page.id}>
+                    <button type="button" onClick={() => onOpen(page.id)}>
+                      <FileText aria-hidden />
+                      <span>{page.title}</span>
+                      <ChevronRight aria-hidden />
+                    </button>
+                  </li>
+                ))}
+                <li>
+                  <button type="button" className="wk-new-subpage" onClick={() => onCreate(id)}>
+                    <Plus aria-hidden />
+                    <span>New subpage</span>
                   </button>
                 </li>
-              ))}
-              <li>
-                <button type="button" className="wk-new-subpage" onClick={() => onCreate(id)}>
-                  <Plus aria-hidden />
-                  <span>New subpage</span>
-                </button>
-              </li>
-            </ul>
-          </section>
+              </ul>
+            </section>
+          )}
+          <LostThreads {...shared} threads={threads?.filter((thread) => places.get(thread.id) === null) ?? NONE} />
+        </article>
+        {wide ? (
+          <CommentColumn {...shared} threads={threads ?? NONE} places={places} starting={newThread} />
+        ) : (
+          <CommentSheet {...shared} threads={threads?.filter((thread) => places.get(thread.id)) ?? NONE} starting={newThread} />
         )}
-      </article>
+      </div>
+
+      <ResolvedThreads open={showResolved} onClose={() => setShowResolved(false)} threads={resolved} onReopen={reopen} tools={threadTools} />
 
       <Modal
         open={deleting}

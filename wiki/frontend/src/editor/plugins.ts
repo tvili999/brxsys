@@ -11,6 +11,7 @@ import { Decoration, DecorationSet } from 'prosemirror-view'
 import { linkedPage } from '../links'
 import type { Tree } from '../tree'
 import { arrow, backToText, breakLine, enter, indent, linkAt, linkBefore, makeList, makeQuote, outdent, setLevel, tidyTables, toggle } from './commands'
+import { comments } from './comments'
 import { isList, schema } from './schema'
 import { uploads } from './uploads'
 
@@ -95,6 +96,8 @@ export type KeyActions = {
   link: () => void
   /** Alt-F10: into the toolbar, as other editors have it. */
   toolbar: () => boolean
+  /** Mod-Alt-M: a comment on the selected text, or the one the cursor is in. */
+  comment: () => void
 }
 
 /** Tab indents and goes through cells. After Escape, it leaves the text, as everywhere else. */
@@ -219,6 +222,7 @@ export const plugins = (tree: () => Tree | null, actions: KeyActions) => [
       actions.link()
       return true
     },
+    'Mod-Alt-m': () => (actions.comment(), true),
     'Alt-F10': () => actions.toolbar(),
     ArrowUp: arrow('up'),
     ArrowDown: arrow('down'),
@@ -233,5 +237,6 @@ export const plugins = (tree: () => Tree | null, actions: KeyActions) => [
   tables,
   tableEditing({ allowTableNodeSelection: true }),
   states,
+  comments,
   pageLinks(tree),
 ]

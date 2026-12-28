@@ -1,5 +1,5 @@
 import { cx, IconButton } from '@brxsys/ui-kit'
-import { Bold, Code, ExternalLink, Italic, Link2, Pencil, Strikethrough, Trash2, Unlink } from '@brxsys/ui-kit/icons'
+import { Bold, Code, ExternalLink, Italic, Link2, MessageSquareText, Pencil, Strikethrough, Trash2, Unlink } from '@brxsys/ui-kit/icons'
 import type { Command, EditorState } from 'prosemirror-state'
 import { NodeSelection, TextSelection } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
@@ -44,10 +44,12 @@ type Props = {
   onLinking: (open: boolean) => void
   /** Opens a link of the text. */
   onOpen: (href: string, name: string) => void
+  /** Starts a thread on the selected text. */
+  onComment: () => void
 }
 
 /** What floats by the selection: the text's formatting, a link's address, or an image's actions. */
-export function Toolbar({ view, state, focused, linking, onLinking, onOpen }: Props) {
+export function Toolbar({ view, state, focused, linking, onLinking, onOpen, onComment }: Props) {
   const { selection } = state
   const { from, to } = selection
   const link = linkAt(state)
@@ -124,7 +126,21 @@ export function Toolbar({ view, state, focused, linking, onLinking, onOpen }: Pr
   }
 
   const inCode = selection.$from.parent.type.spec.code
-  if (selection.empty || inCode || (selection instanceof TextSelection && !state.doc.textBetween(from, to, ' ', '.').trim()) || selection instanceof NodeSelection) return null
+  if (selection.empty || (selection instanceof TextSelection && !state.doc.textBetween(from, to, ' ', '.').trim()) || selection instanceof NodeSelection) return null
+  const comment = (
+    <button type="button" className="wk-comment-button" title="Comment (Ctrl/Cmd+Alt+M)" aria-label="Comment" onMouseDown={keep} onClick={onComment}>
+      <MessageSquareText aria-hidden />
+      <span>Comment</span>
+    </button>
+  )
+  // Code has no formatting.
+  if (inCode) {
+    return (
+      <Floating view={view} from={from} to={to} side="above" className="wk-toolbar" label="Formatting" role="toolbar" onKeyDown={(event) => onToolbarKey(event, back)}>
+        {comment}
+      </Floating>
+    )
+  }
   const level = levelOf(state)
   return (
     <Floating view={view} from={from} to={to} side="above" className="wk-toolbar" label="Formatting" role="toolbar" onKeyDown={(event) => onToolbarKey(event, back)}>
@@ -163,6 +179,8 @@ export function Toolbar({ view, state, focused, linking, onLinking, onOpen }: Pr
         )
       })}
       <IconButton size="sm" variant="ghost" label="Link" icon={<Link2 />} aria-pressed={link !== null} className={cx(link && 'wk-pressed')} onMouseDown={keep} onClick={() => onLinking(true)} />
+      <span className="wk-toolbar-line" aria-hidden />
+      {comment}
     </Floating>
   )
 }

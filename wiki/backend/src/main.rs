@@ -1,4 +1,5 @@
 mod api;
+mod comments;
 mod db;
 mod error;
 mod events;
