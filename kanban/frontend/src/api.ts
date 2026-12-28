@@ -107,6 +107,19 @@ export type TaskDetail = TypeLook & {
   flag: string | null
 }
 
+/** A page of another package that tasks can have as a tab (see kanban/task-view-api). */
+export type PackageView = {
+  package: string
+  name: string
+  title: string
+  icon: string
+  path: string
+  /** The metadata a task must have for it. */
+  needs: string[]
+  /** It has the whole page while it's open. */
+  wide: boolean
+}
+
 export type RunStatus = 'running' | 'succeeded' | 'failed' | 'stopped'
 /** queued: waits for a free agent; waiting: its agent stopped without reporting (e.g. asks). */
 export type StepStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'stopped'
