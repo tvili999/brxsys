@@ -230,6 +230,11 @@ pub struct RunView {
     ended_at: Option<String>,
     #[sqlx(skip)]
     steps: Vec<StepView>,
+    /// The pipeline as it was when the run started. Only a run asked for by itself has it: the
+    /// prompts make it big.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pipeline: Option<Pipeline>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -397,7 +402,8 @@ impl Automations {
             return Ok(());
         }
         let column = boards::column(&mut conn, column_id).await?;
-        let pipeline = pipelines::of_column(&mut conn, column_id).await?;
+        let mut pipeline = pipelines::of_column(&mut conn, column_id).await?;
+        pipelines::name_targets(&mut conn, &mut pipeline).await?;
         drop(conn);
         if column.done {
             self.remove_sessions(state, task_id).await?;
@@ -1715,18 +1721,23 @@ pub async fn runs_of_task(
     Ok(runs)
 }
 
-/// One run, by id.
+/// One run, by id, with the pipeline it follows.
 pub async fn run_view(conn: &mut SqliteConnection, id: i64) -> Result<RunView, ApiError> {
-    let task: i64 = sqlx::query_scalar("SELECT task_id FROM runs WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    runs_of_task(conn, task)
+    let (task, pipeline): (i64, String) =
+        sqlx::query_as("SELECT task_id, pipeline FROM runs WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+    let mut run = runs_of_task(conn, task)
         .await?
         .into_iter()
         .find(|run| run.id == id)
-        .ok_or(ApiError::NotFound)
+        .ok_or(ApiError::NotFound)?;
+    let mut pipeline: Pipeline = serde_json::from_str(&pipeline).map_err(ApiError::internal)?;
+    pipelines::name_targets(conn, &mut pipeline).await?;
+    run.pipeline = Some(pipeline);
+    Ok(run)
 }
 
 async fn of_task(
@@ -1895,6 +1906,7 @@ mod tests {
             y: 0.0,
             config: json!({}),
             target_column_id: None,
+            target_column_name: None,
         }
     }
 

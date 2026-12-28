@@ -645,3 +645,35 @@ async fn the_editor_lists_the_scripts() {
     assert_eq!(list["scripts"][1]["error"], "script.yml: no image");
     assert_eq!(list["placeholders"][0], "{task.id}");
 }
+
+#[tokio::test]
+async fn a_run_keeps_the_pipeline_it_started_with() {
+    let k = Kanban::new().await;
+    let saved = k.pipeline(json!({ "script": "deploy" })).await;
+    let run = k.run(k.task("Ship it").await).await;
+    assert!(run.get("pipeline").is_none(), "not in the task's list");
+    let path = format!("/runs/{}", run["id"]);
+
+    // Edited, and the column it moves to deleted.
+    let edited = json!({ "nodes": [{ "key": "start", "kind": "start" }] });
+    let column = format!("/columns/{}", k.columns[0]);
+    k.call(Method::PUT, &format!("{column}/pipeline"), edited)
+        .await;
+    let target = format!("/columns/{}", k.columns[1]);
+    k.call(Method::DELETE, &target, Value::Null).await;
+
+    let one = k.call(Method::GET, &path, Value::Null).await;
+    assert_eq!(one["steps"], run["steps"]);
+    let pipeline = &one["pipeline"];
+    assert_eq!(pipeline["edges"], saved["edges"]);
+    assert_eq!(pipeline["nodes"][1], saved["nodes"][1]);
+    assert_eq!(pipeline["nodes"][2]["target_column_id"], k.columns[1]);
+    assert_eq!(pipeline["nodes"][2]["target_column_name"], "Done");
+
+    // Runs from before the copy had the columns' names.
+    sqlx::query("UPDATE runs SET pipeline = json_remove(pipeline, '$.nodes[2].target_column_name')")
+        .execute(&k.state.db)
+        .await
+        .unwrap();
+    assert_eq!(k.call(Method::GET, &path, Value::Null).await, one);
+}
