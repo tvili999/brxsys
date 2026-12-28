@@ -14,6 +14,7 @@ import { session } from './session'
 import { Sidebar, type Item } from './Sidebar'
 import { reloadsTask } from './task/reloads'
 import { TaskPage } from './task/TaskPage'
+import { useTaskViews } from './useTaskViews'
 
 /** The board open last on the full page in this browser, opened again when the page opens without one. */
 const LAST_BOARD_KEY = 'kanban.last-board'
@@ -63,6 +64,7 @@ export default function App() {
   const [kanbanSettingsOpen, setKanbanSettingsOpen] = useState(false)
   const [settingsVersion, setSettingsVersion] = useState(0)
   const [pipelineVersion, setPipelineVersion] = useState(0)
+  const [viewsVersion, setViewsVersion] = useState(0)
   const [deleting, setDeleting] = useState<{ id: number; name: string } | null>(null)
   const [collapsed, setCollapsed] = useState<Set<number>>(() => {
     try {
@@ -218,17 +220,20 @@ export default function App() {
 
   // Everyone's changes come back as events: reload what they touch.
   const anonymous = sessionState.status === 'anonymous'
+  const views = useTaskViews(viewsVersion, anonymous)
   useEffect(() => {
     if (anonymous) return
     const abort = new AbortController()
     void watch(
       (message) => {
+        if (message.type === 'views') return setViewsVersion((v) => v + 1)
         if (message.type !== 'event') {
           void loadTree()
           void loadBoard()
           setTaskVersion((v) => v + 1)
           setSettingsVersion((v) => v + 1)
           setPipelineVersion((v) => v + 1)
+          setViewsVersion((v) => v + 1)
           return
         }
         const { kind, board_id } = message.event
@@ -375,6 +380,7 @@ export default function App() {
             live={live}
             version={taskVersion}
             pipelineVersion={pipelineVersion}
+            views={views}
             onBack={(boardId) => navigate({ board: boardId, task: null })}
             tab={route.tab ?? 'comments'}
             onTab={(tab) => navigate({ board: route.board, task: route.task, tab }, true)}

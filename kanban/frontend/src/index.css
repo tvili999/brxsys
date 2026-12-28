@@ -4,6 +4,7 @@
 @import './metadata.css';
 @import './activity.css';
 @import './execution.css';
+@import './views.css';
 
 html,
 body,
@@ -1058,16 +1059,20 @@ body,
   gap: 2px;
   min-width: 0;
   padding: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   border-radius: 999px;
   background: var(--bx-surface-2);
 }
 
 .task-tab {
+  position: relative;
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-width: 0;
   height: 38px;
   padding: 0 14px 0 7px;
   border: 0;
@@ -1141,7 +1146,7 @@ body,
   }
 
   .task-tab {
-    flex: 1 1 auto;
+    flex: 1 0 auto;
     gap: 5px;
     padding: 0 6px;
     font-size: 13px;
@@ -1153,6 +1158,36 @@ body,
 
   .task-tabs-action {
     margin-left: auto;
+  }
+}
+
+/* Phones: only the open tab shows its name, the others their icon. */
+@media (width < 640px) {
+  .task-tablist {
+    flex: 0 1 auto;
+  }
+
+  .task-tab {
+    flex: none;
+    gap: 7px;
+    min-width: 40px;
+    padding: 0 9px 0 7px;
+  }
+
+  .task-tab[aria-selected='true'] {
+    padding-right: 14px;
+  }
+
+  .task-tab-icon {
+    display: grid;
+  }
+
+  .task-tab[aria-selected='false'] .task-tab-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
