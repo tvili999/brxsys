@@ -11,6 +11,7 @@ import { FilesPanel } from './FilesPanel'
 import { Header } from './Header'
 import { MoveDialog } from './MoveDialog'
 import { FlagNotice, WaitingNotice } from './Notices'
+import type { Picked } from './shown'
 import { Subtasks } from './Subtasks'
 import { TaskTabs } from './TaskTabs'
 import { TopBar } from './TopBar'
@@ -27,6 +28,9 @@ type Props = {
   version: number
   tab: Tab
   onTab: (tab: Tab) => void
+  /** The run and step picked in the Execution tab. */
+  picked: Picked
+  onPick: (picked: Picked) => void
   onBack: (board: number) => void
   onOpen: (task: number) => void
   /** The task is on another board than the page's: go there. */
@@ -52,7 +56,7 @@ type LoadedProps = Omit<Props, 'taskId' | 'version' | 'onBoard'> & {
 }
 
 /** The page of a loaded task. Opening another one removes it, with the drafts in it. */
-function LoadedPage({ page, boards, me, live, tab, onTab, onBack, onOpen, onDeleted }: LoadedProps) {
+function LoadedPage({ page, boards, me, live, tab, onTab, picked, onPick, onBack, onOpen, onDeleted }: LoadedProps) {
   const { task } = page
   const links = useLinks(page)
   const [dialog, setDialog] = useState<'move' | 'delete' | null>(null)
@@ -69,7 +73,7 @@ function LoadedPage({ page, boards, me, live, tab, onTab, onBack, onOpen, onDele
           <WaitingNotice dependencies={task.depends_on} onOpen={onOpen} />
           <Description page={page} />
           <Subtasks task={task} links={links} onOpen={onOpen} />
-          <TaskTabs page={page} me={me} tab={tab} onTab={onTab} />
+          <TaskTabs page={page} me={me} tab={tab} onTab={onTab} picked={picked} onPick={onPick} />
         </div>
 
         <aside className="task-rail" aria-label="Details">
