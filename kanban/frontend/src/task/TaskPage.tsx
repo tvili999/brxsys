@@ -1,28 +1,20 @@
-import { Avatar, Button, cx, formatTimeAgo, IconButton } from '@brxsys/ui-kit'
+import { Button, cx, formatTimeAgo, IconButton } from '@brxsys/ui-kit'
 import {
   ArrowRight,
   Check,
   CornerLeftUp,
   Link2,
   Lock,
-  Pencil,
   Plus,
   Trash2,
   X,
 } from '@brxsys/ui-kit/icons'
 import { useEffect, useRef, useState } from 'react'
-import {
-  api,
-  type Attachment,
-  type Board,
-  type Comment,
-  type TaskRef,
-} from '../api'
-import { Markdown } from '../Markdown'
-import { MarkdownEditor } from '../MarkdownEditor'
+import { api, type Board, type TaskRef } from '../api'
 import { Menu, MenuItem } from '../Menu'
 import { TaskPicker } from '../TaskPicker'
 import { lookOf, TypeIcon } from '../taskTypes'
+import { Activity } from './Activity'
 import { columnColor } from './columnColor'
 import { DeleteDialog } from './DeleteDialog'
 import { Description } from './Description'
@@ -33,7 +25,7 @@ import { FlagNotice, WaitingNotice } from './Notices'
 import { ChevronMark, Panel, ParentChip, Prop, Section } from './parts'
 import { subtaskProgress } from './progress'
 import { Runs } from './Runs'
-import { FILTERS, timeline, type Filter, type TimelineItem } from './timeline'
+import type { Filter } from './timeline'
 import { TopBar } from './TopBar'
 import { useTask, type LoadedTask } from './useTask'
 
@@ -77,20 +69,14 @@ type LoadedProps = Omit<Props, 'taskId' | 'version' | 'onBoard'> & {
 
 /** The page of a loaded task. Opening another one removes it, with the drafts in it. */
 function LoadedPage({ page, filter, setFilter, boards, me, live, onBack, onOpen, onDeleted }: LoadedProps) {
-  const { task, columns, events, act, fail } = page
+  const { task, columns, act } = page
   const [dialog, setDialog] = useState<'move' | 'delete' | null>(null)
   const [picking, setPicking] = useState<Picking>(null)
   const [newSubtask, setNewSubtask] = useState('')
-  const [comment, setComment] = useState('')
-  const [editingComment, setEditingComment] = useState<{ id: number; body: string } | null>(null)
   const subtaskInput = useRef<HTMLInputElement>(null)
-
-  const sendComment = () =>
-    comment.trim() && void act(() => api.comment(task.id, comment)).then((ok) => ok && setComment(''))
 
   const column = columns.find((c) => c.id === task.column_id)
   const board = boards.find((b) => b.id === task.board_id)
-  const comments = task.comments.length
   const doneSubtasks = subtaskProgress(task.subtasks).done
 
   return (
@@ -161,49 +147,7 @@ function LoadedPage({ page, filter, setFilter, boards, me, live, onBack, onOpen,
           </Section>
 
           <Runs runs={page.runs} onStop={(run) => void page.stopRun(run)} />
-
-          <Section
-            className="task-section--activity"
-            title="Activity"
-            count={`${comments} ${comments === 1 ? 'comment' : 'comments'}`}
-            actions={
-              <div className="segmented" role="tablist" aria-label="Show">
-                {FILTERS.map((f) => (
-                  <button key={f} type="button" role="tab" aria-selected={filter === f} onClick={() => setFilter(f)}>
-                    {f}
-                  </button>
-                ))}
-              </div>
-            }
-          >
-            <Timeline
-              items={timeline(task.comments, events, filter)}
-              me={me}
-              taskId={task.id}
-              files={task.attachments}
-              editing={editingComment}
-              setEditing={setEditingComment}
-              onSave={(id, body) => void act(() => api.updateComment(id, body)).then((ok) => ok && setEditingComment(null))}
-              onDelete={(id) => void act(() => api.deleteComment(id))}
-              onError={fail}
-            />
-            <MarkdownEditor
-              compact
-              label="New comment"
-              taskId={task.id}
-              value={comment}
-              onChange={setComment}
-              rows={2}
-              placeholder="Write a comment…"
-              onError={fail}
-              onSubmit={sendComment}
-              actions={
-                <Button size="sm" variant="primary" disabled={!comment.trim()} onClick={sendComment}>
-                  Comment
-                </Button>
-              }
-            />
-          </Section>
+          <Activity page={page} me={me} filter={filter} setFilter={setFilter} />
         </div>
 
         <aside className="task-rail" aria-label="Details">
@@ -467,90 +411,5 @@ function DependencyRow({ task, onOpen, onRemove }: { task: TaskRef; onOpen: (id:
       </button>
       {onRemove && <IconButton size="sm" variant="ghost" label={`Stop waiting on #${task.id}`} icon={<X />} onClick={onRemove} className="row-remove" />}
     </div>
-  )
-}
-
-type Editing = { id: number; body: string } | null
-
-/** Comments and history, oldest first. */
-function Timeline({ items, ...rest }: { items: TimelineItem[] } & Omit<CommentProps, 'comment'>) {
-  if (!items.length) return <p className="muted">Nothing here yet.</p>
-  return (
-    <ol className="timeline">
-      {items.map((item) =>
-        item.kind === 'comment' ? (
-          <CommentItem key={item.key} comment={item.comment} {...rest} />
-        ) : (
-          <li key={item.key} className="history">
-            <span className="history-dot" />
-            <span>
-              <strong>{item.event.actor}</strong> {item.event.summary}
-            </span>
-            <time dateTime={item.event.at}>· {formatTimeAgo(item.event.at)}</time>
-          </li>
-        ),
-      )}
-    </ol>
-  )
-}
-
-type CommentProps = {
-  comment: Comment
-  me: string | null
-  taskId: number
-  /** The task's files, for its attachments in the comment to open with. */
-  files: Attachment[]
-  editing: Editing
-  setEditing: (editing: Editing) => void
-  onSave: (id: number, body: string) => void
-  onDelete: (id: number) => void
-  onError: (message: string) => void
-}
-
-function CommentItem({ comment, me, taskId, files, editing, setEditing, onSave, onDelete, onError }: CommentProps) {
-  const draft = editing?.id === comment.id ? editing.body : null
-  return (
-    <li className="comment">
-      <Avatar name={comment.author} size={30} />
-      <div className="comment-bubble">
-        <div className="comment-head">
-          <strong>{comment.author}</strong>
-          <time dateTime={comment.created_at}>{formatTimeAgo(comment.created_at)}</time>
-          {comment.updated_at !== comment.created_at && <span>edited</span>}
-          {comment.author === me && draft === null && (
-            <span className="comment-actions">
-              <IconButton size="sm" variant="ghost" label="Edit comment" icon={<Pencil />} onClick={() => setEditing({ id: comment.id, body: comment.body })} />
-              <IconButton size="sm" variant="ghost" label="Delete comment" icon={<Trash2 />} onClick={() => onDelete(comment.id)} />
-            </span>
-          )}
-        </div>
-        {draft !== null ? (
-          <MarkdownEditor
-            compact
-            focused
-            label="Edit comment"
-            taskId={taskId}
-            value={draft}
-            onChange={(body) => setEditing({ id: comment.id, body })}
-            rows={3}
-            autoFocus
-            onError={onError}
-            onSubmit={() => onSave(comment.id, draft)}
-            actions={
-              <>
-                <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>
-                  Cancel
-                </Button>
-                <Button size="sm" variant="primary" disabled={!draft.trim()} onClick={() => onSave(comment.id, draft)}>
-                  Save
-                </Button>
-              </>
-            }
-          />
-        ) : (
-          <Markdown text={comment.body} files={files} />
-        )}
-      </div>
-    </li>
   )
 }
