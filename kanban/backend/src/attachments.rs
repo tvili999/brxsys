@@ -282,7 +282,7 @@ async fn store(
             task_id: Some(task_id),
             kind: "attachment.created",
             summary: format!("attached “{filename}” to #{task_id} “{}”", task.title),
-            data: json!({ "attachment_id": attachment.id }),
+            data: json!({ "attachment_id": attachment.id, "filename": filename }),
         })
         .await?;
     // The file first, then the row: a file without a row is only clutter, a row without its file
@@ -520,7 +520,7 @@ async fn remove(
                 "removed “{}” from #{} “{}”",
                 attachment.filename, task.id, task.title
             ),
-            data: json!({ "attachment_id": id }),
+            data: json!({ "attachment_id": id, "filename": attachment.filename }),
         })
         .await?;
     change.commit(&state).await?;

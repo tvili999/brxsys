@@ -328,7 +328,9 @@ async fn create(
             task_id: Some(task.id),
             kind: "task.created",
             summary,
-            data: json!({ "column_id": column.id, "parent_id": body.parent_id }),
+            data: json!({
+                "column_id": column.id, "column": column.name, "parent_id": body.parent_id,
+            }),
         })
         .await?;
     automations::flag_userless(&mut change, &task, column.id).await?;
@@ -428,14 +430,22 @@ async fn update(
         // Nothing to record; the transaction is dropped.
         return Ok(Json(before));
     }
+    let mut data = json!({ "fields": changed });
+    if changed.contains(&"parent") {
+        data["parent_id"] = json!(task.parent_id);
+    }
+    if changed.contains(&"type") {
+        let name: String = sqlx::query_scalar("SELECT name FROM task_types WHERE id = ?")
+            .bind(task.type_id)
+            .fetch_one(change.conn())
+            .await?;
+        data["type"] = json!(name);
+    }
     let summary = match (changed.as_slice(), task.parent_id) {
         (["parent"], Some(parent)) => format!("made #{id} a subtask of #{parent}"),
         (["parent"], None) => format!("made #{id} a task of its own"),
         (["type"], _) => {
-            let name: String = sqlx::query_scalar("SELECT name FROM task_types WHERE id = ?")
-                .bind(task.type_id)
-                .fetch_one(change.conn())
-                .await?;
+            let name = data["type"].as_str().unwrap_or_default();
             format!("made #{id} “{}” a {}", task.title, name.to_lowercase())
         }
         _ => format!(
@@ -450,7 +460,7 @@ async fn update(
             task_id: Some(id),
             kind: "task.updated",
             summary,
-            data: json!({ "fields": changed }),
+            data,
         })
         .await?;
     change.commit(&state).await?;
@@ -528,15 +538,21 @@ pub async fn relocate(
     } else {
         format!("moved #{id} “{}” to {}", before.title, column.name)
     };
+    let mut board = None;
     if column.board_id != before.board_id {
-        let board = boards::find(change.conn(), column.board_id).await?;
-        summary += &format!(" on “{}”", board.name);
+        let name = boards::find(change.conn(), column.board_id).await?.name;
+        summary += &format!(" on “{name}”");
+        board = Some(name);
     }
     summary += by;
     let mut data = json!({
         "from_board": before.board_id, "to_board": column.board_id,
         "from_column": before.column_id, "to_column": column.id, "index": index,
+        "column": column.name,
     });
+    if let Some(board) = board {
+        data["board"] = json!(board);
+    }
     if let Some(run) = by_run {
         data["by_run"] = json!(run);
     }
