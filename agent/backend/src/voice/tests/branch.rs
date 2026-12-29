@@ -1,9 +1,11 @@
 //! Talking with a branch of the session.
 
+mod news;
+
 use super::*;
 use crate::{
     automations::tests::ASKED,
-    voice::branch::{effort, split_send},
+    voice::{branch::effort, passing::split_message},
 };
 
 /// An agent whose user talks with the session itself.
@@ -82,9 +84,7 @@ async fn answers_with_what_the_session_knows() {
     let (_, kept) = agent.call("GET", &path, Some(1), None).await;
     assert_eq!(kept["before"], json!(own.messages.len() + 1));
     assert_eq!(kept["messages"].as_array().unwrap().len(), 1);
-    // The draft is written as before.
-    assert_eq!(finished(&events, Purpose::Draft), "Do: say it's 4711");
-    assert!(request(&agent, id, Purpose::Draft).await.system.unwrap().contains("Title: oak"));
+    assert!(!events.iter().any(|event| event.is_for(Purpose::Draft)), "there's no draft");
 
     // The branch goes on.
     ask(&agent, id, "say the second").await;
@@ -174,32 +174,228 @@ async fn changes_nothing() {
     assert_eq!(next.branch_of, None, "the session has no conversation to branch from");
 }
 
-/// It has no tool for sending the draft, and asks for it with a word that the user doesn't see.
+/// The messages that the user's side sent to the session, or that wait in its queue.
+async fn passed(agent: &Agent, id: i64) -> (Vec<String>, Vec<String>) {
+    let sent = agent.messages(id).await.into_iter().filter(|message| message["role"] == "user");
+    let sent = sent.filter_map(|message| Some(message["content"][0]["text"].as_str()?.to_owned()));
+    let (_, queue) = agent.call("GET", &format!("/sessions/{id}/queue"), Some(1), None).await;
+    let queue = queue.as_array().unwrap().iter();
+    (sent.collect(), queue.map(|item| item["text"].as_str().unwrap().to_owned()).collect())
+}
+
+/// The last event of the kind.
+fn last<'a>(events: &'a [Event], kind: &str) -> &'a Value {
+    &events.iter().rfind(|event| event.kind == kind).unwrap_or_else(|| panic!("no {kind}")).data.0
+}
+
+/// What the user asks for is sent by itself, only as the message says, and the answer goes on with the
+/// rest. The conversation then goes on from the same branch.
 #[tokio::test]
-async fn sends_the_draft_when_told() {
+async fn passes_on_while_talking() {
     let agent = agent().await;
     let id = session(&agent, "ash").await;
     let page = watch(&agent, id);
-    ask(&agent, id, "say import the ash").await;
-    say(&agent, id, "send it").await;
-    end_turn(&agent, id).await;
-    counting(&agent, id).await;
-    let events = stored(&agent, id).await;
-    let last = events.iter().rfind(|e| e.kind == "call_finished" && e.is_for(Purpose::Reply)).unwrap();
-    assert_eq!((last.text(), &last.data.0["tool"]), ("", &json!(SEND_DRAFT)));
-    // Talked on, nothing is sent, and the model hears of it.
-    ask(&agent, id, "say no to the ash").await;
-    let next = asked("say no to the ash", true);
-    let said: Vec<_> = next.messages.iter().map(|m| m.text()).collect();
-    assert_eq!(said[said.len() - 2], "[Send it]");
-    assert!(said.last().unwrap().contains("The user stopped it. Nothing was sent"), "{said:?}");
-    assert!(agent.messages(id).await.is_empty());
-
-    say(&agent, id, "send it").await;
-    end_turn(&agent, id).await;
+    let answer = ask(&agent, id, "say On it. And the birch?¶===¶slow tool").await;
+    assert_eq!(answer.text(), "On it. And the birch?");
+    assert_eq!(answer.data.0["message"], "slow tool");
+    let first = asked("On it. And the birch?", true);
     let events = acted(&agent, id).await;
-    assert_eq!(end(&events).0, "sent", "{:?}", kinds(&events));
+    let started = last(&events, "action_started");
+    assert_eq!((&started["name"], &started["text"]), (&json!(SEND_MESSAGE), &json!("slow tool")));
+    let sent = last(&events, "message_sent");
+    assert_eq!((&sent["text"], &sent["queued"]), (&json!("slow tool"), &json!(false)));
+    assert_eq!(passed(&agent, id).await, (vec!["slow tool".to_owned()], vec![]));
+
+    ask(&agent, id, "say about the birch").await;
+    let second = asked("say about the birch", true);
+    assert_eq!(name(&second), name(&first));
+    let words = second.messages.last().unwrap().text();
+    assert!(words.contains("The session now: It's working on"), "{words}");
+    assert!(words.ends_with("[The session got your message.]\nsay about the birch"), "{words}");
+
+    // What's asked for meanwhile comes next.
+    ask(&agent, id, "say Then that.¶===¶say done with the ash").await;
+    let events = acted(&agent, id).await;
+    assert_eq!(last(&events, "message_sent")["queued"], json!(true));
+    let queued = vec!["say done with the ash".to_owned()];
+    assert_eq!(passed(&agent, id).await, (vec!["slow tool".to_owned()], queued));
+    ask(&agent, id, "say and the elder").await;
+    let third = asked("say and the elder", true);
+    assert_eq!(name(&third), name(&first));
+    assert!(third.messages.last().unwrap().text().contains("[Your message waits until"));
     drop(page);
+}
+
+/// Talking on holds a message until the next answer, which leaves, changes or withdraws it.
+#[tokio::test]
+async fn the_next_answer_decides_about_a_message() {
+    let agent = agent().await;
+    for (next, sent, ended) in [
+        ("say Sure.", &["say one"][..], "message_sent"),
+        ("say Changed.¶===¶say one and a half", &["say one and a half"], "message_sent"),
+        ("say Never mind.¶===", &[], "action_cancelled"),
+        ("honey, dinner", &["say one"], "message_sent"),
+    ] {
+        let id = session(&agent, "pine").await;
+        let _page = watch(&agent, id);
+        ask(&agent, id, "say On it.¶===¶say one").await;
+        counting(&agent, id).await;
+        say(&agent, id, next).await;
+        tokio::time::sleep(COUNTDOWN * 2).await;
+        let events = stored(&agent, id).await;
+        assert_eq!(kinds(&events)[events.len() - 2..], ["action_held", "heard"]);
+        assert!(agent.messages(id).await.is_empty(), "held: {next}");
+        end_turn(&agent, id).await;
+        let events = acted(&agent, id).await;
+        let kept = asked(next, true).messages.last().unwrap().text();
+        assert!(kept.contains("isn't sent yet: \"say one\""), "{kept}");
+        let ends = events.iter().rfind(|event| event.kind == "message_sent" || event.ends_action());
+        assert_eq!(ends.unwrap().kind, ended, "{next}");
+        for _ in 0..500 {
+            if passed(&agent, id).await.0.len() == sent.len() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(passed(&agent, id).await.0, sent, "{next}");
+        if ended == "action_cancelled" {
+            assert_eq!(last(&events, "action_cancelled")["by"], "answer");
+        }
+    }
+}
+
+/// A noise only holds a message until it's quiet again, and a failed answer until there's another.
+#[tokio::test]
+async fn a_noise_doesnt_stop_a_message() {
+    let agent = agent().await;
+    let id = session(&agent, "yucca").await;
+    let _page = watch(&agent, id);
+    ask(&agent, id, "say On it.¶===¶say it").await;
+    counting(&agent, id).await;
+    post(&agent, id, "cancel", None).await;
+    post(&agent, id, "cancel", None).await;
+    tokio::time::sleep(COUNTDOWN * 2).await;
+    let events = stored(&agent, id).await;
+    assert_eq!(kinds(&events).iter().filter(|kind| **kind == "action_held").count(), 1);
+    ask(&agent, id, "fail").await;
+    assert_eq!(end(&stored(&agent, id).await).0, "call_failed");
+    assert!(agent.state.runs.voices.of(id).running.lock().await.held().is_some());
+    ask(&agent, id, "say Fine.").await;
+    counting(&agent, id).await;
+    post(&agent, id, "cancel", None).await;
+    end_turn(&agent, id).await;
+    assert_eq!(last(&acted(&agent, id).await, "message_sent")["text"], "say it");
+}
+
+/// The user stops a message, and so does leaving the panel, also while it's held.
+#[tokio::test]
+async fn a_message_can_be_stopped() {
+    let agent = agent().await;
+    for by in ["user", "left", "gone", "gone while held"] {
+        let id = session(&agent, by).await;
+        let page = watch(&agent, id);
+        ask(&agent, id, "say On it.¶===¶say it").await;
+        let action = counting(&agent, id).await;
+        if by == "gone while held" {
+            post(&agent, id, "cancel", None).await;
+        }
+        if by.starts_with("gone") {
+            drop(page);
+        } else {
+            let cancel = format!("actions/{action}/cancel");
+            post(&agent, id, &cancel, Some(json!({ "by": by }))).await;
+        }
+        let events = acted(&agent, id).await;
+        let wanted = if by == "user" { "user" } else { "left" };
+        assert_eq!(end(&events), ("action_cancelled", &json!({ "action": action, "by": wanted })));
+        tokio::time::sleep(COUNTDOWN * 2).await;
+        assert!(agent.messages(id).await.is_empty(), "{by}");
+        ask(&agent, id, "say what now").await;
+        let told = asked("say what now", true).messages.last().unwrap().text();
+        let why = if by == "user" { "[The user stopped your message" } else { "as the voice panel was closed" };
+        assert!(told.contains(why), "{told}");
+    }
+}
+
+/// Stopped while an answer is written that has it in the next message, it doesn't come back with that.
+#[tokio::test]
+async fn a_stopped_message_doesnt_come_back() {
+    let agent = agent().await;
+    let id = session(&agent, "larch").await;
+    let _page = watch(&agent, id);
+    ask(&agent, id, "say On it.¶===¶say one").await;
+    let action = counting(&agent, id).await;
+    say(&agent, id, "sleep 300").await;
+    end_turn(&agent, id).await;
+    post(&agent, id, &format!("actions/{action}/cancel"), Some(json!({ "by": "user" }))).await;
+    let events = stored(&agent, id).await;
+    assert_eq!(kinds(&events)[events.len() - 2..], ["call_cancelled", "action_cancelled"]);
+    end_turn(&agent, id).await;
+    reply(&agent, id).await;
+    let told = asked("sleep 300", true).messages.last().unwrap().text();
+    assert!(!told.contains("isn't sent yet") && told.contains("[The user stopped your message"), "{told}");
+}
+
+/// With a message left in the queue, that's the one that is sent, and the new one waits.
+#[tokio::test]
+async fn an_older_message_goes_first() {
+    let agent = agent().await;
+    let id = session(&agent, "linden").await;
+    let _page = watch(&agent, id);
+    sqlx::query("INSERT INTO queued_messages (session_id, kind, text, provider, model) VALUES (?, 'message', 'slow tool', 'fake', 'big')")
+        .bind(id)
+        .execute(&agent.db)
+        .await
+        .unwrap();
+    ask(&agent, id, "say On it.¶===¶say new").await;
+    assert_eq!(last(&acted(&agent, id).await, "message_sent")["queued"], json!(true));
+    assert_eq!(passed(&agent, id).await, (vec!["slow tool".to_owned()], vec!["say new".to_owned()]));
+}
+
+/// A message that's held isn't sent once the user talks with the separate model, which can't change it.
+#[tokio::test]
+async fn a_held_message_ends_with_the_branch() {
+    let agent = agent().await;
+    let id = session(&agent, "hazel").await;
+    let _page = watch(&agent, id);
+    ask(&agent, id, "say On it.¶===¶say it").await;
+    counting(&agent, id).await;
+    post(&agent, id, "cancel", None).await;
+    prefer(&agent, json!({ "talk_with": "model" })).await;
+    ask(&agent, id, "say more").await;
+    assert_eq!(last(&stored(&agent, id).await, "action_cancelled")["by"], "user");
+    assert!(agent.messages(id).await.is_empty());
+}
+
+/// What was passed on isn't in the next draft, for a user who goes back to the separate model.
+#[tokio::test]
+async fn the_draft_starts_after_a_message() {
+    let agent = agent().await;
+    let id = session(&agent, "rowan").await;
+    let _page = watch(&agent, id);
+    ask(&agent, id, "say On it.¶===¶say it").await;
+    acted(&agent, id).await;
+    agent.ended(id).await;
+    prefer(&agent, json!({ "talk_with": "model" })).await;
+    ask(&agent, id, "say more").await;
+    assert_eq!(draft(&agent, id).await, "Do: say more");
+}
+
+/// The panel is told whom the user talks with, and the older pages have the messages with their ends.
+#[tokio::test]
+async fn pages_have_the_messages() {
+    let agent = agent().await;
+    let id = session(&agent, "larch").await;
+    let _page = watch(&agent, id);
+    let read = follow(&agent, id, "", "event: ready").await;
+    assert!(read.contains(r#""talk_with":"session""#), "{read}");
+    ask(&agent, id, "say On it.¶===¶say it").await;
+    let action = counting(&agent, id).await;
+    post(&agent, id, &format!("actions/{action}/cancel"), Some(json!({ "by": "user" }))).await;
+    let path = format!("/sessions/{id}/voice/thread?before={}", i64::MAX);
+    let (_, page) = agent.call("GET", &path, Some(1), None).await;
+    let kinds: Vec<_> = page["events"].as_array().unwrap().iter().map(|e| e["kind"].clone()).collect();
+    assert_eq!(kinds, ["call_finished", "action_started", "action_cancelled"]);
 }
 
 /// Where what counts differs from what the provider was sent, it branches from the session again.
@@ -275,12 +471,10 @@ fn asks_at_an_effort_the_model_has() {
 }
 
 #[test]
-fn hides_the_word_for_sending() {
-    assert_eq!(split_send("[Send it]\n"), ("", true));
-    assert_eq!(split_send("Fine. [send it]"), ("Fine. ", true));
+fn hides_the_message() {
+    assert_eq!(split_message("Fine.\n===\nFix it.\n\nSoon.\n"), ("Fine.\n", Some("Fix it.\n\nSoon.")));
+    assert_eq!(split_message("Fine.\n==="), ("Fine.\n", Some("")), "it withdraws the last one");
     // While it may still come.
-    assert_eq!(split_send("Fine. [sen"), ("Fine. ", false));
-    assert_eq!(split_send("Fine. [seven]"), ("Fine. [seven]", false));
-    assert_eq!(split_send("Őszi [é"), ("Őszi [é", false));
-    assert_eq!(split_send("[send it] later"), ("[send it] later", false));
+    assert_eq!(split_message("Fine.\n=="), ("Fine.\n", None));
+    assert_eq!(split_message("a == b"), ("a == b", None));
 }

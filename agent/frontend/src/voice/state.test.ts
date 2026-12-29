@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { VoiceEvent, VoiceTopic } from '../api'
-import { addEvent, agendaLabel, EMPTY, isDue } from './state'
+import { addEvent, agendaLabel, EMPTY, hasNews, isDue } from './state'
 
 const at = '2026-01-01T10:00:00.000Z'
 const after = (events: VoiceEvent[]) => events.reduce(addEvent, EMPTY)
@@ -82,4 +82,37 @@ it('leaves no trace of what wasn’t for it, until the user says it was', () => 
   const back = addEvent(state, { id: 11, at, kind: 'for_me', call: 7, key: 'm', text: 'Dinner?' })
   expect(back.heard.map(({ text }) => text)).toEqual(['Send it', 'Dinner?'])
   expect(isDue(back)).toBe(true)
+})
+
+it('holds a message for the session while the user talks on, and has nothing left once it’s sent', () => {
+  const started: VoiceEvent = { id: 5, at, kind: 'action_started', call: 2, name: 'send_message', through: 1, text: 'Fix it.' }
+  const counting: VoiceEvent = { id: 6, at, kind: 'action_counting', action: 5, ms: 3_000 }
+  const events = [told[0], started, counting]
+  expect(after(events).action).toEqual({ id: 5, sendsAt: Date.parse(at) + 3_000, message: true })
+  const held = after([...events, { id: 7, at, kind: 'action_held', action: 5 }])
+  expect(held.action).toEqual({ id: 5, sendsAt: null, message: true, held: true })
+  expect(addEvent(held, { ...counting, id: 8 }).action).not.toHaveProperty('held')
+  const sent = addEvent(held, { id: 9, at, kind: 'message_sent', action: 5, text: 'Fix it.', through: 1, queued: false })
+  expect(sent.action).toBe(null)
+  // Its card says why.
+  expect(addEvent(held, { id: 9, at, kind: 'action_failed', action: 5, error: 'full' })).toMatchObject({ action: null, unsentError: null })
+})
+
+it('has the session’s news until an answer told them', () => {
+  const news = (id: number, state: 'done' | 'approval' | 'over'): VoiceEvent => ({ id, at, kind: 'session_news', state })
+  const telling: VoiceEvent = { ...call(3, 'reply'), news: 2 } as VoiceEvent
+  const events = [told[0], news(2, 'done')]
+  expect(hasNews(after(events), 0)).toBe(true)
+  expect(hasNews(after(events), 2)).toBe(false)
+  expect(hasNews(after([...events, telling]), 0)).toBe(false)
+  const answered: VoiceEvent = { id: 5, at, kind: 'call_finished', call: 3, purpose: 'reply', text: 'Done.', served_by, usage: null }
+  expect(hasNews(after([...events, telling, answered]), 0)).toBe(false)
+  // What came meanwhile is still to be told.
+  expect(hasNews(after([...events, telling, news(4, 'done'), answered]), 0)).toBe(true)
+  // Failed, it waits for the user or for more of them.
+  const failed: VoiceEvent = { id: 5, at, kind: 'call_failed', call: 3, purpose: 'reply', text: '', error: 'overloaded' }
+  expect(hasNews(after([...events, telling, failed]), 0)).toBe(false)
+  expect(hasNews(after([...events, telling, failed, news(6, 'done')]), 0)).toBe(true)
+  // The approval was given in the chat.
+  expect(hasNews(after([told[0], news(2, 'approval'), news(3, 'over')]), 0)).toBe(false)
 })

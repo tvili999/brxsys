@@ -2,6 +2,7 @@ import { Button, cx } from '@brxsys/ui-kit'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { VoiceConversation, VoiceView } from './conversation'
 import { useFollow } from './follow'
+import { MessageCard } from './MessageCard'
 import { splitReply } from './state'
 import type { ThreadItem } from './threadItems'
 
@@ -104,6 +105,16 @@ export function Thread({
               <span dir="auto">{item.text}</span>
               <span className="bx-visually-hidden">. It was, answer it</span>
             </button>
+          ) : item.kind === 'message' ? (
+            <MessageCard
+              key={item.id}
+              text={item.text}
+              passed={item.passed}
+              error={item.error}
+              sendsAt={state.action?.sendsAt ?? null}
+              skew={view.skew}
+              onCancel={() => conversation.cancelAction()}
+            />
           ) : (
             <p key={item.id} className="voice-sent">
               Draft sent

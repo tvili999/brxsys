@@ -27,6 +27,7 @@ import {
 } from 'react'
 import { api, type ModelChoice, type Provider, type VoicePurpose, type VoiceTopic } from '../api'
 import { VoiceConversation, type Sent } from './conversation'
+import { Countdown } from './Countdown'
 import { Debug } from './Debug'
 import { Grip } from './Grip'
 import { useKeyboard } from './keyboard'
@@ -98,7 +99,8 @@ const browserLanguage = (): Language => (/^hu\b/i.test(navigator.language) ? 'hu
 /**
  * The voice panel beside a session's conversation (a sheet below it on narrow frames, see `sheet.ts`):
  * it listens while it's open, a fast model answers what the user says and keeps a draft of a prompt,
- * and Send sends that to the session. Another session's needs a key of its own. Its debug view goes
+ * and Send sends that to the session. When they talk with the session itself, there's no draft: what they
+ * want done goes to it by itself. Another session's needs a key of its own. Its debug view goes
  * below it and the conversation (see voice.css), so the two are siblings.
  */
 export function VoicePanel({
@@ -180,6 +182,7 @@ function Talk({
   const { state, listening, problem, problemMessage, recognizer, edit, sending, error, offline, ready, skew } = view
   const { speak, speaking, paused, canTalk, speechProblem, events, older } = view
   const { oneVoice, ownVoice, everyone, ignoring } = view
+  const hasDraft = view.talkWith === 'model'
   useEffect(() => conversation.sendWith(model, onSent))
   /** Null until it's known: listening starts then. */
   const [language, setLanguage] = useState<Language | null>(null)
@@ -238,13 +241,14 @@ function Talk({
   const [editing, setEditing] = useState(false)
   const [draftOpen, setDraftOpen] = useState(false)
   /** On a narrow frame the draft is over the thread, once it's opened. */
-  const draftShown = layout === 'wide' || (draftOpen && !isBar)
+  const draftShown = hasDraft && (layout === 'wide' || (draftOpen && !isBar))
   const typing = editing && draftShown
   const keyboard = useKeyboard(panel, typing && layout !== 'wide')
   const rewriting = state.calls.draft
   // The rewrite shows as it comes, unless the user is in the draft: that's the one they edit.
   const draft = edit ?? (!typing && rewriting?.text ? rewriting.text : state.draft.text)
-  const failed = (['reply', 'draft'] as const).filter((purpose) => state.errors[purpose])
+  const purposes: VoicePurpose[] = hasDraft ? ['reply', 'draft'] : ['reply']
+  const failed = purposes.filter((purpose) => state.errors[purpose])
 
   const closeDraft = () => {
     setDraftOpen(false)
@@ -263,7 +267,7 @@ function Talk({
   if (action !== lastAction) {
     setLastAction(action)
     if (action !== null) {
-      setDraftOpen(true)
+      if (!state.action?.message) setDraftOpen(true)
       sheet.raise()
     }
   }
@@ -380,20 +384,22 @@ function Talk({
           {layout === 'wide' ? (
             chooser
           ) : (
-            <button
-              type="button"
-              className={cx('voice-draft-button', draftOpen && 'voice-toggle--on')}
-              aria-expanded={draftOpen}
-              onClick={() => (draftOpen ? closeDraft() : setDraftOpen(true))}
-            >
-              <FileText aria-hidden />
-              Draft
-              {isNews && (
-                <span className="voice-news">
-                  <span className="bx-visually-hidden">, changed</span>
-                </span>
-              )}
-            </button>
+            hasDraft && (
+              <button
+                type="button"
+                className={cx('voice-draft-button', draftOpen && 'voice-toggle--on')}
+                aria-expanded={draftOpen}
+                onClick={() => (draftOpen ? closeDraft() : setDraftOpen(true))}
+              >
+                <FileText aria-hidden />
+                Draft
+                {isNews && (
+                  <span className="voice-news">
+                    <span className="bx-visually-hidden">, changed</span>
+                  </span>
+                )}
+              </button>
+            )
           )}
           {layout === 'wide' && canChooseWhom && (
             <IconButton
@@ -519,7 +525,7 @@ function Talk({
             </p>
           )}
         </div>
-        {state.action ? (
+        {state.action && !state.action.message ? (
           <div className="voice-actions">
             <Sending key={state.action.id} sendsAt={state.action.sendsAt} skew={skew} />
             <Button className="voice-send" onClick={() => conversation.cancelAction()}>
@@ -529,15 +535,17 @@ function Talk({
         ) : (
           <div className="voice-actions">
             {status}
-            <Button
-              variant="primary"
-              className="voice-send"
-              loading={sending}
-              disabled={sending || !draft.trim() || (rewriting !== undefined && edit === null)}
-              onClick={() => conversation.send()}
-            >
-              Send
-            </Button>
+            {hasDraft && (
+              <Button
+                variant="primary"
+                className="voice-send"
+                loading={sending}
+                disabled={sending || !draft.trim() || (rewriting !== undefined && edit === null)}
+                onClick={() => conversation.send()}
+              >
+                Send
+              </Button>
+            )}
           </div>
         )}
       </footer>
@@ -647,23 +655,10 @@ function Topics({ id, topics }: { id: string; topics: readonly VoiceTopic[] }) {
 
 /** That the draft is about to be sent, as the user said, and in how long. */
 function Sending({ sendsAt, skew }: { sendsAt: number | null; skew: number }) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 100)
-    return () => window.clearInterval(timer)
-  }, [])
-  const left = sendsAt === null ? null : Math.ceil((sendsAt - now - skew) / 1000)
-  const inSeconds = (count: number) => `Sending in ${count} ${count === 1 ? 'second' : 'seconds'}`
   return (
     <div className="voice-listening voice-listening--on">
       <Send aria-hidden />
-      <span aria-hidden>
-        {left === null ? 'Sending once the draft is ready' : left > 0 ? inSeconds(Math.min(left, 3)) : 'Sending…'}
-      </span>
-      {/* Not every second. */}
-      <span className="bx-visually-hidden" role="status">
-        {left === null ? 'Sending once the draft is ready' : inSeconds(3)}
-      </span>
+      <Countdown sendsAt={sendsAt} skew={skew} waiting="Sending once the draft is ready" />
     </div>
   )
 }

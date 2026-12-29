@@ -16,14 +16,19 @@
 //!   and a draft that was written from them as not written (see [`settle`]);
 //! - `for_me`: the user said that the phrases which the call `call` took as not for it were: they
 //!   count as said now, as one phrase with their `text` and `language` and the page's `key`;
-//! - `action_started`: the call `call` asked for the action `name` (only `send_draft`), after the
-//!   phrases up to `through`. Then, each with the `action`'s own event: `action_counting`, once the
-//!   draft has those phrases, with the `ms` left to stop it; and `action_cancelled` (`by`, see
-//!   [`By`]), `action_failed` (with the `error`) or `sent`;
+//! - `action_started`: the call `call` asked for the action `name`, after the phrases up to `through`:
+//!   `send_draft`, or `send_message` with the `text` for the session. Then, each with the `action`'s own
+//!   event: `action_counting`, once the draft has those phrases, with the `ms` left to stop it;
+//!   `action_held`, when the user talks on before a message is sent; and `action_cancelled` (`by`, see
+//!   [`By`]), `action_failed` (with the `error`), `sent` or `message_sent`;
 //! - `edited`: the user changed the draft by hand to `text`, which has the phrases up to `through`;
 //! - `sent`: the draft `text` was sent to the session, with the phrases up to `through` in it, by the
 //!   user or by the `action`. What was said after those belongs to the next draft, and the `agenda`
 //!   goes on with the topics that were still open;
+//! - `message_sent`: the message `text` was sent to the session by the `action`, or `queued` until its run
+//!   is over. The conversation goes on;
+//! - `session_news`: the session finished, failed, or waits for the user (see `news.rs`), with its last
+//!   message as `text`. A call that answers tells the user the `news` up to that event;
 //! - `speaking_started`: a page began to read the answer of the call `call` aloud, in `language`, with
 //!   the `voice` (null for the browser's). Then `speaking_ended`, with that event as `speaking`: the
 //!   `text` that was read, and what cut it off (`by`, see [`Cut`]), if anything did. Between the two,
@@ -43,9 +48,14 @@
 //! was said before that, and the agenda: the topics it goes through with the user, one at a time.
 //!
 //! The user may choose to talk with the session itself instead (see [`TalkWith`]): then a branch of its
-//! conversation answers, with the session's model (see `branch.rs`). The draft is written as before.
+//! conversation answers, with the session's model (see `branch.rs`). There's no draft then: the answer has
+//! the message for the session (see `passing.rs`).
 
 mod branch;
+mod news;
+mod passing;
+
+pub use news::News;
 
 use std::{
     cmp::Ordering,
@@ -74,6 +84,8 @@ use tokio::{
     sync::broadcast,
     task::AbortHandle,
 };
+
+use passing::{SEND_MESSAGE, split_message};
 
 use crate::{
     AppState, attachments,
@@ -323,14 +335,19 @@ impl Topic {
 /// An answer's text as the user gets it, and the agenda after it, once that began. While the answer
 /// is written, a last line that may still become [`AGENDA_MARK`] is in neither.
 fn split_agenda(answer: &str) -> (&str, Option<&str>) {
+    split_at_mark(answer, AGENDA_MARK)
+}
+
+/// The text before the first line that's only the `mark`, and after it.
+fn split_at_mark<'a>(answer: &'a str, mark: &str) -> (&'a str, Option<&'a str>) {
     let mut start = 0;
     for line in answer.split_inclusive('\n') {
         let end = start + line.len();
         let line = line.trim();
-        if line == AGENDA_MARK {
+        if line == mark {
             return (&answer[..start], Some(&answer[end..]));
         }
-        if end == answer.len() && !answer.ends_with('\n') && AGENDA_MARK.starts_with(line) {
+        if end == answer.len() && !answer.ends_with('\n') && mark.starts_with(line) {
             return (&answer[..start], None);
         }
         start = end;
@@ -356,6 +373,8 @@ enum By {
     Speech,
     /// They changed the draft by hand.
     Edit,
+    /// The next answer, which put another message in its place or withdrew it.
+    Answer,
     /// The page that showed it was closed or reloaded, so nobody sees it to stop it.
     Left,
     /// The agent restarted.
@@ -396,6 +415,8 @@ struct Voice {
     /// order of their ids.
     running: tokio::sync::Mutex<Running>,
     live: broadcast::Sender<Live>,
+    /// When the last page that closed did.
+    left: Arc<Mutex<Option<Instant>>>,
     /// The small model found last, for which model of the session's, and when.
     small: Mutex<Option<(ModelChoice, ModelChoice, Instant)>>,
 }
@@ -406,6 +427,8 @@ struct Running {
     action: Option<Action>,
     /// The branch of the session in which it answers, once the user talked with that.
     branch: Option<branch::Branch>,
+    /// The last event from before the panel was opened: older news aren't told any more.
+    opened: i64,
 }
 
 impl Running {
@@ -415,15 +438,27 @@ impl Running {
 }
 
 /// The draft is to be sent, as the user said: first the call that rewrites it ends, then the user
-/// gets a moment to stop it.
+/// gets a moment to stop it. Or a message that an answer has for the session (see `passing.rs`).
 struct Action {
     /// Its `action_started` event.
     id: i64,
     /// The last phrase the draft must have.
     through: i64,
     sender: Sender,
-    /// Sends it when the time is up; `None` while the draft is written.
+    /// The message; `None` when it's the draft that is to be sent.
+    message: Option<String>,
+    /// Sends it when the time is up; `None` while the draft is written, or the message is held.
     countdown: Option<AbortHandle>,
+    /// The message is held, as the user talks on: looks whether anybody still sees it.
+    held: Option<AbortHandle>,
+}
+
+impl Action {
+    fn stop_timers(&self) {
+        for timer in [&self.countdown, &self.held].into_iter().flatten() {
+            timer.abort();
+        }
+    }
 }
 
 /// Whose message the draft is sent as, and what it's sent with.
@@ -437,7 +472,7 @@ struct Sender {
 struct Answered {
     served_by: ServedBy,
     usage: Option<Usage>,
-    /// It called [`SEND_DRAFT`], or in a branch said the word for it.
+    /// It called [`SEND_DRAFT`].
     sends: bool,
     /// In a branch: all it wrote, with its tool calls and their results.
     answer: Vec<ProviderMessage>,
@@ -461,6 +496,8 @@ struct Call {
     through: i64,
     /// The phrases it may take as not for it.
     doubted: Vec<i64>,
+    /// It only tells the news: the user said nothing that it answers.
+    unasked: bool,
     /// It answers in a branch of the session.
     in_branch: bool,
     text: String,
@@ -473,7 +510,7 @@ impl Call {
     fn shown(&self) -> &str {
         match self.purpose {
             Purpose::Reply if is_not_for_me(&self.text, false) => "",
-            Purpose::Reply if self.in_branch => branch::split_send(&self.text).0,
+            Purpose::Reply if self.in_branch => split_message(&self.text).0,
             Purpose::Reply => split_agenda(&self.text).0,
             Purpose::Draft if NO_DRAFT.starts_with(self.text.trim()) => "",
             Purpose::Draft => &self.text,
@@ -488,8 +525,8 @@ enum Live {
     /// More of a call's text, or, for a page that just came, all of it so far.
     Text { call: i64, text: String, whole: bool },
     /// The page has everything that was stored, and what comes is new. With the time now, by the
-    /// clock the events have theirs from: the page's own may be off.
-    Ready { now: String },
+    /// clock the events have theirs from: the page's own may be off. And whom the user talks with.
+    Ready { now: String, talk_with: TalkWith },
 }
 
 impl Live {
@@ -499,7 +536,9 @@ impl Live {
             Self::Text { call, text, whole } => {
                 ("text", json!({ "call": call, "text": text, "whole": whole }))
             }
-            Self::Ready { now } => ("ready", json!({ "now": now })),
+            Self::Ready { now, talk_with } => {
+                ("ready", json!({ "now": now, "talk_with": talk_with }))
+            }
         };
         SseEvent::default().event(name).data(data.to_string())
     }
@@ -609,6 +648,7 @@ impl Voices {
                 session,
                 running: tokio::sync::Mutex::default(),
                 live: broadcast::Sender::new(1024),
+                left: Arc::default(),
                 small: Mutex::default(),
             })
         });
@@ -642,8 +682,8 @@ impl Voices {
             for call in running.calls.drain(..) {
                 call.task.abort();
             }
-            if let Some(countdown) = running.action.take().and_then(|action| action.countdown) {
-                countdown.abort();
+            if let Some(action) = running.action.take() {
+                action.stop_timers();
             }
         });
     }
@@ -712,9 +752,7 @@ impl Voice {
         let Some(action) = running.action.take() else {
             return Ok(());
         };
-        if let Some(countdown) = action.countdown {
-            countdown.abort();
-        }
+        action.stop_timers();
         let data = json!({ "action": action.id, "by": by });
         self.record(db, running, Entry::new("action_cancelled", data))
             .await?;
@@ -746,10 +784,10 @@ impl Voice {
         let Some(action) = &running.action else {
             return Ok(());
         };
-        if action.countdown.is_some() || running.has(Purpose::Draft) {
+        if action.message.is_some() || action.countdown.is_some() || running.has(Purpose::Draft) {
             return Ok(());
         }
-        let (id, through) = (action.id, action.through);
+        let through = action.through;
         let conversation = Conversation::load(&state.db, self.session).await?;
         // Edited since they said it, it isn't the draft they meant.
         if conversation.edited > through {
@@ -764,6 +802,18 @@ impl Voice {
                 .fail_action(&state.db, running, "there's no draft to send")
                 .await;
         }
+        self.start_countdown(state, running).await
+    }
+
+    /// Sends what the action has once the user had a moment to stop it.
+    async fn start_countdown(
+        self: &Arc<Self>,
+        state: &AppState,
+        running: &mut Running,
+    ) -> Result<(), ApiError> {
+        let Some(id) = running.action.as_ref().map(|action| action.id) else {
+            return Ok(());
+        };
         if self.live.receiver_count() == 0 {
             return self.stop_action(&state.db, running, By::Left).await;
         }
@@ -783,7 +833,7 @@ impl Voice {
         Ok(())
     }
 
-    /// Sends the draft for the action, unless it was stopped.
+    /// Sends the draft or the message for the action, unless it was stopped.
     async fn time_is_up(&self, state: &AppState, id: i64) -> Result<(), ApiError> {
         let mut running = self.running.lock().await;
         let Some(action) = running.action.as_mut().filter(|action| action.id == id) else {
@@ -792,20 +842,18 @@ impl Voice {
         // It's this task: ending the action mustn't abort it halfway.
         action.countdown = None;
         let sender = action.sender.clone();
+        let is_message = action.message.is_some();
         // The page's own word that it goes away may not have come.
         if self.live.receiver_count() == 0 {
             return self.stop_action(&state.db, &mut running, By::Left).await;
         }
+        if is_message {
+            return self.send_message(state, &mut running).await;
+        }
         let Err(err) = self.send(state, &mut running, sender).await else {
             return Ok(());
         };
-        let error = match err {
-            ApiError::BadRequest(message) | ApiError::Conflict(message) => message,
-            err => {
-                tracing::error!(?err, session = self.session, "couldn't send the voice draft");
-                "something went wrong".to_owned()
-            }
-        };
+        let error = self.reason(err);
         self.fail_action(&state.db, &mut running, &error).await
     }
 
@@ -824,9 +872,9 @@ impl Voice {
         }
         let added = queue::enqueue(state, user, self.session, "message", text, &[], model).await?;
         // From here on it's sent, whatever fails: the action mustn't do it again.
-        let action = running.action.take();
-        if let Some(countdown) = action.as_ref().and_then(|action| action.countdown.as_ref()) {
-            countdown.abort();
+        let action = running.action.take_if(|action| action.message.is_none());
+        if let Some(action) = &action {
+            action.stop_timers();
         }
         name_session(&state.db, self.session, text).await?;
         self.cancel(&state.db, running, None).await?;
@@ -889,6 +937,9 @@ impl Voice {
         if prompt.branch.is_some() {
             data["branch"] = json!(true);
         }
+        if let Some(news) = prompt.news {
+            data["news"] = json!(news);
+        }
         let started = Entry {
             request: Some(kept.to_string()),
             ..Entry::new("call_started", data)
@@ -930,6 +981,7 @@ impl Voice {
             purpose,
             through,
             doubted: prompt.doubted,
+            unasked: prompt.unasked,
             in_branch,
             text: String::new(),
             task: task.abort_handle(),
@@ -1027,7 +1079,7 @@ impl Voice {
         let Some(at) = running.calls.iter().position(|call| call.id == id) else {
             return Ok(());
         };
-        let Call { purpose, through, doubted, in_branch, text, .. } = running.calls.remove(at);
+        let Call { purpose, through, doubted, unasked, in_branch, text, .. } = running.calls.remove(at);
         if let (true, Some(branch), Ok(answered)) = (in_branch, &mut running.branch, &mut end) {
             branch.answered(id, std::mem::take(&mut answered.answer));
         }
@@ -1046,24 +1098,37 @@ impl Voice {
                 "usage": answered.usage,
             });
             self.record(&state.db, &mut running, Entry::of_call("call_finished", id, data)).await?;
+            self.go_on(state, &mut running).await?;
             // It writes from those words too.
             return self.cancel(&state.db, &mut running, Some(Purpose::Draft)).await;
         }
+        let mut message = None;
         let (text, agenda) = match purpose {
-            Purpose::Reply if in_branch => (branch::split_send(&text).0, None),
+            Purpose::Reply if in_branch => {
+                let (text, found) = split_message(&text);
+                // The user didn't ask for anything.
+                message = found.filter(|_| !unasked);
+                (text, None)
+            }
             Purpose::Reply => split_agenda(&text),
             Purpose::Draft => (text.as_str(), None),
         };
         let text = match text.trim() {
             // It may only be the answer to words that can be left out.
-            text if purpose == Purpose::Reply && is_not_for_me(text, true) => "",
+            text if purpose == Purpose::Reply && is_not_for_me(text, true) => {
+                message = None;
+                ""
+            }
             text => text,
         };
         let agenda: Vec<_> = agenda.into_iter().flat_map(str::lines).filter_map(Topic::parse).collect();
         let none = purpose == Purpose::Draft && text == NO_DRAFT;
-        let mut sends = false;
+        let (mut sends, mut answers) = (false, false);
         let new = match end {
-            Ok(answered) if !text.is_empty() || answered.sends => {
+            Ok(answered)
+                if !text.is_empty() || answered.sends || message.is_some() || unasked =>
+            {
+                answers = true;
                 let mut data = json!({
                     "purpose": purpose,
                     "text": if none { "" } else { text },
@@ -1076,6 +1141,9 @@ impl Voice {
                 }
                 if !agenda.is_empty() {
                     data["agenda"] = json!(agenda);
+                }
+                if let Some(message) = &message {
+                    data["message"] = json!(message);
                 }
                 if !answered.looked_up.is_empty() {
                     data["looked_up"] = json!(answered.looked_up);
@@ -1091,11 +1159,21 @@ impl Voice {
             }
         };
         self.record(&state.db, &mut running, new).await?;
+        if answers && in_branch {
+            return self.pass_on(state, &mut running, (id, through), message, sender).await;
+        }
         if sends && running.action.is_none() {
             let data = json!({ "name": SEND_DRAFT, "through": through });
             let started = Entry::of_call("action_started", id, data);
             if let Some(id) = self.record(&state.db, &mut running, started).await? {
-                running.action = Some(Action { id, through, sender, countdown: None });
+                running.action = Some(Action {
+                    id,
+                    through,
+                    sender,
+                    message: None,
+                    countdown: None,
+                    held: None,
+                });
             }
         }
         self.count_down(state, &mut running).await
@@ -1172,6 +1250,10 @@ struct Conversation {
     start: i64,
     /// The event of that sending; 0 before the first.
     sent: i64,
+    /// The last phrase that's in a message a branch passed on: the draft starts after it.
+    passed: i64,
+    /// The last of the session's news that no answer told yet.
+    news: Option<i64>,
 }
 
 impl Conversation {
@@ -1184,21 +1266,22 @@ impl Conversation {
 
     fn new(mut events: Vec<Event>, last_sent: Option<&Event>) -> Self {
         let (sent, start) = last_sent.map_or((0, 0), |sent| (sent.id, sent.through()));
-        events = settle(events);
+        events = news::without_old(settle(events));
         events.retain(|event| event.id > sent || event.kind == "heard");
         let mut agenda = last_sent.and_then(Event::agenda).unwrap_or_default();
         let mut started = HashMap::new();
+        let mut news = None;
         let mut drafted_at = HashMap::new();
         let mut draft = String::new();
-        let (mut drafted, mut answered, mut edited) = (start, start, 0);
+        let (mut drafted, mut answered, mut edited, mut passed) = (start, start, 0, start);
         for event in &events {
             match event.kind.as_str() {
                 "call_started" => {
-                    started.insert(event.id, event.through());
+                    started.insert(event.id, (event.through(), event.data.0["news"].as_i64()));
                 }
                 "call_finished" => {
                     let through = event.call_id.and_then(|call| started.get(&call));
-                    let through = through.copied().unwrap_or(start);
+                    let (through, told) = through.copied().unwrap_or((start, None));
                     if event.is_for(Purpose::Draft) {
                         // With nothing to write it leaves the draft: a fast model at times finds
                         // nothing in it all, when only the last words added nothing.
@@ -1209,6 +1292,7 @@ impl Conversation {
                         drafted_at.insert(event.id, through);
                     } else {
                         answered = through;
+                        news = news.filter(|news| told.is_none_or(|told| *news > told));
                         agenda = event.agenda().unwrap_or(agenda);
                     }
                 }
@@ -1217,6 +1301,14 @@ impl Conversation {
                     drafted = event.through();
                     edited = event.id;
                     drafted_at.insert(event.id, drafted);
+                }
+                "session_news" => news = Some(event.id),
+                "message_sent" => {
+                    passed = event.through();
+                    if drafted <= passed {
+                        drafted = passed;
+                        draft.clear();
+                    }
                 }
                 _ => {}
             }
@@ -1231,6 +1323,8 @@ impl Conversation {
             drafted_at,
             start,
             sent,
+            passed,
+            news,
         }
     }
 
@@ -1266,7 +1360,9 @@ impl Conversation {
     /// What the call that answers gets, with the events from `before` the last draft was sent, up to
     /// that (see [`load_before`]).
     fn reply_prompt(&self, session: &str, before: &[Event]) -> Prompt {
-        let events = self.with(before);
+        let mut events = self.with(before);
+        // They're for the session itself.
+        events.retain(|event| event.kind != "session_news");
         let turns = turns_of(&events);
         let from = end_from(turns.iter().map(|turn| turn.text.as_str()));
         let messages = turns[from..]
@@ -1324,7 +1420,7 @@ impl Conversation {
                 input_schema: json!({ "type": "object", "properties": {} }),
             }],
             doubted,
-            branch: None,
+            ..Prompt::default()
         }
     }
 
@@ -1335,6 +1431,7 @@ impl Conversation {
         let lines: Vec<String> = self
             .events
             .iter()
+            .filter(|event| event.id > self.passed)
             .filter_map(|event| match event.kind.as_str() {
                 "heard" => Some(format!("User: {}", event.text())),
                 "call_finished" if event.is_for(Purpose::Reply) && !event.text().is_empty() => {
@@ -1374,9 +1471,7 @@ impl Conversation {
                 role: Role::User,
                 content: vec![ContentBlock::Text { text: task }],
             }],
-            tools: Vec::new(),
-            doubted: Vec::new(),
-            branch: None,
+            ..Prompt::default()
         }
     }
 
@@ -1482,7 +1577,13 @@ fn settle(events: Vec<Event>) -> Vec<Event> {
 /// in it, comes after the sending; what answered that is left out, as it's answered again.
 fn in_order<'a>(events: &[&'a Event]) -> Vec<&'a Event> {
     let mut order: Vec<&Event> = Vec::new();
-    for &event in events {
+    let mut events = events.to_vec();
+    // What happened while an answer was written isn't known to it.
+    events.sort_by_key(|event| match event.kind.as_str() {
+        "call_finished" | "call_cancelled" => event.call_id.unwrap_or(event.id),
+        _ => event.id,
+    });
+    for event in events {
         if event.kind != "sent" {
             order.push(event);
             continue;
@@ -1498,14 +1599,24 @@ fn in_order<'a>(events: &[&'a Event]) -> Vec<&'a Event> {
 /// What each side said until the other did, ending with the user's last words.
 fn turns_of(events: &[&Event]) -> Vec<Turn> {
     let cuts = cut_off(events);
+    let messages: HashSet<i64> = events
+        .iter()
+        .filter(|event| event.kind == "action_started" && event.data.0["name"] == SEND_MESSAGE)
+        .map(|event| event.id)
+        .collect();
     let mut turns: Vec<Turn> = Vec::new();
     // What was read of the last answer, if the user cut it off.
     let mut cut = None;
     for event in in_order(events) {
         let cut_now = event.call_id.and_then(|call| cuts.get(&call)).copied();
+        let note = match event.kind.as_str() {
+            "session_news" => Some(news::note(event)),
+            _ => passed_note(event, &messages),
+        };
         let (role, text) = match event.kind.as_str() {
             "heard" => (Role::User, event.text()),
             "sent" => (Role::User, SENT_MARK),
+            _ if note.is_some() => (Role::User, note.as_deref().unwrap_or_default()),
             "call_finished" if event.is_for(Purpose::Reply) => (Role::Assistant, event.text()),
             // The user reacts to what they heard of it.
             "call_cancelled" if cut_now.is_some() => {
@@ -1524,7 +1635,7 @@ fn turns_of(events: &[&Event]) -> Vec<Turn> {
                 text: note,
                 sends: None,
                 answers,
-                phrases: Vec::new(),
+                told: Vec::new(),
                 said: Vec::new(),
             });
         }
@@ -1534,14 +1645,13 @@ fn turns_of(events: &[&Event]) -> Vec<Turn> {
         let Some(turn) = turns.last_mut() else { continue };
         if !turn.text.is_empty() && !text.is_empty() {
             // The notes have lines of their own.
-            let noted = event.kind == "sent" || turn.text.ends_with(']');
+            let noted = (role == Role::User && event.kind != "heard") || turn.text.ends_with(']');
             turn.text.push(if noted { '\n' } else { ' ' });
         }
         turn.text.push_str(text);
         match event.call_id {
             Some(call) => turn.said.push((call, text.to_owned())),
-            None if event.kind == "heard" => turn.phrases.push(event.id),
-            None => {}
+            None => turn.told.push(event.id),
         }
         if !event.data.0["tool"].is_null() {
             turn.sends = Some(event.id);
@@ -1552,6 +1662,32 @@ fn turns_of(events: &[&Event]) -> Vec<Turn> {
         turns.pop();
     }
     turns
+}
+
+/// What a branch is told of how one of the `messages` it had for the session ended, if the event says so.
+fn passed_note(event: &Event, messages: &HashSet<i64>) -> Option<String> {
+    let data = &event.data.0;
+    if !messages.contains(&data["action"].as_i64()?) {
+        return None;
+    }
+    let note = match event.kind.as_str() {
+        "message_sent" if data["queued"] == json!(true) => {
+            "Your message waits until the session is done with its work, and comes next.".to_owned()
+        }
+        "message_sent" => "The session got your message.".to_owned(),
+        "action_failed" => {
+            format!("Your message wasn't sent: {}", data["error"].as_str().unwrap_or_default())
+        }
+        "action_cancelled" if data["by"] == json!(By::User) => "The user stopped your message, so the \
+            session didn't get it. Pass it on again only when they ask for it."
+            .to_owned(),
+        "action_cancelled" if data["by"] != json!(By::Answer) => {
+            "Your message wasn't sent, as the voice panel was closed. Ask whether it still should be."
+                .to_owned()
+        }
+        _ => return None,
+    };
+    Some(format!("[{note}]"))
 }
 
 /// The answers that the user cut off while they were read aloud, by their calls: what was read. One
@@ -1616,6 +1752,9 @@ struct Prompt {
     tools: Vec<Tool>,
     /// The phrases it may take as not for it.
     doubted: Vec<i64>,
+    /// The last of the session's news that it tells, and whether that's all it's for.
+    news: Option<i64>,
+    unasked: bool,
     /// For one that goes to a branch of the session: that has its own system prompt and tools, and the
     /// `messages` are only what comes after the session's.
     branch: Option<branch::InBranch>,
@@ -1629,8 +1768,8 @@ struct Turn {
     sends: Option<i64>,
     /// The same of the turn before, which this one has to answer.
     answers: Option<i64>,
-    /// The user's phrases in it, by their events.
-    phrases: Vec<i64>,
+    /// The events that the user's are made of: their phrases, and what the notes tell.
+    told: Vec<i64>,
     /// What the assistant said in it, by call.
     said: Vec<(i64, String)>,
 }
@@ -1681,7 +1820,8 @@ async fn load_before(db: &SqlitePool, session: i64, sent: i64) -> Result<Vec<Eve
     let mut events: Vec<Event> = sqlx::query_as(
         "SELECT id, kind, data, call_id, created_at FROM voice_events
          WHERE session_id = ? AND id <= ? AND kind IN ('heard', 'for_me', 'call_finished', 'call_cancelled',
-             'speaking_started', 'speaking_ended', 'action_cancelled', 'action_failed', 'sent')
+             'speaking_started', 'speaking_ended', 'action_started', 'action_cancelled', 'action_failed',
+             'sent', 'message_sent', 'session_news')
          ORDER BY id DESC LIMIT ?",
     )
     .bind(session)
@@ -1715,7 +1855,7 @@ pub async fn mark_cut_off(db: &SqlitePool) -> Result<(), sqlx::Error> {
          WHERE kind = 'action_started' AND NOT EXISTS (
              SELECT 1 FROM voice_events AS ended
              WHERE ended.session_id = started.session_id AND ended.id > started.id
-             AND ended.kind IN ('action_cancelled', 'action_failed', 'sent')
+             AND ended.kind IN ('action_cancelled', 'action_failed', 'sent', 'message_sent')
              AND json_extract(ended.data, '$.action') = started.id)
          ORDER BY id",
     )
@@ -1891,9 +2031,10 @@ async fn events(
     Query(query): Query<After>,
 ) -> Result<impl IntoResponse, ApiError> {
     let voice = voice_of(&state, user, id).await?;
-    let (first, receiver) = {
+    let talk_with = own_preferences(&state.db, user).await?.talk_with;
+    let (first, page) = {
         // While it's held nothing is stored or sent, so nothing is missed or comes twice.
-        let running = voice.running.lock().await;
+        let mut running = voice.running.lock().await;
         let after = match query.after {
             Some(after) => after,
             None => last_sent(&state.db, id).await?.map_or(0, |sent| sent.through()),
@@ -1908,12 +2049,12 @@ async fn events(
         let now = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
             .fetch_one(&state.db)
             .await?;
-        first.push(Live::Ready { now });
-        (first, voice.live.subscribe())
+        first.push(Live::Ready { now, talk_with });
+        (first, voice.open(&state.db, &mut running).await?)
     };
-    let rest = stream::unfold(receiver, |mut receiver| async move {
-        let live = receiver.recv().await.ok()?;
-        Some((live, receiver))
+    let rest = stream::unfold(page, |mut page| async move {
+        let live = page.live.recv().await.ok()?;
+        Some((live, page))
     });
     let all = stream::iter(first).chain(rest);
     Ok(runs::sse(all.map(|live| Ok::<_, Infallible>(live.sse()))))
@@ -1937,7 +2078,7 @@ struct Before {
 }
 
 /// A page of the conversation as it's read: what the user said, the answers that said something, also
-/// those cut off, and where a draft was sent.
+/// those cut off, the messages for the session, and where a draft was sent.
 #[derive(Serialize)]
 struct ThreadPage {
     /// The oldest first.
@@ -1956,7 +2097,12 @@ async fn thread(
     sessions::ensure_owned(&state.db, user, id).await?;
     let mut events: Vec<Event> = sqlx::query_as(
         "SELECT id, kind, data, call_id, created_at FROM voice_events
-         WHERE session_id = ? AND id < ? AND (kind IN ('heard', 'for_me', 'sent')
+         WHERE session_id = ? AND id < ? AND (kind IN ('heard', 'for_me', 'sent', 'message_sent')
+             OR (kind = 'action_started' AND data ->> 'name' = 'send_message')
+             OR (kind IN ('action_cancelled', 'action_failed') AND EXISTS (
+                 SELECT 1 FROM voice_events AS started
+                 WHERE started.id = voice_events.data ->> 'action'
+                 AND started.data ->> 'name' = 'send_message'))
              OR (kind IN ('call_finished', 'call_cancelled') AND data ->> 'purpose' = 'reply'
                  AND (data ->> 'text' <> '' OR data ->> 'not_for_me' IS NOT NULL)))
          ORDER BY id DESC LIMIT ?",
@@ -2074,7 +2220,7 @@ async fn heard(
         return Ok(StatusCode::NO_CONTENT);
     }
     voice.cancel(&state.db, &mut running, None).await?;
-    voice.stop_action(&state.db, &mut running, By::Speech).await?;
+    voice.talked_on(&state, &mut running).await?;
     let mut data = json!({ "text": text, "key": body.key });
     if let Some(language) = &body.language {
         data["language"] = json!(language);
@@ -2139,7 +2285,7 @@ async fn for_me(
         data["language"] = json!(language);
     }
     voice.cancel(&state.db, &mut running, None).await?;
-    voice.stop_action(&state.db, &mut running, By::Speech).await?;
+    voice.talked_on(&state, &mut running).await?;
     let new = Entry { key: Some(&key), ..Entry::of_call("for_me", call, data) };
     voice.record(&state.db, &mut running, new).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -2151,7 +2297,7 @@ struct Cancel {
 }
 
 /// Cancels the calls that run, and the action: the user speaks (or edits the draft) again. What the
-/// calls were to read is read by the next turn's.
+/// calls were to read is read by the next turn's. While they speak, a message is only held.
 async fn cancel(
     user: User,
     State(state): State<AppState>,
@@ -2162,12 +2308,16 @@ async fn cancel(
     let voice = voice_of(&state, user, id).await?;
     let mut running = voice.running.lock().await;
     voice.cancel(&state.db, &mut running, None).await?;
-    voice.stop_action(&state.db, &mut running, by).await?;
+    match by {
+        By::Speech => voice.talked_on(&state, &mut running).await?,
+        by => voice.stop_action(&state.db, &mut running, by).await?,
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Stops an action, by its `action_started` event, and leaves the calls that run: the draft they
-/// write stays. One that's over stays as it ended.
+/// write stays. One that's over stays as it ended. An answer that was told that the message is held may
+/// have it in the next one: it's written again, without.
 async fn cancel_action(
     user: User,
     State(state): State<AppState>,
@@ -2177,14 +2327,18 @@ async fn cancel_action(
     let voice = voice_of(&state, user, id).await?;
     let mut running = voice.running.lock().await;
     if running.action.as_ref().is_some_and(|goes_on| goes_on.id == action) {
+        if running.held().is_some() {
+            voice.cancel(&state.db, &mut running, Some(Purpose::Reply)).await?;
+        }
         voice.stop_action(&state.db, &mut running, by).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Ends the user's turn: starts the calls for which there's something said that they haven't read
-/// (none, when it's asked twice, or while they run). Also how one that failed is tried again. With
-/// what the draft is sent if the user says so in it: the session's model, as the page shows it.
+/// (none, when it's asked twice, or while they run). Also how one that failed is tried again, and how
+/// the session's news are told when the user says nothing. With what the draft or a message is sent if
+/// the user says so in it: the session's model, as the page shows it.
 async fn turn(
     user: User,
     State(state): State<AppState>,
@@ -2207,42 +2361,72 @@ async fn turn(
             TalkWith::Session => Some(branch::trunk(&voice, &state, user, &sender.model).await),
         }
     };
-    let (model, session, trunk) =
-        tokio::join!(voice.model(&state, user), describe(&state, user, id), trunk);
-    let session = session?;
-    let mut running = voice.running.lock().await;
-    let conversation = Conversation::load(&state.db, id).await?;
-    let Some(last) = conversation.last_heard() else {
-        return Ok(StatusCode::NO_CONTENT);
+    let with_model = async {
+        match own.talk_with {
+            TalkWith::Model => {
+                Some(tokio::join!(voice.model(&state, user), describe(&state, user, id)))
+            }
+            TalkWith::Session => None,
+        }
     };
-    let reply = conversation.answered < last && !running.has(Purpose::Reply);
-    let draft = conversation.drafted < last && !running.has(Purpose::Draft);
+    let (with_model, trunk) = tokio::join!(with_model, trunk);
+    let mut running = voice.running.lock().await;
+    // The user went over to the separate model, which knows nothing of a message that's held.
+    if with_model.is_some() && running.held().is_some() {
+        voice.stop_action(&state.db, &mut running, By::User).await?;
+    }
+    let mut conversation = Conversation::load(&state.db, id).await?;
+    let opened = running.opened;
+    conversation.news = conversation.news.filter(|news| with_model.is_none() && *news > opened);
+    let last = conversation.last_heard().unwrap_or(conversation.answered);
+    let is_due = conversation.answered < last || conversation.news.is_some();
+    let reply = is_due && !running.has(Purpose::Reply);
+    let draft = with_model.is_some()
+        && conversation.drafted < last
+        && !running.has(Purpose::Draft);
     if !reply && !draft {
+        // What held the message was only a noise.
+        if !running.has(Purpose::Reply) {
+            voice.go_on(&state, &mut running).await?;
+        }
         return Ok(StatusCode::NO_CONTENT);
     }
     let ended = Entry::new("turn_ended", json!({}));
     let ended = voice.record(&state.db, &mut running, ended).await?;
+    let with_model = match with_model {
+        Some((model, session)) => Some((model, session?)),
+        None => None,
+    };
     if reply {
         let before = load_before(&state.db, id, conversation.sent).await?;
-        let (model, prompt) = match trunk {
-            None => (model.clone(), conversation.reply_prompt(&session, &before)),
-            Some(Err(error)) => (Err(error), Prompt::default()),
-            Some(Ok(trunk)) => {
+        let (model, prompt) = match (&with_model, trunk) {
+            (Some((model, session)), _) => {
+                (model.clone(), conversation.reply_prompt(session, &before))
+            }
+            (None, Some(Ok(trunk))) => {
                 let model = in_session(&trunk, &own.session_effort);
-                let doing = doing(&state, id);
-                let ended = ended.unwrap_or_default();
+                let now = branch::Now {
+                    turn: ended.unwrap_or_default(),
+                    doing: doing(&state, id),
+                    held: running.held().map(str::to_owned),
+                    language: own.language.as_deref().and_then(name_of),
+                };
                 let branch = &mut running.branch;
-                (Ok(model), branch::prompt(branch, trunk, &conversation, &before, ended, &doing))
+                (Ok(model), branch::prompt(branch, trunk, &conversation, &before, now))
+            }
+            (None, trunk) => {
+                let error = trunk.and_then(Result::err).unwrap_or_default();
+                (Err(error), Prompt { news: conversation.news, ..Prompt::default() })
             }
         };
         voice
             .start(&state, &mut running, Purpose::Reply, last, &model, prompt, &sender)
             .await?;
     }
-    if draft {
-        let prompt = conversation.draft_prompt(&session);
+    if let (true, Some((model, session))) = (draft, &with_model) {
+        let prompt = conversation.draft_prompt(session);
         voice
-            .start(&state, &mut running, Purpose::Draft, last, &model, prompt, &sender)
+            .start(&state, &mut running, Purpose::Draft, last, model, prompt, &sender)
             .await?;
     }
     Ok(StatusCode::NO_CONTENT)

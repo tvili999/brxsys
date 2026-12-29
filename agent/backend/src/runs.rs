@@ -72,6 +72,7 @@ use crate::{
     sessions::{self, ContextChange, ContextSize, Message},
     tools::{self, Kit, Tools, Toolset},
     uis, user,
+    voice::News,
 };
 
 const SYSTEM_PROMPT: &str = "You are the brxsys agent: an assistant running as a package on the \
@@ -488,6 +489,11 @@ impl Runs {
         self.active.lock().unwrap().contains_key(&session)
     }
 
+    /// The number of the session's run; `None` without one.
+    pub fn number(&self, session: i64) -> Option<u64> {
+        self.active.lock().unwrap().get(&session).map(|run| run.number)
+    }
+
     /// Whether the session's run waits for the user to approve a call.
     pub fn is_waiting(&self, session: i64) -> bool {
         let run = self.active.lock().unwrap().get(&session).cloned();
@@ -569,6 +575,7 @@ impl Runs {
             let session = request.session;
             sessions::record_start(&context.db, session).await;
             let answers = matches!(request.kind, Kind::Reply);
+            let user = request.user;
             let last_ui = uis::newest(&context.db).await;
             let end = run.answer(&context, request).await;
             // Kept before the run is let go, so whoever sees it isn't running sees how it ended,
@@ -582,6 +589,9 @@ impl Runs {
             runs.stop_subagents(session);
             runs.ended.send_modify(|count| *count += 1);
             run.tell_parent(Some(&end));
+            if answers {
+                run.tell_voice(&context, user, &end).await;
+            }
             // A finished turn sends on what the user queued meanwhile. One that was stopped or
             // failed leaves it to them. Started before `Done`, so a page that follows the run on
             // finds the next one.
@@ -825,16 +835,38 @@ impl Run {
 
     /// The text of the replies the run stored.
     fn said(&self) -> String {
+        self.replies().join("\n\n")
+    }
+
+    /// The text of each reply the run stored, of those that have some.
+    fn replies(&self) -> Vec<String> {
         let progress = self.progress.lock().unwrap();
-        let texts: Vec<_> = progress
-            .stored
-            .iter()
-            .filter(|message| message.role == "assistant")
-            .flat_map(|message| message.content.as_array().into_iter().flatten())
-            .filter(|block| block["type"] == "text")
-            .filter_map(|block| block["text"].as_str())
-            .collect();
-        texts.join("\n\n")
+        let replies = progress.stored.iter().filter(|message| message.role == "assistant");
+        replies
+            .map(|message| {
+                let blocks = message.content.as_array().into_iter().flatten();
+                let texts: Vec<_> = blocks
+                    .filter(|block| block["type"] == "text")
+                    .filter_map(|block| block["text"].as_str())
+                    .collect();
+                texts.join("\n\n")
+            })
+            .filter(|text| !text.is_empty())
+            .collect()
+    }
+
+    /// Tells the voice conversation beside the session how the run ended.
+    async fn tell_voice(&self, context: &Context, user: i64, end: &Outcome) {
+        let asks = uis::is_waiting(&context.db, self.session).await.unwrap_or_else(|err| {
+            tracing::error!(?err, session = self.session, "couldn't read whether a session waits");
+            false
+        });
+        self.tell_news(context, user, News::of(end, asks)).await;
+    }
+
+    async fn tell_news(&self, context: &Context, user: i64, news: News) {
+        let said = self.replies().pop().unwrap_or_default();
+        context.runs.voices.tell(&context.db, self.session, user, news, &said).await;
     }
 
     async fn stopped(&self) {
@@ -1153,8 +1185,15 @@ impl Run {
                 continue;
             }
             if let Some(reason) = toolset.approval(name, input) {
+                let asked = async {
+                    let news = News::Approval { call: activity(name, input), reason: reason.clone() };
+                    self.tell_news(context, caller.user, news).await;
+                    let answer = self.ask(id, reason).await;
+                    self.tell_news(context, caller.user, News::Over).await;
+                    answer
+                };
                 let answer = tokio::select! {
-                    answer = self.ask(id, reason) => Some(answer),
+                    answer = asked => Some(answer),
                     () = self.stopped() => None,
                 };
                 self.answer.lock().unwrap().take();

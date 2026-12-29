@@ -1006,6 +1006,7 @@ async fn splits_off_the_agenda() {
         id: 1,
         purpose: Purpose::Reply,
         doubted: Vec::new(),
+        unasked: false,
         through: 1,
         in_branch: false,
         text: String::new(),
