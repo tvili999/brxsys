@@ -24,6 +24,9 @@ export function useTask({ taskId, version, onBoard }: Options) {
   const titleFocused = useRef(false)
   const shown = useRef(taskId)
   shown.current = taskId
+  // Loads are numbered: a run's events come in bursts, and a slow, older answer mustn't undo a newer one.
+  const loads = useRef(0)
+  const newest = useRef(0)
 
   const fail = (err: unknown) => toast({ tone: 'rose', message: err instanceof Error ? err.message : String(err) })
 
@@ -34,9 +37,11 @@ export function useTask({ taskId, version, onBoard }: Options) {
   }, [taskId])
 
   const load = async () => {
+    const number = ++loads.current
     const [loaded, history, taskRuns] = await Promise.all([api.task(taskId), api.taskEvents(taskId), api.runs(taskId)])
     // Another task was opened meanwhile: this one mustn't take its place.
-    if (shown.current !== taskId) return loaded
+    if (shown.current !== taskId || number < newest.current) return loaded
+    newest.current = number
     setTask(loaded)
     setEvents(history)
     setRuns(taskRuns)

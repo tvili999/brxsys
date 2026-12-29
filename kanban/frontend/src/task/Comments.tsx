@@ -3,13 +3,33 @@ import { Pencil, Trash2 } from '@brxsys/ui-kit/icons'
 import type { Comment } from '../api'
 import { Markdown } from '../Markdown'
 import { MarkdownEditor } from '../MarkdownEditor'
+import { orderComments, type CommentOrder } from './timeline'
 import type { Comments } from './useComments'
 import type { LoadedTask } from './useTask'
 
 type Props = { page: LoadedTask; comments: Comments }
 
+/** The conversation, with the box for a new comment at its newest end. */
+export function CommentList({ page, comments, me, order }: Props & { me: string | null; order: CommentOrder }) {
+  const items = orderComments(page.task.comments, order)
+  const list = items.length ? (
+    <ol key="list" className="timeline">
+      {items.map((comment) => (
+        <CommentItem key={comment.id} comment={comment} page={page} comments={comments} mine={comment.author === me} />
+      ))}
+    </ol>
+  ) : (
+    <p key="list" className="muted">
+      No comments yet.
+    </p>
+  )
+  // Keyed, so switching the order moves the box with what's in it rather than making a new one.
+  const box = <NewComment key="new" page={page} comments={comments} />
+  return <>{order === 'newest' ? [box, list] : [list, box]}</>
+}
+
 /** A comment, or its editor. Its author can change and delete it. */
-export function CommentItem({ comment, page, comments, mine }: Props & { comment: Comment; mine: boolean }) {
+function CommentItem({ comment, page, comments, mine }: Props & { comment: Comment; mine: boolean }) {
   const { editing, setEditing, saveEdit, remove } = comments
   const draft = editing?.id === comment.id ? editing.body : null
   return (
@@ -59,7 +79,7 @@ export function CommentItem({ comment, page, comments, mine }: Props & { comment
 }
 
 /** The box for a new comment. */
-export function NewComment({ page, comments: { draft, setDraft, send } }: Props) {
+function NewComment({ page, comments: { draft, setDraft, send } }: Props) {
   return (
     <MarkdownEditor
       compact
