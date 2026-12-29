@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }
+base64 = "0.22.1"
 brxsys-stt-provider-api = { path = "../provider-api" }
 # In Rust, so the cross-compiled release image needs no C library for it.
 bzip2 = "0.6.1"

@@ -64,3 +64,22 @@ it('follows the agenda from answer to answer, and after sending', () => {
   expect(addEvent(state, { ...sent, agenda: [originals] }).agenda).toEqual([originals])
   expect(addEvent(state, sent).agenda).toEqual([])
 })
+
+it('leaves no trace of what wasn’t for it, until the user says it was', () => {
+  const ended = (id: number, call: number, purpose: 'reply' | 'draft', text: string, not_for_me?: number[]): VoiceEvent => ({
+    id, at, kind: 'call_finished', call, purpose, text, served_by, usage: null, not_for_me,
+  })
+  const events: VoiceEvent[] = [
+    told[0], call(2, 'reply'), call(3, 'draft'), ended(4, 2, 'reply', 'Good.'), ended(5, 3, 'draft', 'Do it'),
+    { id: 6, at, kind: 'heard', key: 'l', text: 'Dinner?', language: 'en' },
+    { ...call(7, 'reply'), through: 6 } as VoiceEvent, { ...call(8, 'draft'), through: 6 } as VoiceEvent,
+    ended(9, 8, 'draft', 'Do it, and dinner'), ended(10, 7, 'reply', '', [6]),
+  ]
+  const state = after(events)
+  expect(state).toMatchObject({ draft: { id: 5, text: 'Do it', through: 1 }, reply: { text: 'Good.' }, calls: {} })
+  expect(state.heard.map(({ id }) => id)).toEqual([1])
+  expect(isDue(state)).toBe(false)
+  const back = addEvent(state, { id: 11, at, kind: 'for_me', call: 7, key: 'm', text: 'Dinner?' })
+  expect(back.heard.map(({ text }) => text)).toEqual(['Send it', 'Dinner?'])
+  expect(isDue(back)).toBe(true)
+})

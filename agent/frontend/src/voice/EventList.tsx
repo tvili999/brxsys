@@ -7,6 +7,7 @@ import { useFollow } from './useFollow'
 
 const TONES: Record<Entry['kind'], Tone> = {
   phrase: 'blue',
+  ignored: 'neutral',
   turn: 'neutral',
   reply: 'accent',
   spoken: 'accent',

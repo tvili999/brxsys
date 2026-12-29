@@ -40,8 +40,9 @@ type Reading = {
   /** All of the text came. */
   done: boolean
   running: boolean
-  /** What was read, once anything was. */
+  /** What was read, once anything was, and what was before, when it goes on after it was cut off. */
   spoken: string[]
+  before: string[]
   /** Aborted, it's silent at once, and nothing more of it is read. */
   control: AbortController
   /** Aborted, what plays now is silent at once, but goes on later. */
@@ -49,6 +50,9 @@ type Reading = {
   pauses: number
   pause: { from: number; over: Promise<void>; end: () => void } | null
 }
+
+/** Its sound was made for the reading that ended. */
+const withoutClip = ({ text, language }: Sentence): Sentence => ({ text, language })
 
 /** How long what was heard is remembered, in ms: its text may come back from the microphone late. */
 const REMEMBERED_MS = 60_000
@@ -64,6 +68,8 @@ export class Speaker {
   /** When it was heard last. */
   private lastSound = 0
   private sounds: Sound[] = []
+  /** What was cut off by a voice, until something else is read: it goes on if that wasn't for it. */
+  private left: { call: number; otherwise: Language; before: string[]; queue: Sentence[]; found: number } | null = null
 
   constructor(events: SpeakerEvents) {
     this.events = events
@@ -130,10 +136,30 @@ export class Speaker {
   /** The answer of this call is to be read. */
   begin(call: number, otherwise: Language) {
     this.cut('next')
+    this.start(call, otherwise)
+  }
+
+  /** Goes on with the answer that a voice cut off, from the sentence it was at: that wasn't for it. Only
+   * with one whose text had all come. */
+  goOn() {
+    const { left } = this
+    if (!left || this.audible) return
+    this.left = null
+    const reading = this.start(left.call, left.otherwise)
+    Object.assign(reading, { before: left.before, queue: left.queue, found: left.found, done: true })
+    void this.read(reading)
+  }
+
+  /** Doesn't go on with the answer that was cut off. */
+  leave() {
+    this.left = null
+  }
+
+  private start(call: number, otherwise: Language): Reading {
     const voices = api.voice.preferences().then(({ voices }) => voices)
     // It's told when a sentence needs it.
     voices.catch(() => {})
-    this.reading = {
+    const reading: Reading = {
       key: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
       call,
       otherwise,
@@ -143,11 +169,14 @@ export class Speaker {
       done: false,
       running: false,
       spoken: [],
+      before: [],
       control: new AbortController(),
       part: null,
       pauses: 0,
       pause: null,
     }
+    this.reading = reading
+    return reading
   }
 
   /** The text of the answer so far, or, with `done`, all of it. */
@@ -170,7 +199,9 @@ export class Speaker {
   /** Falls silent at once, and leaves the rest of the answer. */
   cut(by: VoiceCut, error?: string) {
     const { reading } = this
+    if (by !== 'speech' && by !== 'next' && by !== 'cancelled') this.left = null
     if (!reading) return
+    if (by === 'speech' && reading.done) this.left = this.leftOf(reading)
     this.reading = null
     reading.control.abort()
     reading.part?.abort()
@@ -178,6 +209,13 @@ export class Speaker {
     this.endPause(reading, by)
     if (reading.spoken.length > 0) this.events.onEnd(this.endOf(reading, by, error))
     this.quietSoon()
+  }
+
+  private leftOf({ call, otherwise, before, spoken, queue, found }: Reading) {
+    // The sentence it was at is said again from its start.
+    const cut = spoken.at(-1)
+    const again = cut === undefined ? [] : [{ text: cut, language: languageOf([...before, ...spoken].join(' '), otherwise) }]
+    return { call, otherwise, before: [...before, ...spoken.slice(0, -1)], queue: [...again, ...queue.map(withoutClip)], found }
   }
 
   /** Falls silent for good, or until it's to speak again. */
@@ -188,8 +226,8 @@ export class Speaker {
     this.player.close()
   }
 
-  private endOf({ key, spoken }: Reading, by?: VoiceCut, error?: string): SpeakingEnd {
-    return { key, text: spoken.join(' '), by, error, at: by ? Date.now() : this.lastSound }
+  private endOf({ key, before, spoken }: Reading, by?: VoiceCut, error?: string): SpeakingEnd {
+    return { key, text: [...before, ...spoken].join(' '), by, error, at: by ? Date.now() : this.lastSound }
   }
 
   private finish(reading: Reading) {
@@ -212,6 +250,7 @@ export class Speaker {
         if (signal.aborted) return
         reading.queue.shift()
         reading.spoken.push(sentence.text)
+        this.left = null
         if (reading.spoken.length === 1) {
           const { key, call } = reading
           this.events.onProblem(null)

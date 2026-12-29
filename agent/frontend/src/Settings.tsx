@@ -26,6 +26,7 @@ import {
   type SoundKind,
 } from './chat/sounds'
 import { CUSTOM, SOUND_SETS } from './chat/soundSets'
+import { OwnVoice } from './OwnVoice'
 import { RoutesCard } from './Routes'
 import { session } from './session'
 import type { Language } from './voice/recognition'
@@ -657,42 +658,45 @@ function SpeechForm() {
       ? 'To choose a model, install a speech-to-text provider and download one in its settings.'
       : undefined
   return (
-    <form className="settings-form" noValidate onSubmit={(event) => void submit(event)}>
-      {missing && (
-        <Banner
-          tone="peach"
-          className="settings-banner"
-          title={`${missing.model} isn't there now; the voice panel can't listen`}
-        >
-          {`It works again once ${missing.provider} has it, unless you pick another.`}
-        </Banner>
-      )}
-      <Field label="Recognizer" hint={hint}>
-        <Select aria-label="Recognizer" value={keyOf(choice)} onChange={(event) => pick(event.target.value)}>
-          <option value={NONE}>The browser's</option>
-          {missing && <option value={keyOf(missing)}>{`${missing.model} (not there now)`}</option>}
-          {providers.map((provider) => (
-            <optgroup key={provider.id} label={provider.dev ? `${provider.name} (Dev)` : provider.name}>
-              {provider.models.map((model) => (
-                <option key={model.id} value={modelKey(provider.id, model.id)}>
-                  {model.name}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </Select>
-      </Field>
-      {saveError && (
-        <Banner className="settings-banner" title="Couldn't save the settings">
-          {saveError}
-        </Banner>
-      )}
-      <div className="settings-actions">
-        <Button type="submit" variant="primary" loading={saving} disabled={!changed || saving}>
-          Save
-        </Button>
-      </div>
-    </form>
+    <>
+      <form className="settings-form" noValidate onSubmit={(event) => void submit(event)}>
+        {missing && (
+          <Banner
+            tone="peach"
+            className="settings-banner"
+            title={`${missing.model} isn't there now; the voice panel can't listen`}
+          >
+            {`It works again once ${missing.provider} has it, unless you pick another.`}
+          </Banner>
+        )}
+        <Field label="Recognizer" hint={hint}>
+          <Select aria-label="Recognizer" value={keyOf(choice)} onChange={(event) => pick(event.target.value)}>
+            <option value={NONE}>The browser's</option>
+            {missing && <option value={keyOf(missing)}>{`${missing.model} (not there now)`}</option>}
+            {providers.map((provider) => (
+              <optgroup key={provider.id} label={provider.dev ? `${provider.name} (Dev)` : provider.name}>
+                {provider.models.map((model) => (
+                  <option key={model.id} value={modelKey(provider.id, model.id)}>
+                    {model.name}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </Select>
+        </Field>
+        {saveError && (
+          <Banner className="settings-banner" title="Couldn't save the settings">
+            {saveError}
+          </Banner>
+        )}
+        <div className="settings-actions">
+          <Button type="submit" variant="primary" loading={saving} disabled={!changed || saving}>
+            Save
+          </Button>
+        </div>
+      </form>
+      <OwnVoice recognizer={keyOf(saved)} />
+    </>
   )
 }
 

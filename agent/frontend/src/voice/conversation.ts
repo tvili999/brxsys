@@ -1,10 +1,11 @@
 import { api, ApiError, isTransient, type ChosenRecognizer, type ModelChoice, type Queued, type VoiceEvent } from '../api'
-import { hearInterim, hearPhrase, hearSpeech, timingOf, type Hearing } from './hearing'
+import { hearInterim, hearPhrase, hearSpeech, newKey, timingOf, type Hearing } from './hearing'
 import { Interrupter } from './interrupter'
 import type { Heard } from './own'
 import { ProviderRecognizer } from './provider'
 import {
   BrowserRecognizer,
+  type Ignored,
   type Language,
   type PhraseTimes,
   type Problem,
@@ -30,6 +31,13 @@ const DEAF_MS = 1_500
 /** The wait before trying again what the connection failed, in ms: doubled each time. */
 const RETRY_MIN_MS = 1_000
 const RETRY_MAX_MS = 15_000
+
+/** How long after a question a short answer is likely, in ms. */
+const ANSWER_MS = 15_000
+/** How long it shows that another voice was ignored, in ms. */
+const IGNORED_MS = 2_500
+/** How many of those are kept for the debug view. */
+const MAX_IGNORED = 500
 
 const since = (at: number) => Math.max(0, Math.round(Date.now() - at))
 
@@ -74,6 +82,16 @@ export type VoiceView = {
   paused: boolean
   /** Talking interrupts it: it listens while it speaks. */
   canTalk: boolean
+  /** It listens only to the user's voice. */
+  oneVoice: boolean
+  /** The user recorded their voice, so it could. */
+  ownVoice: boolean
+  /** It's to listen to everyone all the same, until the panel is closed. */
+  everyone: boolean
+  /** Another voice was just ignored. */
+  ignoring: boolean
+  /** All those that were, while this page was open. */
+  ignored: readonly Ignored[]
   /** Why the last one wasn't read. */
   speechProblem: string | null
   /** How the phrase that's being said now is heard. */
@@ -130,6 +148,11 @@ export class VoiceConversation {
     speaking: false,
     paused: false,
     canTalk: false,
+    oneVoice: false,
+    ownVoice: false,
+    everyone: false,
+    ignoring: false,
+    ignored: [],
     speechProblem: null,
     hearing: null,
     skew: 0,
@@ -141,6 +164,7 @@ export class VoiceConversation {
   /** The voice that's heard now may be its own. */
   private maybeOwn = false
   private goesOnTimer: number | undefined
+  private ignoringTimer: number | undefined
   /** Phrases that may be the user's, though they had too few words to tell. */
   private held: { phrase: Phrase; sure: boolean }[] = []
   private queue: Promise<void> = Promise.resolve()
@@ -178,7 +202,9 @@ export class VoiceConversation {
       if (!this.view.speaking) return
       this.set({ speaking: false })
       if (this.closed) return
+      this.recognizer?.hearEveryone(this.view.everyone)
       if (this.inTurns) this.recognizer?.start(this.language)
+      this.expectAnswer()
       // Its own voice would be over: the user's mustn't wait for the text, as what's about to be sent
       // doesn't.
       window.clearTimeout(this.goesOnTimer)
@@ -219,10 +245,22 @@ export class VoiceConversation {
       this.set({ pending })
       this.interrupter.setPending(pending)
     },
-    onSound: (sound) => this.interrupter.hear(sound),
+    // A voice that isn't the user's, or a noise, doesn't pause it: the recognizer tells of theirs.
+    onSound: (sound) => {
+      if (!this.onlyUser()) this.interrupter.hear(sound)
+    },
+    onOneVoice: (oneVoice) => {
+      // The recording may be made or deleted elsewhere while the panel is open.
+      this.set({ oneVoice, ownVoice: oneVoice || (this.view.everyone && this.view.ownVoice) })
+    },
+    onIgnored: (ignored) => {
+      this.set({ ignoring: true, ignored: [...this.view.ignored, ignored].slice(-MAX_IGNORED) })
+      window.clearTimeout(this.ignoringTimer)
+      this.ignoringTimer = window.setTimeout(() => this.set({ ignoring: false }), IGNORED_MS)
+    },
     // Once it ends, what was being said came as a phrase.
     onListening: (listening) => {
-      this.set(listening ? { listening } : { listening, hearing: null })
+      this.set(listening ? { listening } : { listening, hearing: null, oneVoice: false })
       window.clearTimeout(this.deafTimer)
       if (listening) this.set({ canTalk: true })
       else this.deafTimer = window.setTimeout(() => this.set({ canTalk: false }), DEAF_MS)
@@ -255,6 +293,37 @@ export class VoiceConversation {
     if (this.closed) return
     this.speaker.unlock()
     this.readReply()
+  }
+
+  /** Whether the user recorded their voice. */
+  setOwnVoice(ownVoice: boolean) {
+    this.set({ ownVoice })
+  }
+
+  /** Listens to everyone, or again only to the user. While it speaks, others can't cut that off yet: it
+   * listens to them once it's quiet. */
+  hearEveryone(everyone: boolean) {
+    this.set({ everyone })
+    if (!everyone || !this.view.speaking) this.recognizer?.hearEveryone(everyone)
+  }
+
+  /** Only the user is to be heard, though it may still be on its way to that. */
+  private onlyUser() {
+    const { oneVoice, ownVoice, everyone, recognizer } = this.view
+    return oneVoice || (ownVoice && !everyone && recognizer?.ready?.one_voice === true)
+  }
+
+  /** After a question, a word or two are likely the user's answer. */
+  private expectAnswer() {
+    const { state } = this.view
+    if (!state.calls.reply && /\?\s*$/.test(state.reply.text)) this.recognizer?.expect(ANSWER_MS)
+  }
+
+  /** What a call took as said to somebody else was for it: it's answered then. */
+  forMe(call: number) {
+    const key = newKey()
+    this.said.add(key)
+    this.enqueue(() => api.voice.forMe(this.session, call, key))
   }
 
   private onDevices = () => this.interrupter.reset()
@@ -306,6 +375,7 @@ export class VoiceConversation {
         : new BrowserRecognizer(this.heard)
       this.inTurns = false
       this.recognizer.speakOver(this.view.speak ?? false)
+      this.recognizer.hearEveryone(this.view.everyone)
       // Closed meanwhile, it waits to be opened again.
       if (!this.closed) this.recognizer.start(this.language)
     } catch (err) {
@@ -323,7 +393,7 @@ export class VoiceConversation {
       return
     }
     this.recognizer = null
-    this.set({ problem, problemMessage: message ?? null })
+    this.set({ oneVoice: false, problem, problemMessage: message ?? null })
   }
 
   /** Stops listening. What was said is still kept and answered. */
@@ -332,6 +402,7 @@ export class VoiceConversation {
     const { stream } = this
     window.clearTimeout(this.turnTimer)
     window.clearTimeout(this.goesOnTimer)
+    window.clearTimeout(this.ignoringTimer)
     navigator.mediaDevices?.removeEventListener('devicechange', this.onDevices)
     this.speaker.close()
     this.set({ speaking: false })
@@ -446,7 +517,7 @@ export class VoiceConversation {
 
   private onSpeech(speaking: boolean, at?: number) {
     const { hearing } = this.view
-    if (speaking) this.maybeOwn = this.interrupter.speech(at ?? Date.now(), at !== undefined)
+    if (speaking) this.maybeOwn = !this.view.oneVoice && this.interrupter.speech(at ?? Date.now(), at !== undefined)
     // One that knows the times only tells of its text after a pause, but that the user goes on at once:
     // what runs, and above all a draft about to be sent, mustn't wait for the text. One that doesn't may
     // take a noise for speech: that only matters to what's heard now.
@@ -469,10 +540,15 @@ export class VoiceConversation {
     if (!text) return this.set({ interim: '' })
     const now = Date.now()
     const hearing = hearInterim(this.view.hearing, text, now)
-    const verdict = this.interrupter.judge(this.when(hearing, text, now), false)
+    const verdict = this.judge(this.when(hearing, text, now), false)
     if (verdict && !verdict.users) return this.set({ interim: '', hearing })
     this.usersVoice()
     this.set({ interim: verdict?.text ?? text, hearing })
+  }
+
+  /** Whose words were heard, unless the recognizer knows them for the user's. */
+  private judge(heard: Heard, final: boolean) {
+    return this.view.oneVoice ? null : this.interrupter.judge(heard, final)
   }
 
   /** From when to when a text was heard, as far as that's known without the recognizer's times. */
@@ -489,7 +565,7 @@ export class VoiceConversation {
     // Nothing was understood, such as of a noise.
     if (!text) return this.set({ hearing: next })
     const heard = times ? { text, start: times.start, end: times.end, exact: true } : this.when(hearing, text, at)
-    const verdict = this.interrupter.judge(heard, true)
+    const verdict = this.judge(heard, true)
     const phrase = { key: hearing.key, text: verdict?.text ?? text, language, hearing, at }
     if (verdict && !verdict.users) {
       if (verdict.maybe) this.held.push({ phrase, sure: verdict.maybe === 'sure' })
@@ -672,7 +748,9 @@ export class VoiceConversation {
     // The history may have it already.
     if (event.id > (this.view.events.at(-1)?.id ?? 0)) changes.events = [...this.view.events, event]
     if (event.kind === 'heard') changes.unsent = this.view.unsent.filter(({ key }) => key !== event.key)
-    if (event.kind === 'call_cancelled') this.turnAsked = false
+    if (event.kind === 'call_cancelled' || event.kind === 'for_me') this.turnAsked = false
+    // What it cut off is still to be answered, or drafted.
+    if (event.kind === 'call_finished' && event.not_for_me) this.turnAsked = false
     if (event.kind === 'sent') Object.assign(changes, { edit: null, sending: false })
     if (event.kind === 'edited' && this.view.edit !== null) {
       // The draft is the user's now, unless they typed on since: then they did on top of it.
@@ -693,15 +771,28 @@ export class VoiceConversation {
         if (event.purpose === 'reply') this.readReply()
         break
       case 'call_finished':
-        if (event.purpose === 'reply') this.speaker.write(event.call, event.text, true)
+        if (event.purpose !== 'reply') break
+        this.speaker.write(event.call, event.text, true)
+        if (!event.not_for_me) this.expectAnswer()
+        // Unless they talk on, or it's about to answer something else.
+        else if (!this.view.pending && !this.view.interim && this.view.unsent.length === 0 && !isDue(this.view.state, ['reply'])) {
+          this.speaker.goOn()
+        }
         break
       case 'call_cancelled':
       case 'call_failed':
-        if (event.purpose === 'reply') this.speaker.cut('cancelled')
+        if (event.purpose !== 'reply') break
+        this.speaker.cut('cancelled')
+        // Whether what cut off the one before was for it is never known then.
+        if (event.kind === 'call_failed') this.speaker.leave()
         break
       // The user talks, maybe to another page.
       case 'heard':
         this.speaker.cut('speech')
+        break
+      // It's answered now, instead of what was read.
+      case 'for_me':
+        this.speaker.cut('click')
         break
       // They have to be heard at once, to stop it by talking.
       case 'action_started':
