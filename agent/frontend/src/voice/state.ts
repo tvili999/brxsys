@@ -135,12 +135,15 @@ export function isDue(state: VoiceState): boolean {
   )
 }
 
-/** The agenda in a few words: the topic that's on and where it is, or how many are done. */
-export function agendaLabel(agenda: readonly VoiceTopic[]): string {
+/** The agenda in a few words: the topic that's on and its place, or how many are done. */
+export function agendaLabel(agenda: readonly VoiceTopic[]): { topic: string; place: string } {
   const now = agenda.findIndex(({ state }) => state === 'now')
-  if (now < 0) return `${agenda.filter(({ state }) => state === 'done').length} of ${agenda.length} topics done`
+  if (now < 0) {
+    const done = agenda.filter(({ state }) => state === 'done').length
+    return { topic: 'Topics', place: `${done} of ${agenda.length} done` }
+  }
   const { text } = agenda[now]
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)} · ${now + 1} of ${agenda.length}`
+  return { topic: `${text.charAt(0).toUpperCase()}${text.slice(1)}`, place: `${now + 1} of ${agenda.length}` }
 }
 
 /** A reply's text, and the questions it lists (the lines that start with `- `). */

@@ -30,7 +30,8 @@
 //! call is over.
 //!
 //! The debug view shows all of it from the start ([`history`]), and what a call was sent
-//! ([`request`]).
+//! ([`request`]). The panel shows what was said, and gets what's before the stream's events in pages
+//! ([`thread`]).
 //!
 //! After a turn two calls start together, one to answer and one to rewrite the draft. Whatever the
 //! user says next cancels those still running; as each reads the whole conversation since the last
@@ -123,6 +124,8 @@ const RECENT_MESSAGES: i64 = 60;
 const MAX_CONVERSATION: usize = 40_000;
 /// How many events from before the last draft was sent are looked at for it.
 const EARLIER_EVENTS: i64 = 1_000;
+/// How many events a page of what was said before has at most.
+const THREAD_PAGE: usize = if cfg!(test) { 3 } else { 100 };
 
 const REPLY_PROMPT: &str = "You're in a meeting with a user about their agent session, by voice: \
 they speak, and hear or read what you say. You help them go through what's to be decided, and \
@@ -1579,6 +1582,7 @@ pub fn router() -> Router<AppState> {
         .route("/voice/preferences", get(preferences).patch(prefer))
         .route("/sessions/{id}/voice/events", get(events))
         .route("/sessions/{id}/voice/history", get(history))
+        .route("/sessions/{id}/voice/thread", get(thread))
         .route("/sessions/{id}/voice/calls/{call}", get(request))
         .route("/sessions/{id}/voice/heard", post(heard))
         .route("/sessions/{id}/voice/cancel", post(cancel))
@@ -1659,6 +1663,55 @@ async fn history(
     sessions::ensure_owned(&state.db, user, id).await?;
     let events = load_after(&state.db, id, 0).await?;
     Ok(Json(events.iter().map(Event::json).collect()))
+}
+
+#[derive(Deserialize)]
+struct Before {
+    /// The first event the page has.
+    before: i64,
+}
+
+/// A page of the conversation as it's read: what the user said, the answers that said something, also
+/// those cut off, and where a draft was sent.
+#[derive(Serialize)]
+struct ThreadPage {
+    /// The oldest first.
+    events: Vec<Value>,
+    /// There are more before them.
+    has_more: bool,
+}
+
+/// What was said before the event the page has, the newest of it.
+async fn thread(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Query(query): Query<Before>,
+) -> Result<Json<ThreadPage>, ApiError> {
+    sessions::ensure_owned(&state.db, user, id).await?;
+    let mut events: Vec<Event> = sqlx::query_as(
+        "SELECT id, kind, data, call_id, created_at FROM voice_events
+         WHERE session_id = ? AND id < ? AND (kind IN ('heard', 'sent')
+             OR (kind IN ('call_finished', 'call_cancelled')
+                 AND data ->> 'purpose' = 'reply' AND data ->> 'text' <> ''))
+         ORDER BY id DESC LIMIT ?",
+    )
+    .bind(id)
+    .bind(query.before)
+    .bind(THREAD_PAGE as i64 + 1)
+    .fetch_all(&state.db)
+    .await?;
+    let has_more = events.len() > THREAD_PAGE;
+    events.truncate(THREAD_PAGE);
+    events.reverse();
+    for event in &mut events {
+        // Only the debug view tells how a phrase was heard, and that's most of it.
+        if let Some(data) = event.data.0.as_object_mut() {
+            data.remove("timing");
+        }
+    }
+    let events = events.iter().map(Event::json).collect();
+    Ok(Json(ThreadPage { events, has_more }))
 }
 
 /// What a call (by its `call_started` event) was sent.

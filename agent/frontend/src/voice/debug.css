@@ -7,10 +7,6 @@
   grid-template-columns: minmax(0, 1fr) clamp(340px, 38%, 440px);
 }
 
-.chat-card:has(> .voice-debug) .voice-heard {
-  max-height: 44px;
-}
-
 .chat-card:has(> .voice-debug) .voice-footer .bx-check-row-description {
   display: none;
 }

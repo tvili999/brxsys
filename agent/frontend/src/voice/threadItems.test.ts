@@ -1,0 +1,46 @@
+import { expect, it } from 'vitest'
+import type { VoiceEvent } from '../api'
+import { threadOf } from './threadItems'
+
+const at = '2026-01-01T10:00:00.000Z'
+const served_by = { provider: 'fake', model: 'tiny' }
+const heard = (id: number, text: string): VoiceEvent => ({ id, at, kind: 'heard', key: `k${id}`, text })
+const answered = (id: number, call: number, text: string): VoiceEvent => ({
+  id, at, kind: 'call_finished', call, purpose: 'reply', text, served_by, usage: null,
+})
+const cancelled = (id: number, call: number, text: string): VoiceEvent => ({
+  id, at, kind: 'call_cancelled', call, purpose: 'reply', text,
+})
+
+it('is what was said and answered, across the drafts that were sent', () => {
+  const events: VoiceEvent[] = [
+    heard(1, 'Import my notes.'),
+    heard(2, 'All of them.'),
+    { id: 5, at, kind: 'call_finished', call: 4, purpose: 'draft', text: 'Import all notes', served_by, usage: null },
+    answered(6, 3, 'Good. Also the pictures?'),
+    { id: 7, at, kind: 'sent', text: 'Import all notes', through: 2 },
+    heard(8, 'Yes.'),
+  ]
+  expect(threadOf(events)).toEqual([
+    { id: 1, kind: 'said', text: 'Import my notes. All of them.' },
+    { id: 3, kind: 'answer', text: 'Good. Also the pictures?' },
+    { id: 7, kind: 'sent' },
+    { id: 8, kind: 'said', text: 'Yes.' },
+  ])
+})
+
+it('has a cut off answer only as far as it got', () => {
+  expect(threadOf([heard(1, 'One'), cancelled(4, 2, ' '), heard(5, 'two'), cancelled(8, 6, 'So'), heard(9, 'three')])).toEqual([
+    { id: 1, kind: 'said', text: 'One two' },
+    { id: 6, kind: 'answer', text: 'So' },
+    { id: 9, kind: 'said', text: 'three' },
+  ])
+})
+
+it('puts an answer where it began, and leaves out one that only sends the draft', () => {
+  expect(threadOf([heard(1, 'One'), heard(3, 'two'), answered(4, 2, 'Hm.'), answered(6, 5, '')])).toEqual([
+    { id: 1, kind: 'said', text: 'One' },
+    { id: 2, kind: 'answer', text: 'Hm.' },
+    { id: 3, kind: 'said', text: 'two' },
+  ])
+})
