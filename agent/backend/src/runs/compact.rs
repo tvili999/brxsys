@@ -443,7 +443,7 @@ fn clip_middle(text: &str, max: usize) -> String {
 }
 
 /// The start of the text, at most `max` characters, saying how much was left out.
-fn clip(text: &str, max: usize) -> String {
+pub(super) fn clip(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((end, _)) => {
             let left = text[end..].chars().count();

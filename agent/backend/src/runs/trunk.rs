@@ -121,12 +121,37 @@ impl Trunk {
         let mut conn = context.db.acquire().await.map_err(|err| failed(err.into()))?;
         let stored = sessions::load_conversation(&mut conn, session.id).await.map_err(failed)?;
         drop(conn);
+        let why = if run.is_some() { UNFINISHED } else { CUT_OFF };
+        Self::from_stored(context, session, at, setup, &stored, &finished, why).await
+    }
+
+    /// The conversation `stored` of a session that no run goes on in.
+    pub(super) async fn idle(
+        context: &Context,
+        session: &Session,
+        at: At,
+        setup: Arc<Setup>,
+        stored: &[Message],
+    ) -> Result<Self, String> {
+        Self::from_stored(context, session, at, setup, stored, &[], CUT_OFF).await
+    }
+
+    /// The conversation `stored`, whose last calls have the results that `finished`, and `why` there's
+    /// none for the others.
+    async fn from_stored(
+        context: &Context,
+        session: &Session,
+        at: At,
+        setup: Arc<Setup>,
+        stored: &[Message],
+        finished: &[(String, Vec<Block>, bool)],
+        why: &str,
+    ) -> Result<Self, String> {
         let mut images = Loader::new(context.tools.api(), setup.vision);
-        let mut messages = provider_messages(&stored, &mut images)
+        let mut messages = provider_messages(stored, &mut images)
             .await
             .map_err(|err| format!("a stored message couldn't be read: {err}"))?;
-        let why = if run.is_some() { UNFINISHED } else { CUT_OFF };
-        let open = stored.last().map(|last| open_results(last, &finished, why)).unwrap_or_default();
+        let open = stored.last().map(|last| open_results(last, finished, why)).unwrap_or_default();
         if !open.is_empty() {
             messages.push(results_message(&mut images, &open).await?);
         }

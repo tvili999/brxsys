@@ -26,6 +26,8 @@
 //! as `subagent` events for the parent's page. Stopping a run stops its subagents' runs, and so
 //! does its end. One that knows its parent's conversation asks as its parent (see `side_job.rs`).
 //!
+//! After a run, a session that works in branches gets ready to fold its work (see `fold.rs`).
+//!
 //! A stopped run gives up the tool call it was waiting for, and tells the call's package that it's
 //! cancelled (see `Tools::give_up`), so that e.g. a command in a shell ends too.
 
@@ -64,7 +66,10 @@ use futures_util::{Stream, StreamExt, stream};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
-use tokio::sync::{broadcast, oneshot, watch};
+use tokio::{
+    sync::{broadcast, oneshot, watch},
+    task::AbortHandle,
+};
 
 use crate::{
     AppState, attachments,
@@ -209,6 +214,8 @@ pub struct Runs {
     pub subagent_starts: tokio::sync::Mutex<()>,
     /// Held while a queued message is sent, so it's sent once, and in its turn (see `queue.rs`).
     pub queue: tokio::sync::Mutex<()>,
+    /// What writes the notes for folding, by session (see `fold.rs`).
+    folding: Mutex<HashMap<i64, AbortHandle>>,
     /// The voice conversations beside the sessions (see `voice.rs`).
     pub voices: crate::voice::Voices,
 }
@@ -229,6 +236,7 @@ impl Default for Runs {
             ended: watch::Sender::new(0),
             subagent_starts: tokio::sync::Mutex::new(()),
             queue: tokio::sync::Mutex::new(()),
+            folding: Mutex::default(),
             voices: Default::default(),
         }
     }
@@ -570,6 +578,7 @@ impl Runs {
         });
         active.insert(request.session, Arc::clone(&run));
         drop(active);
+        self.stop_folding(request.session);
         run.tell_parent(None);
 
         let runs = Arc::clone(self);
@@ -577,7 +586,7 @@ impl Runs {
             let session = request.session;
             sessions::record_start(&context.db, session).await;
             let answers = matches!(request.kind, Kind::Reply);
-            let user = request.user;
+            let (user, effort) = (request.user, request.effort);
             let last_ui = uis::newest(&context.db).await;
             let end = run.answer(&context, request).await;
             // Kept before the run is let go, so whoever sees it isn't running sees how it ended,
@@ -598,11 +607,18 @@ impl Runs {
             // failed leaves it to them. Started before `Done`, so a page that follows the run on
             // finds the next one.
             if end == Outcome::EndTurn
-                && crate::queue::drain(&AppState::from(context), session).await.is_some()
+                && crate::queue::drain(&AppState::from(context.clone()), session).await.is_some()
             {
                 let _ = run.events.send(RunEvent::Next);
             }
             let _ = run.events.send(RunEvent::Done);
+            // Only a run that answers looked its setup up.
+            if let Some(setup) = run.setup.get().filter(|setup| setup.branches)
+                && run.parent.is_none()
+                && end.error().is_none()
+            {
+                runs.prepare_fold(context, session, user, Arc::clone(setup), effort);
+            }
         });
         Some(follow(vec![first], receiver))
     }

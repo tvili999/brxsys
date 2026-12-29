@@ -34,7 +34,7 @@ pub const MAX_MESSAGE_LEN: usize = 100_000;
 const DEFAULT_PAGE_SIZE: i64 = 50;
 const MAX_PAGE_SIZE: i64 = 500;
 /// The field that marks a text block as the note of an approvals change (see `approvals_note`).
-const APPROVALS_NOTE: &str = "approvals";
+pub const APPROVALS_NOTE: &str = "approvals";
 /// The field that marks a text block as a package's message rather than the user's (see
 /// [`start_turn`]), with the package's name. The model sees it as the user's text.
 const WATCHDOG: &str = "watchdog";
@@ -508,6 +508,7 @@ async fn update(
         }
         if !on {
             runs::forget_open_work(&mut tx, id).await?;
+            state.runs.stop_folding(id);
         }
     }
     let ModelChoice {
@@ -563,6 +564,7 @@ pub async fn remove(state: &AppState, user: User, id: i64) -> Result<(), ApiErro
     // A run of a deleted session has nowhere to put its reply. Stopping the session's run stops
     // its subagents' too, but they may also run without it (a message sent to one).
     state.runs.stop(id);
+    state.runs.stop_folding(id);
     state.runs.voices.forget(id);
     for subagent in subagents {
         state.runs.stop(subagent);

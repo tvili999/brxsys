@@ -451,8 +451,10 @@ pub(crate) mod tests {
     /// after `hang`. In a voice conversation, words with `honey` in them aren't for it, unless it's not
     /// told that there may be such. `start <input>, ...` calls `agents_start` with each of those JSON inputs, waits for the
     /// subagents that started, and answers what the last calls gave; `recall` answers the
-    /// conversation's first line. `read <name>` reads that file in the shared folder, and answers what it got. What it's
-    /// asked in a session is kept in [`ASKED`]. Its file store has two files, [`DOCX`] and [`PNG`].
+    /// conversation's first line. `read <name>` reads that file in the shared folder, and answers what it got; `study
+    /// <name>` too, but only answers that it `studied` it. Questions about folding (see `runs/fold.rs`)
+    /// it answers by the words in what they quote: see [`on_the_side`]. What it's
+    /// asked in a session or beside one is kept in [`ASKED`]. Its file store has two files, [`DOCX`] and [`PNG`].
     /// The speech-to-text provider `hears` says how much audio it got (see [`fake_listen`]); `deaf`
     /// doesn't answer. The text-to-speech provider `speaks` answers with who says what, but for its
     /// voice `gone`; `mute` doesn't answer.
@@ -653,7 +655,7 @@ pub(crate) mod tests {
                         .map(|message| message.text())
                         .find(|text| !text.is_empty())
                         .unwrap_or_default();
-                    if request.session.is_some() {
+                    if request.session.is_some() || request.branch_of.is_some() {
                         ASKED.lock().unwrap().push(request.clone());
                     }
                     // What `count` took: a prompt that grows with the conversation, part of it read
@@ -727,7 +729,13 @@ pub(crate) mod tests {
                             .collect();
                         lines.join("\n")
                     };
+                    let aside = on_the_side(&said).await;
                     let events = match last {
+                        _ if aside.is_some() => vec![
+                            Event::Text { text: aside.unwrap_or_default() },
+                            usage,
+                            Event::Stop { reason: StopReason::EndTurn },
+                        ],
                         _ if drafting => match user.unwrap_or_default() {
                             "nothing, send it" => end("(none)".into()),
                             "fail" | "fail, then send it" => vec![Event::error("no draft today", false)],
@@ -802,12 +810,17 @@ pub(crate) mod tests {
                                 calls.chain([Event::Stop { reason: StopReason::ToolUse }]).collect()
                             }
                         }
-                        _ if last.starts_with("read ") && !summarizing && !answered_tools => vec![
+                        _ if last.starts_with("study ") && !summarizing && answered_tools => {
+                            end(last.replacen("study", "studied", 1))
+                        }
+                        _ if (last.starts_with("read ") || last.starts_with("study "))
+                            && !summarizing
+                            && !answered_tools => vec![
                             Event::Text { text: "let me look".into() },
                             Event::ToolUse {
                                 id: format!("call-{}", request.messages.len()),
                                 name: "shared_read_file".into(),
-                                input: json!({ "path": format!("/shared/{}", &last["read ".len()..]) }),
+                                input: json!({ "path": format!("/shared/{}", last.split_once(' ').unwrap().1) }),
                             },
                             Event::Stop { reason: StopReason::ToolUse },
                         ],
@@ -985,6 +998,17 @@ pub(crate) mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, fake).await });
         url
+    }
+
+    /// What the fake model answers to a question about folding. The note names the request it's about,
+    /// and is never done when that has the word `endless`.
+    async fn on_the_side(prompt: &str) -> Option<String> {
+        let (_, asked) = prompt.split_once("[This isn't from the user")?;
+        let request = asked.split('"').nth(1).unwrap_or_default();
+        if request.split_whitespace().any(|word| word == "endless") {
+            std::future::pending::<()>().await;
+        }
+        Some(format!("the note about: {request}"))
     }
 
     /// What the fake provider was asked in sessions and their branches: of all tests, so find a

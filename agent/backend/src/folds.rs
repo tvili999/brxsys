@@ -3,7 +3,7 @@
 //! their results. The messages stay as they are, for the page and for reading them back; what the model
 //! gets is made from them each time (see [`view`] and `sessions::load_conversation`).
 //!
-//! The model reads the whole of it with `work_read` (see
+//! `runs/fold.rs` decides what's folded and when. The model reads the whole of it with `work_read` (see
 //! `read.rs`), and the user can unfold it on the page (see `page.rs`).
 
 pub mod page;
@@ -13,10 +13,19 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{FromRow, SqliteConnection};
 
-use crate::{attachments, error::ApiError, sessions::Message};
+use crate::{
+    attachments,
+    error::ApiError,
+    sessions::{APPROVALS_NOTE, Message},
+};
 
 /// The field that marks a text block as the note of folded work, with its number.
 pub const MARKER: &str = "folded";
+/// Characters per token, about right for English and code.
+const CHARS_PER_TOKEN: usize = 4;
+/// About what an image takes, in tokens.
+const IMAGE_TOKENS: usize = 1_500;
+
 /// Starts the note, with its number for `{number}`.
 const HEADER: &str = "[Note {number}, of folded work. The user's messages and your answers from it are \
 above, word for word. Your reasoning, the tool calls and their results are gone from this conversation, \
@@ -131,6 +140,38 @@ fn said_in_text(reply: &Message) -> Option<Message> {
     };
     let text: Vec<Value> = blocks(reply).iter().filter(has_text).cloned().collect();
     (!text.is_empty()).then(|| reply.with("assistant", Value::Array(text)))
+}
+
+/// The words of someone's message, with the lines of its files, and without the agent's notes.
+pub fn words(message: &Message) -> String {
+    let said = said(message);
+    let blocks = said.iter().flat_map(blocks).filter(|block| block.get(APPROVALS_NOTE).is_none());
+    blocks.filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n\n")
+}
+
+/// About how many tokens of the messages are the work itself: reasoning, tool calls and their results.
+pub fn work_tokens(messages: &[Message]) -> usize {
+    let is_work = |block: &&Value| {
+        matches!(block["type"].as_str(), Some("thinking" | "tool_use" | "tool_result"))
+    };
+    messages.iter().flat_map(blocks).filter(is_work).map(size).sum::<usize>() / CHARS_PER_TOKEN
+}
+
+/// How long a block is, in characters.
+fn size(block: &Value) -> usize {
+    let chars = |key: &str| block[key].as_str().unwrap_or_default().chars().count();
+    match block["type"].as_str() {
+        Some("text") => chars("text"),
+        Some("thinking") => chars("thinking"),
+        Some("tool_use") => chars("name") + block["input"].to_string().chars().count(),
+        Some("tool_result") => block["content"].as_array().into_iter().flatten().map(size).sum(),
+        Some("image") => IMAGE_TOKENS * CHARS_PER_TOKEN,
+        Some("file") => {
+            let image = if attachments::is_image(block) { IMAGE_TOKENS * CHARS_PER_TOKEN } else { 0 };
+            image + attachments::line(block).unwrap_or_default().chars().count()
+        }
+        _ => 0,
+    }
 }
 
 #[cfg(test)]

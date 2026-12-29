@@ -82,6 +82,14 @@ fn keeps_requests_answers_and_the_note() {
     assert_eq!(folded[8..], [row(12, "user", "after")]);
 }
 
+#[test]
+fn counts_the_work() {
+    let long = "x".repeat(4_000);
+    let messages = [text(1, "user", &long), call(2, &long), result(3, &long)];
+    let work = work_tokens(&messages);
+    assert!((1_000..1_020).contains(&work), "{work}");
+}
+
 async fn read_text(db: &sqlx::SqlitePool, session: i64, input: Value) -> (String, bool) {
     let output = read::call(db, session, "read", input).await;
     let text = json!(output.content)[0]["text"].as_str().unwrap().to_owned();
