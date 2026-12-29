@@ -45,6 +45,22 @@ const APPROVAL_DESCRIPTION: &str = "Only when your instructions say this call ne
 approval: why, in a short sentence they read before deciding. The call waits for their answer. \
 Leave it out otherwise.";
 
+/// The tools that only read, by the agent's own source and by package: the only ones that run in a
+/// spoken conversation with a session (see `voice/branch.rs`). A command in a shell isn't one, as it
+/// can change anything.
+const OWN_READS: [(&str, &[&str]); 4] = [
+    (shared::NAME, &["list", "read_file", "search"]),
+    (skills::NAME, &["search", "view"]),
+    (transcripts::NAME, &["read"]),
+    (files::NAME, &["view"]),
+];
+const PACKAGE_READS: [(&str, &[&str]); 2] = [
+    ("environment", &["list", "read_file"]),
+    ("wiki", &["search"]),
+];
+/// Starts the name of a package under development.
+const DEV: &str = "dev_";
+
 #[derive(Clone)]
 pub struct Tools {
     /// The agent's database, for reading back sessions.
@@ -510,6 +526,22 @@ impl Toolset {
             .collect()
     }
 
+    /// Whether a tool only reads, so that calling it can't change anything.
+    pub fn only_reads(&self, name: &str) -> bool {
+        let Some(entry) = self.tools.iter().find(|entry| entry.name == name) else {
+            return false;
+        };
+        let (reads, from) = match &entry.source {
+            Source::Own(own) => (&OWN_READS[..], own.prefix()),
+            Source::Package(package) => {
+                (&PACKAGE_READS[..], package.strip_prefix(DEV).unwrap_or(package))
+            }
+        };
+        reads.iter().any(|(source, names)| {
+            *source == from && names.contains(&entry.definition.name.as_str())
+        })
+    }
+
     /// Whether a call waits for the user's approval: when its tool always does, or the model
     /// asked for it. `Some` with the model's reason (empty when it gave none).
     pub fn approval(&self, name: &str, input: &Value) -> Option<String> {
@@ -662,6 +694,47 @@ mod tests {
         assert!(matches!(toolset.tools[3].source, Source::Own(Own::Shared)));
         assert_eq!(toolset.tools.len(), 4);
         assert_eq!(exposed_name(&"p".repeat(70), "x").len(), MAX_NAME_LEN);
+    }
+
+    #[test]
+    fn knows_what_only_reads() {
+        let toolset = Toolset::new(
+            vec![
+                (Own::Shared, shared::definitions()),
+                (Own::Skills, skills::definitions()),
+                (Own::Sessions, transcripts::definitions()),
+                (Own::Brx, brx::definitions()),
+                (Own::Files, files::definitions()),
+                (Own::Uis, uis::definitions()),
+                (Own::Agents, agents::definitions(&[])),
+            ],
+            vec![
+                ("environment".into(), ["list", "read_file", "shell", "write_file"].map(tool).into()),
+                ("dev_wiki".into(), vec![tool("search")]),
+                // Not what the agent's own of that name does.
+                ("files".into(), vec![tool("read_file")]),
+                ("other".into(), vec![tool("search"), tool("list")]),
+            ],
+        );
+        let all = toolset.definitions();
+        let reads: Vec<_> =
+            all.iter().map(|t| t.name.as_str()).filter(|name| toolset.only_reads(name)).collect();
+        assert_eq!(
+            reads,
+            [
+                "dev_wiki_search",
+                "environment_list",
+                "environment_read_file",
+                "files_view",
+                "sessions_read",
+                "shared_list",
+                "shared_read_file",
+                "shared_search",
+                "skill_search",
+                "skill_view",
+            ]
+        );
+        assert!(!toolset.only_reads("no_such_tool"));
     }
 
     #[test]

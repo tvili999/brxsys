@@ -340,6 +340,8 @@ export type VoiceEvent = { id: number; at: string } & (
       provider: string | null
       model: string | null
       effort: Effort | null
+      /** It answers in a branch of the session (see `VoicePreferences.talk_with`). */
+      branch?: true
     }
   | { kind: 'first_text'; call: number; purpose: VoicePurpose }
   | {
@@ -353,6 +355,8 @@ export type VoiceEvent = { id: number; at: string } & (
       agenda?: VoiceTopic[]
       /** The phrases (by their events) that it took as said to somebody else: they count as not said. */
       not_for_me?: number[]
+      /** In a branch of the session: the tools it called, `refused` for those that don't just read. */
+      looked_up?: { name: string; refused: boolean }[]
       served_by: ServedBy
       usage: Usage | null
     }
@@ -400,6 +404,9 @@ export type VoiceRequest = {
   system?: string | null
   messages: { role: 'user' | 'assistant'; content: ContentBlock[] }[]
   tools?: { name: string; description: string }[]
+  /** In a branch of the session: how many of the session's messages came before these. Its system prompt
+   * and tools are the session's, and aren't here. */
+  before?: number
 }
 
 /** What the stream of a voice conversation sends: its events, and between them the text the calls
@@ -420,6 +427,10 @@ export type VoicePreferences = {
   voices: Record<'hu' | 'en', VoiceChoice | null>
   /** Whether they recorded their voice, to be listened to alone. */
   own_voice: boolean
+  /** Whom they talk with: a separate model, or the session itself, in a branch of it that answers at
+   * `session_effort`. */
+  talk_with: 'model' | 'session'
+  session_effort: Effort
 }
 
 /** A sound of the user's own: its id (another once it's replaced) and its file's name. */
