@@ -1,10 +1,16 @@
 //! Merge requests from GitLab, for the `merge-requests` viewer: a review provider with the servers
 //! that were set up, each read with the token of the user who asks.
 
+mod address;
 mod crypto;
+mod error;
+mod servers;
 mod spa;
 mod store;
 mod system;
+#[cfg(test)]
+mod tests;
+mod user;
 
 use std::{
     env,
@@ -13,14 +19,20 @@ use std::{
     sync::Arc,
 };
 
-use axum::{Json, Router, routing::get};
+use axum::{
+    Json, Router,
+    http::{HeaderValue, header::CACHE_CONTROL},
+    routing::get,
+};
 use serde::Serialize;
-use tower_http::trace::TraceLayer;
+use tower_http::{set_header::SetResponseHeaderLayer, trace::TraceLayer};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Clone)]
 pub struct AppState {
     pub store: Arc<store::Store>,
+    /// Whether servers in private networks can be without TLS, for development.
+    pub allow_http: bool,
 }
 
 #[derive(Serialize)]
@@ -37,8 +49,17 @@ async fn health() -> Json<Health> {
 }
 
 fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
+    let api = Router::new()
+        .route("/health", get(health))
+        .merge(servers::router());
+    // The package's own API, under /api.
     let router = Router::new()
-        .route("/api/health", get(health))
+        .nest("/api", api)
+        // The answers are one user's, so the browser doesn't keep them for the next one.
+        .layer(SetResponseHeaderLayer::overriding(
+            CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
         .with_state(state);
 
     // In dev, Vite serves the frontend and proxies the API here.
@@ -80,6 +101,7 @@ async fn main() {
         .unwrap_or_else(|err| panic!("{err}"));
     let state = AppState {
         store: Arc::new(store),
+        allow_http: env::var("ALLOW_HTTP").is_ok_and(|value| value == "1"),
     };
 
     let listener = tokio::net::TcpListener::bind(addr)

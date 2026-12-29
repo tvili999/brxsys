@@ -321,4 +321,37 @@ mod tests {
         std::fs::remove_file(dir.path().join("tokens.key")).unwrap();
         assert!(Store::open(dir.path()).await.is_err());
     }
+
+    #[tokio::test]
+    async fn another_address_disconnects_and_another_name_doesnt() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path()).await;
+        assert_eq!(store.change(1, "Renamed", HERE).await.unwrap(), Saved::Yes);
+        assert_eq!(store.accounts(7).await.unwrap(), [account(1)]);
+        assert_eq!(store.servers().await.unwrap()[0].accounts, 1);
+
+        assert_eq!(store.change(1, "Renamed", THERE).await.unwrap(), Saved::Yes);
+        assert!(store.accounts(7).await.unwrap().is_empty());
+        // Nor does it come back with the address.
+        store.change(1, "Renamed", HERE).await.unwrap();
+        assert!(store.token(1, 7, HERE).await.unwrap().is_none());
+        // A token that was checked at the address from before isn't kept.
+        let token = Token("glpat-late".into());
+        assert!(!store.connect(7, THERE, &token, &account(1)).await.unwrap());
+
+        assert_eq!(store.add("Again", HERE).await.unwrap(), Saved::Taken);
+        store.add("Other", THERE).await.unwrap();
+        assert_eq!(store.change(2, "Other", HERE).await.unwrap(), Saved::Taken);
+        assert_eq!(store.change(3, "None", HERE).await.unwrap(), Saved::Missing);
+    }
+
+    #[tokio::test]
+    async fn accounts_go_with_their_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path()).await;
+        store.remove(1).await.unwrap();
+        assert!(store.accounts(7).await.unwrap().is_empty());
+        store.add("Example", HERE).await.unwrap();
+        assert_eq!(store.servers().await.unwrap()[0].id, 2);
+    }
 }
