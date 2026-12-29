@@ -13,9 +13,9 @@ use crate::{
     model::{Gitlab, Project, time},
     paging::Paging,
     params::Params,
+    repository::DEFAULT_BRANCH,
 };
 
-const DEFAULT_BRANCH: &str = "main";
 const FIRST_NAMESPACE: usize = 501;
 
 pub fn router() -> Router<Shared> {
@@ -103,7 +103,7 @@ async fn projects(
     match order {
         "id" => {}
         "name" | "path" => found.sort_by_key(|it| it.name()),
-        "updated_at" | "last_activity_at" => found.sort_by_key(|it| it.last_activity_at),
+        "updated_at" | "last_activity_at" => found.sort_by_key(|it| it.last_activity_at()),
         _ => found.sort_by_key(|it| it.created_at),
     }
     if !ascending {
@@ -147,11 +147,12 @@ fn simple_json(gitlab: &Gitlab, project: &Project, url: &str) -> Value {
         "ssh_url_to_repo": format!("git@{host}:{}.git", project.path),
         "http_url_to_repo": format!("{web_url}.git"),
         "web_url": web_url,
-        "readme_url": format!("{web_url}/-/blob/{DEFAULT_BRANCH}/README.md"),
+        "readme_url": (!project.repository.is_empty())
+            .then(|| format!("{web_url}/-/blob/{DEFAULT_BRANCH}/README.md")),
         "forks_count": 0,
         "avatar_url": null,
         "star_count": 0,
-        "last_activity_at": time(project.last_activity_at),
+        "last_activity_at": time(project.last_activity_at()),
         "visibility": if project.public { "public" } else { "private" },
         "namespace": namespace_json(gitlab, project.namespace(), url),
     })
@@ -177,6 +178,7 @@ fn project_json(gitlab: &Gitlab, project: &Project, user: Option<u64>, url: &str
     let mut body = simple_json(gitlab, project, url);
     let level = project.level(user);
     body["archived"] = false.into();
+    body["empty_repo"] = project.repository.is_empty().into();
     body["updated_at"] = body["last_activity_at"].clone();
     body["merge_requests_enabled"] = true.into();
     body["permissions"] = json!({

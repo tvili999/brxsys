@@ -17,6 +17,7 @@ use crate::{
     paging::Paging,
     params::Params,
     projects::{find_project, visible_project},
+    repository::DEFAULT_BRANCH,
 };
 
 pub const PATH: &str = "/projects/{project}/merge_requests/{iid}";
@@ -156,7 +157,7 @@ fn merge_request_json(
         "merge_user": merged.then(|| author.clone()),
         "closed_at": ended("closed"),
         "closed_by": (merge_request.state == "closed").then(|| author.clone()),
-        "target_branch": "main",
+        "target_branch": DEFAULT_BRANCH,
         "source_branch": merge_request.source_branch,
         "source_project_id": project.id,
         "target_project_id": project.id,

@@ -9,8 +9,8 @@ use crate::{
     diff::File,
     model::{
         DEVELOPER, DiffRefs, Gitlab, MAINTAINER, MergeRequest, Project, Time, Token, User, Version,
-        sha,
     },
+    repository::{DEFAULT_BRANCH, Repository, Signature},
 };
 
 const ANNA: u64 = 11;
@@ -43,6 +43,9 @@ pub fn gitlab() -> Gitlab {
         revision: 0,
         last_id: 1000,
     };
+    for merge_request in 0..gitlab.merge_requests.len() {
+        commit_versions(&mut gitlab, merge_request);
+    }
     discussions::add(&mut gitlab);
     gitlab
 }
@@ -55,7 +58,7 @@ fn projects() -> Vec<Project> {
         members: members.to_vec(),
         description,
         created_at: days_ago(age),
-        last_activity_at: days_ago(1),
+        repository: Repository::new(id),
     };
     vec![
         project(
@@ -85,13 +88,32 @@ fn projects() -> Vec<Project> {
     ]
 }
 
-/// The refs of a merge request's version. The commits don't exist, only their ids.
-pub fn refs(merge_request: u64, version: usize) -> DiffRefs {
-    let base = sha(&format!("base of {merge_request}"));
-    DiffRefs {
-        start: base.clone(),
-        base,
-        head: sha(&format!("version {version} of {merge_request}")),
+fn commit_versions(gitlab: &mut Gitlab, merge_request: usize) {
+    let merge_request = &mut gitlab.merge_requests[merge_request];
+    let mut users = gitlab.users.iter();
+    let author = users.find(|user| user.id == merge_request.author);
+    let author = author.expect("ids come from the data").person();
+    let mut projects = gitlab.projects.iter_mut();
+    let project = projects.find(|it| it.id == merge_request.project);
+    let repository = &mut project.expect("ids come from the data").repository;
+
+    if repository.is_empty() {
+        let signature = Signature::by(author.clone(), days_ago(60));
+        repository.commit_to(DEFAULT_BRANCH, "Initial commit", signature);
+    }
+    let base = repository.branches[DEFAULT_BRANCH].clone();
+    let branch = &merge_request.source_branch;
+    repository.branches.insert(branch.clone(), base.clone());
+    for version in &mut merge_request.versions {
+        if !version.files.is_empty() {
+            let signature = Signature::by(author.clone(), version.created_at);
+            repository.commit_to(branch, merge_request.title, signature);
+        }
+        version.refs = DiffRefs {
+            base: base.clone(),
+            start: base.clone(),
+            head: repository.branches[branch].clone(),
+        };
     }
 }
 
@@ -158,7 +180,11 @@ fn merge_request(
 ) -> MergeRequest {
     let version = |(at, files)| Version {
         id: id * 100 + at as u64,
-        refs: refs(id, at),
+        refs: DiffRefs {
+            base: String::new(),
+            start: String::new(),
+            head: String::new(),
+        },
         created_at: days_ago(5 - at as i64),
         files,
     };

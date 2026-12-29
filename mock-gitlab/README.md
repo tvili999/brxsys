@@ -67,6 +67,7 @@ exists, and the rest is a 404.
 | `GET /projects/:id` | With the user's `permissions` |
 | `GET /projects/:id/merge_requests` | In pages. `state`, `search` (in the title and the description), `source_branch`, `sort`, and `order_by` with `created_at`, `updated_at` or `title`. |
 | `GET /projects/:id/merge_requests/:iid` | |
+| `GET …/merge_requests/:iid/commits` | In pages, the newest first |
 | `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |
 | `GET …/diffs` | In pages, with `unidiff` |
 | `GET …/discussions`, `GET …/discussions/:id` | In pages |
@@ -78,6 +79,7 @@ exists, and the rest is a 404.
 
 What a client may not expect, and GitLab does too:
 
+- The commits of a merge request and of its versions have empty `parent_ids`, and no `stats`.
 - A merge request in a list lacks some fields that it has by itself, such as `diff_refs`.
 
 Parameters can be JSON, a form (also multipart) or in the address, e.g. `position[new_line]=3`.
@@ -125,7 +127,9 @@ Under `/mock`, without a token. The bodies are JSON.
 | `GET /mock/requests`, `DELETE /mock/requests` | The newest 500 requests to the API: whose token they came with (never the token itself), their body and their answer |
 | `GET /mock/failures`, `POST /mock/failures` | The failures that are on, and switching one on |
 | `DELETE /mock/failures/:id`, `DELETE /mock/failures` | Switching one or all of them off |
-| `POST /mock/projects/:id/merge_requests/:iid/push` | A new version |
+| `POST /mock/projects/:id/merge_requests/:iid/push` | A new version, with its commit |
+
+A push makes a new commit on the source branch, which everything that shows commits has right away.
 
 Without anything in its body (`{}`), a push puts a line at the top of the first file. Its comments
 move along with their lines. A comment whose line changes is outdated: it stays at the version it was

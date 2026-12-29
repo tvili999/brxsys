@@ -5,7 +5,11 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::{diff::File, discussions::Discussion};
+use crate::{
+    diff::File,
+    discussions::Discussion,
+    repository::{Person, Repository},
+};
 
 pub type Time = DateTime<Utc>;
 
@@ -58,7 +62,7 @@ pub struct Project {
     pub members: Vec<(u64, u8)>,
     pub description: &'static str,
     pub created_at: Time,
-    pub last_activity_at: Time,
+    pub repository: Repository,
 }
 
 pub struct MergeRequest {
@@ -116,6 +120,22 @@ pub fn sha(text: &str) -> String {
         .collect()
 }
 
+impl User {
+    pub fn person(&self) -> Person {
+        Person {
+            name: self.name.to_owned(),
+            email: format!("{}@example.com", self.username),
+        }
+    }
+}
+
+impl Project {
+    pub fn last_activity_at(&self) -> Time {
+        let newest = self.repository.newest_commit_at();
+        newest.map_or(self.created_at, |at| at.max(self.created_at))
+    }
+}
+
 impl Token {
     pub fn expired(&self) -> bool {
         self.expires_at <= Utc::now().date_naive()
@@ -136,6 +156,12 @@ impl Gitlab {
             .iter()
             .find(|project| project.id == id)
             .expect("ids come from the data")
+    }
+
+    pub fn repository_mut(&mut self, project: u64) -> &mut Repository {
+        let mut projects = self.projects.iter_mut();
+        let project = projects.find(|it| it.id == project);
+        &mut project.expect("ids come from the data").repository
     }
 
     /// The user as they're shown in other things, e.g. a note's author. `url` is the mock's.
