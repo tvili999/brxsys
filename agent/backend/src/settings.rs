@@ -1,6 +1,7 @@
 //! The agent's own settings, the same for every user: the subagent limits (see `agents.rs`), how
 //! long temporary sessions are kept (see `sessions::remove_expired`), the model new sessions start
-//! with (see `automations::choose_model` and the chat page), the voice panel's (see `voice.rs`) and
+//! with (see `automations::choose_model` and the chat page), whether they work in branches (see
+//! `runs/side_job.rs`), the voice panel's model (see `voice.rs`) and
 //! what turns speech into text there (see `stt.rs`).
 //! Any signed-in user may read and change them, as the system tells packages who the user is but not
 //! whether they're an admin.
@@ -26,6 +27,8 @@ const FIELDS: [(&str, i64, i64); 3] = [
 const DEFAULT_MODEL: &str = "default_model";
 const VOICE_MODEL: &str = "voice_model";
 const SPEECH_TO_TEXT: &str = "speech_to_text";
+/// The one that's on or off.
+const WORK_IN_BRANCHES: &str = "work_in_branches";
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -45,6 +48,8 @@ pub struct Settings {
     /// What turns speech into text in the voice panel, for everyone; null for the browser's own
     /// recognizer. Kept while its provider isn't there: the panel then says so.
     pub speech_to_text: Option<Recognizer>,
+    /// Whether new sessions work in branches, for everyone, unless they say otherwise.
+    pub work_in_branches: bool,
 }
 
 /// A model of a speech-to-text provider (see `stt.rs`).
@@ -69,6 +74,7 @@ struct Row {
     voice_effort: Option<String>,
     stt_provider: Option<String>,
     stt_model: Option<String>,
+    work_in_branches: bool,
 }
 
 /// A model as `PATCH /settings` takes it.
@@ -90,7 +96,8 @@ pub async fn load(db: &SqlitePool) -> Result<Settings, ApiError> {
     let row: Row = sqlx::query_as(
         "SELECT max_subagents_per_session, max_subagents, temporary_session_days,
                 default_provider, default_model, default_effort,
-                voice_provider, voice_model, voice_effort, stt_provider, stt_model
+                voice_provider, voice_model, voice_effort, stt_provider, stt_model,
+                work_in_branches
          FROM settings WHERE id = 1",
     )
     .fetch_one(db)
@@ -112,6 +119,7 @@ pub async fn load(db: &SqlitePool) -> Result<Settings, ApiError> {
             .stt_provider
             .zip(row.stt_model)
             .map(|(provider, model)| Recognizer { provider, model }),
+        work_in_branches: row.work_in_branches,
     })
 }
 
@@ -121,8 +129,8 @@ async fn show(_user: User, State(state): State<AppState>) -> Result<Json<Setting
 
 /// Changes the settings given; the others stay. Each limit is a whole number of at least 1, the
 /// days from 1 to 90; the default and the voice model ones a provider offers now (with an effort
-/// the model takes, or none), or null for none; the speech recognizer likewise. A bad value or an unknown field is a 400, and changes
-/// nothing.
+/// the model takes, or none), or null for none; the speech recognizer likewise; working in
+/// branches is on or off. A bad value or an unknown field is a 400, and changes nothing.
 async fn update(
     _user: User,
     State(state): State<AppState>,
@@ -136,7 +144,7 @@ async fn update(
     if let Some(unknown) = fields
         .keys()
         .find(|key| {
-            ![DEFAULT_MODEL, VOICE_MODEL, SPEECH_TO_TEXT].contains(&key.as_str())
+            ![DEFAULT_MODEL, VOICE_MODEL, SPEECH_TO_TEXT, WORK_IN_BRANCHES].contains(&key.as_str())
                 && !FIELDS.iter().any(|(name, ..)| name == key)
         })
     {
@@ -162,6 +170,15 @@ async fn update(
     let per_session = value("max_subagents_per_session")?;
     let total = value("max_subagents")?;
     let days = value("temporary_session_days")?;
+    let work_in_branches = match fields.get(WORK_IN_BRANCHES) {
+        None => None,
+        Some(Value::Bool(on)) => Some(*on),
+        Some(_) => {
+            return Err(ApiError::BadRequest(format!(
+                "{WORK_IN_BRANCHES} must be true or false"
+            )));
+        }
+    };
     let default_model = wanted_model(&state, DEFAULT_MODEL, fields.get(DEFAULT_MODEL)).await?;
     let voice_model = wanted_model(&state, VOICE_MODEL, fields.get(VOICE_MODEL)).await?;
     let speech_to_text = match fields.get(SPEECH_TO_TEXT) {
@@ -203,12 +220,14 @@ async fn update(
         "UPDATE settings SET
              max_subagents_per_session = COALESCE(?, max_subagents_per_session),
              max_subagents = COALESCE(?, max_subagents),
-             temporary_session_days = COALESCE(?, temporary_session_days)
+             temporary_session_days = COALESCE(?, temporary_session_days),
+             work_in_branches = COALESCE(?, work_in_branches)
          WHERE id = 1",
     )
     .bind(per_session)
     .bind(total)
     .bind(days)
+    .bind(work_in_branches)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -332,13 +351,14 @@ mod tests {
                 default_model: None,
                 voice_model: None,
                 speech_to_text: None,
+                work_in_branches: false,
             }
         );
         sqlx::query(
             "UPDATE settings SET max_subagents_per_session = 1, max_subagents = 9, \
              temporary_session_days = 30, default_provider = 'p', default_model = 'm', \
              voice_provider = 'p', voice_model = 'v', voice_effort = 'low', \
-             stt_provider = 's', stt_model = 'r'",
+             stt_provider = 's', stt_model = 'r', work_in_branches = 1",
         )
         .execute(&pool)
         .await
@@ -366,6 +386,7 @@ mod tests {
                     provider: "s".into(),
                     model: "r".into(),
                 }),
+                work_in_branches: true,
             }
         );
         pool.close().await;

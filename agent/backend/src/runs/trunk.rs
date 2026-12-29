@@ -4,22 +4,41 @@
 
 use std::sync::Arc;
 
-use brxsys_provider_api::{Effort, Message as ProviderMessage, MessagesRequest, Role};
+use brxsys_provider_api::{Effort, Message as ProviderMessage, MessagesRequest};
 
 use super::{
-    Approvals, Block, Context, Loader, Setup, conversation_name, provider_messages,
-    results_message,
+    Block, Context, Loader, Setup, Who, conversation_name, provider_messages, results_message,
 };
 use crate::{
     error::ApiError,
     router::{Routing, Tier},
-    sessions::{self, ModelChoice, Session},
+    sessions::{self, Message, ModelChoice, Session},
     user::User,
 };
 
 /// Stand for the results of calls that have none.
-const UNFINISHED: &str = "[This call isn't finished: the session is still busy with it.]";
+pub(super) const UNFINISHED: &str = "[This call isn't finished: the session is still busy with it.]";
 const CUT_OFF: &str = "[This call was cut off.]";
+
+/// The results of the calls in a conversation's last message, if it's a reply with some: those that
+/// `finished`, and `why` there's none for the others.
+pub(super) fn open_results(
+    last: &Message,
+    finished: &[(String, Vec<Block>, bool)],
+    why: &str,
+) -> Vec<(String, Vec<Block>, bool)> {
+    let blocks = last.content.as_array().filter(|_| last.role == "assistant");
+    blocks
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "tool_use")
+        .filter_map(|block| block["id"].as_str())
+        .map(|id| {
+            let result = finished.iter().find(|(finished, ..)| finished == id).cloned();
+            result.unwrap_or_else(|| (id.to_owned(), vec![Block::text(why)], false))
+        })
+        .collect()
+}
 
 /// Where a session is. While a run goes on it's at that run, whatever that does meanwhile.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,17 +101,8 @@ impl Trunk {
                 let (Some(provider), Some(model)) = (&model.provider, &model.model) else {
                     return Err("choose a model for the session".into());
                 };
-                let approvals = Approvals::parse(&session.approvals).unwrap_or_default();
-                let setup = Setup::new(
-                    context,
-                    session.id,
-                    session.parent_id,
-                    user.0,
-                    provider,
-                    model,
-                    approvals,
-                );
-                Arc::new(setup.await)
+                let who = Who::of(session);
+                Arc::new(Setup::new(context, who, user.0, provider, model).await)
             }
         };
         // Before the messages: results that are stored in between are in those.
@@ -100,25 +110,19 @@ impl Trunk {
             .as_ref()
             .map(|run| run.progress.lock().unwrap().results.clone())
             .unwrap_or_default();
-        let stored = sessions::load_messages(&context.db, session.id).await.map_err(|err| {
+        let failed = |err: ApiError| {
             tracing::error!(?err, session = session.id, "couldn't read the messages to branch from");
             "couldn't read the session's messages"
-        })?;
+        };
+        let mut conn = context.db.acquire().await.map_err(|err| failed(err.into()))?;
+        let stored = sessions::load_conversation(&mut conn, session.id).await.map_err(failed)?;
+        drop(conn);
         let mut images = Loader::new(context.tools.api(), setup.vision);
         let mut messages = provider_messages(&stored, &mut images)
             .await
             .map_err(|err| format!("a stored message couldn't be read: {err}"))?;
-        let open: Vec<_> = messages
-            .last()
-            .filter(|last| last.role == Role::Assistant)
-            .into_iter()
-            .flat_map(ProviderMessage::tool_uses)
-            .map(|(id, ..)| {
-                let result = finished.iter().find(|(finished, ..)| finished == id).cloned();
-                let why = if run.is_some() { UNFINISHED } else { CUT_OFF };
-                result.unwrap_or_else(|| (id.to_owned(), vec![Block::text(why)], false))
-            })
-            .collect();
+        let why = if run.is_some() { UNFINISHED } else { CUT_OFF };
+        let open = stored.last().map(|last| open_results(last, &finished, why)).unwrap_or_default();
         if !open.is_empty() {
             messages.push(results_message(&mut images, &open).await?);
         }
@@ -128,10 +132,11 @@ impl Trunk {
             &setup.model,
             session.id,
             session.parent_id,
+            session.branch_at.is_some(),
         );
         let tier = routing.await.map(|_| match session.parent_id {
-            Some(_) => Tier::SIDE,
-            None => session.phase.as_deref().and_then(Tier::parse).unwrap_or(Tier::FIRST),
+            Some(_) if session.branch_at.is_none() => Tier::SIDE,
+            _ => session.phase.as_deref().and_then(Tier::parse).unwrap_or(Tier::FIRST),
         });
         Ok(Self { session: session.id, at, setup, tier, messages })
     }
