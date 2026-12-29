@@ -11,6 +11,7 @@
 !agent/frontend
 !agent/.docker/entrypoint.sh
 !provider-stt/provider-api
+!provider-tts/provider-api
 
 **/node_modules
 **/dist

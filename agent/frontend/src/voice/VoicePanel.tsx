@@ -1,17 +1,18 @@
-import { Banner, Button, IconButton, cx } from '@brxsys/ui-kit'
-import { ArrowLeft, Bug, Mic, MicOff, Send, X } from '@brxsys/ui-kit/icons'
+import { Banner, Button, Checkbox, IconButton, cx } from '@brxsys/ui-kit'
+import { ArrowLeft, Bug, Mic, MicOff, Send, Volume2, VolumeX, X } from '@brxsys/ui-kit/icons'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, type ModelChoice, type Provider, type VoicePurpose } from '../api'
 import { VoiceConversation, type Sent } from './conversation'
 import { Debug } from './Debug'
 import { knowsAll } from './provider'
 import type { Language, Problem } from './recognition'
+import { LANGUAGE_NAMES } from './sentences'
 import { splitReply } from './state'
 import './voice.css'
 
 const LANGUAGES: readonly { code: Language; short: string; name: string }[] = [
-  { code: 'hu', short: 'HU', name: 'Hungarian' },
-  { code: 'en', short: 'EN', name: 'English' },
+  { code: 'hu', short: 'HU', name: LANGUAGE_NAMES.hu },
+  { code: 'en', short: 'EN', name: LANGUAGE_NAMES.en },
 ]
 
 const PROBLEMS: Record<Problem, string> = {
@@ -138,6 +139,7 @@ function Talk({
 }) {
   const view = useSyncExternalStore(conversation.subscribe, conversation.getView)
   const { state, listening, problem, problemMessage, recognizer, pending, interim, unsent, edit, sending, error, offline, ready, skew } = view
+  const { speak, speaking, speechProblem, headphones } = view
   useEffect(() => conversation.sendWith(model, onSent))
   /** Null until it's known: listening starts then. */
   const [language, setLanguage] = useState<Language | null>(null)
@@ -149,13 +151,15 @@ function Talk({
         if (!current) return
         setLanguage((chosen) => chosen ?? preferences.language ?? browserLanguage())
         setNoticeSeen(preferences.audio_notice_seen)
+        // Unless they clicked it meanwhile.
+        if (conversation.getView().speak === undefined) conversation.setSpeak(preferences.speak)
       },
       () => current && setLanguage((chosen) => chosen ?? browserLanguage()),
     )
     return () => {
       current = false
     }
-  }, [])
+  }, [conversation])
   useEffect(() => {
     if (language) conversation.listen(language)
   }, [conversation, language])
@@ -163,6 +167,10 @@ function Talk({
   const choose = (code: Language) => {
     setLanguage(code)
     api.voice.prefer({ language: code }).catch(() => {})
+  }
+  const toggleSpeak = () => {
+    conversation.setSpeak(!speak)
+    api.voice.prefer({ speak: !speak }).catch(() => {})
   }
   const closeNotice = () => {
     setNoticeSeen(true)
@@ -212,7 +220,15 @@ function Talk({
           </div>
         )}
         <IconButton
-          className={cx('voice-debug-button', debugOpen && 'voice-debug-button--open')}
+          className={cx(speak && 'voice-toggle--on')}
+          label="Read answers aloud"
+          variant="ghost"
+          icon={speak ? <Volume2 /> : <VolumeX />}
+          aria-pressed={speak ?? false}
+          onClick={toggleSpeak}
+        />
+        <IconButton
+          className={cx(debugOpen && 'voice-toggle--on')}
           label="Debug view"
           variant="ghost"
           icon={<Bug />}
@@ -309,6 +325,25 @@ function Talk({
             {problem === 'setting' && problemMessage && ` ${problemMessage}`}
           </Banner>
         )}
+        {speechProblem && (
+          <Banner className="voice-banner" title="Not read aloud">
+            {speechProblem}
+          </Banner>
+        )}
+        {speak && (
+          <div className="voice-note">
+            <Checkbox
+              label="I wear headphones"
+              description={
+                headphones
+                  ? 'It listens while it speaks: talk to interrupt it.'
+                  : 'It doesn’t listen while it speaks, or it would hear itself: click to interrupt it. With headphones, you can talk over it.'
+              }
+              checked={headphones}
+              onChange={(event) => conversation.setHeadphones(event.target.checked)}
+            />
+          </div>
+        )}
         {!noticeSeen && recognizer === null && (
           <p className="voice-note">
             Your browser recognizes the speech. The audio usually goes to its vendor, such as Google, Microsoft or
@@ -330,6 +365,8 @@ function Talk({
             <Listening
               listening={listening}
               stopped={problem !== null}
+              speaking={speaking}
+              onInterrupt={() => conversation.interrupt()}
               onListen={() => language && conversation.listen(language)}
             />
             <Button
@@ -372,12 +409,33 @@ function Sending({ sendsAt, skew }: { sendsAt: number | null; skew: number }) {
 }
 
 /** Whether it hears the user; once it stopped, a button to go on. */
-function Listening({ listening, stopped, onListen }: { listening: boolean; stopped: boolean; onListen: () => void }) {
+function Listening({
+  listening,
+  stopped,
+  speaking,
+  onInterrupt,
+  onListen,
+}: {
+  listening: boolean
+  stopped: boolean
+  /** It reads an answer, and doesn't listen meanwhile. */
+  speaking: boolean
+  onInterrupt: () => void
+  onListen: () => void
+}) {
   if (stopped) {
     return (
-      <button type="button" className="voice-listening voice-listening--stopped" onClick={onListen}>
+      <button type="button" className="voice-listening voice-listening--button" onClick={onListen}>
         <MicOff aria-hidden />
         <span>Try again</span>
+      </button>
+    )
+  }
+  if (speaking) {
+    return (
+      <button type="button" className="voice-listening voice-listening--button" onClick={onInterrupt}>
+        <Volume2 aria-hidden />
+        <span>Speaking. Click to talk</span>
       </button>
     )
   }

@@ -449,7 +449,8 @@ pub(crate) mod tests {
     /// (see `voice.rs`), it lists the phrases, or fails after the phrase `fail` and never finishes
     /// after `hang`. Its file store has two files, [`DOCX`] and [`PNG`].
     /// The speech-to-text provider `hears` says how much audio it got (see [`fake_listen`]); `deaf`
-    /// doesn't answer.
+    /// doesn't answer. The text-to-speech provider `speaks` answers with who says what, but for its
+    /// voice `gone`; `mute` doesn't answer.
     pub(crate) async fn fake_system() -> String {
         let fake = Router::new()
             .route(
@@ -493,6 +494,11 @@ pub(crate) mod tests {
                             { "name": "hears", "kind": "package" },
                             { "name": "deaf", "kind": "package" },
                         ])
+                    } else if label.starts_with("brxsys.tts-provider=") {
+                        json!([
+                            { "name": "speaks", "kind": "package" },
+                            { "name": "mute", "kind": "package" },
+                        ])
                     } else {
                         json!([])
                     })
@@ -532,6 +538,29 @@ pub(crate) mod tests {
                 }),
             )
             .route("/pkg/hears/stt/v1/listen", get(fake_listen))
+            .route(
+                "/pkg/speaks/tts/v1/voices",
+                get(|| async {
+                    Json(json!({ "name": "Speaks", "voices": [
+                        { "id": "anna", "name": "Anna", "languages": ["hu"] },
+                        { "id": "amy", "name": "Amy", "languages": ["en"] },
+                    ] }))
+                }),
+            )
+            .route(
+                "/pkg/speaks/tts/v1/speak",
+                post(|headers: axum::http::HeaderMap, Json(request): Json<Value>| async move {
+                    let (voice, text) = (&request["voice"], &request["text"]);
+                    if headers.get("authorization").is_none_or(|token| token != "Bearer token") {
+                        StatusCode::UNAUTHORIZED.into_response()
+                    } else if voice == "gone" {
+                        let error = Json(json!({ "error": "unknown voice" }));
+                        (StatusCode::NOT_FOUND, error).into_response()
+                    } else {
+                        format!("{voice} says {text}").into_response()
+                    }
+                }),
+            )
             .route(
                 "/pkg/showy/ai/v1/ui",
                 get(|| async {

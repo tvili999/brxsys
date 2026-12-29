@@ -9,6 +9,7 @@ const TONES: Record<Entry['kind'], Tone> = {
   phrase: 'blue',
   turn: 'neutral',
   reply: 'accent',
+  spoken: 'accent',
   draft: 'accent',
   action: 'green',
   edit: 'green',

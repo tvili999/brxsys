@@ -52,6 +52,9 @@ export type RecognizerEvents = {
 export interface Recognizer {
   /** Starts listening, or goes on in another language. */
   start: (language: Language) => void
+  /** Hears nothing from when it resolves, until it's started again: what was said until then still
+   * comes. For while the page itself speaks. */
+  pause: () => Promise<void>
   /** Stops, and resolves once the last phrase has come. */
   stop: () => Promise<void>
   /** Stops at once, for a page that goes away: what's understood of the last phrase comes before it
@@ -131,6 +134,9 @@ export class BrowserRecognizer implements Recognizer {
     // It goes on in the new language once it ended with what was said in the old one.
     else if (!same) this.current.stop()
   }
+
+  /** The browser records by itself: only one that ended hears nothing. */
+  pause = () => this.stop()
 
   stop = () => {
     this.wanted = false

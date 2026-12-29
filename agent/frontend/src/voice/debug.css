@@ -11,9 +11,8 @@
   max-height: 44px;
 }
 
-.voice-debug-button--open {
-  background: var(--bx-accent-soft);
-  color: var(--bx-accent-text);
+.chat-card:has(> .voice-debug) .voice-footer .bx-check-row-description {
+  display: none;
 }
 
 .voice-debug {

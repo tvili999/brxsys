@@ -13,12 +13,12 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
               │      │       provider-anthropic, provider-ollama
               │      ├────▶ environment                 (label brxsys.ai-tools)
               │      ├────▶ kanban, scripts, vault      (label brxsys.ai-skills)
-              │      └────▶ provider-stt                (label brxsys.stt-provider)
+              │      ├────▶ provider-stt                (label brxsys.stt-provider)
+              │      └────▶ provider-tts                (label brxsys.tts-provider)
               ├──▶ environment ──▶ environment-incus,   (label brxsys.environment-provider)
               │                    environment-remote
               ├──▶ file-viewer                          (label brxsys.file-viewer)
               ├──▶ provider-embeddings                  (label brxsys.embedding-provider)
-              ├──▶ provider-tts                         (label brxsys.tts-provider)
               └──▶ dev tunnels (dev-client), served like installed packages
 ```
 
@@ -44,7 +44,7 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
 | `provider-ollama/` | A model provider for the agent, backed by the models on an Ollama server of yours, whose address is set in the package's settings. |
 | `provider-embeddings/` | Embedding models for search by meaning, run on this machine's CPU: download and remove them in the package's settings, and other packages turn texts into vectors with them (`provider-embeddings/provider-api`). |
 | `provider-stt/` | Speech to text on this machine's CPU, for the agent's voice panel: download and remove the model and try it with the microphone in the package's settings, and choose it in the agent's under "Speech to text". The audio is neither kept nor logged. Other packages can have speech turned into text with it too (`provider-stt/provider-api`). |
-| `provider-tts/` | Text to speech on this machine's CPU, with [Piper](https://github.com/OHF-Voice/piper1-gpl) voices in Hungarian and English: download, try and remove them in the package's settings, and other packages have sentences spoken with them (`provider-tts/provider-api`). Neither the texts nor the speech are kept or logged. |
+| `provider-tts/` | Text to speech on this machine's CPU, with [Piper](https://github.com/OHF-Voice/piper1-gpl) voices in Hungarian and English, for the spoken answers of the agent's voice panel: download, try and remove them in the package's settings, and choose them in the agent's under "Spoken answers". Other packages have sentences spoken with them (`provider-tts/provider-api`). Neither the texts nor the speech are kept or logged. |
 | `environment/` | The environment core: lists every provider's environments (VMs, containers, remote machines) on one page and gives the agent the `environment_*` tools (shell, read/write files). Keeps no state. The provider API is in [`environment/provider-api`](environment/provider-api/README.md). |
 | `environment-incus/` | Environment provider: Incus VMs (runs privileged). |
 | `environment-remote/` | Environment provider: existing machines over SSH. |
