@@ -293,11 +293,11 @@ mod tests {
     type Headers<'a> = &'a [(&'a str, &'a str)];
 
     const USER: Headers = &[("x-brxsys-user", "1"), ("x-brxsys-source-pkg", "vault")];
-    const PACKAGE: Headers = &[("x-brxsys-source-pkg", "sandbox")];
+    const PACKAGE: Headers = &[("x-brxsys-source-pkg", "environment-incus")];
     /// A VM naming the user through the system: still only the package.
     const FOR_USER: Headers = &[
         ("x-brxsys-user", "1"),
-        ("x-brxsys-source-pkg", "sandbox"),
+        ("x-brxsys-source-pkg", "environment-incus"),
         ("x-brxsys-for-user", "1"),
     ];
 

@@ -11,7 +11,7 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
               │  /pkg/<name>/…  reverse proxy (HTTP, SSE, WebSocket)
               ├──▶ agent ──▶ provider-claude-code,      (label brxsys.ai-provider)
               │      │       provider-anthropic, provider-ollama
-              │      ├────▶ environment, sandbox        (label brxsys.ai-tools)
+              │      ├────▶ environment                 (label brxsys.ai-tools)
               │      └────▶ kanban, scripts, vault      (label brxsys.ai-skills)
               ├──▶ environment ──▶ environment-incus,   (label brxsys.environment-provider)
               │                    environment-remote
@@ -44,7 +44,6 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
 | `environment/` | The environment core: lists every provider's environments (VMs, containers, remote machines) on one page and gives the agent the `environment_*` tools (shell, read/write files). Keeps no state. The provider API is in [`environment/provider-api`](environment/provider-api/README.md). |
 | `environment-incus/` | Environment provider: Incus VMs (runs privileged). |
 | `environment-remote/` | Environment provider: existing machines over SSH. |
-| `sandbox/` | Incus VMs for the agent to work in, with `BRX_URL` / `BRX_API_KEY` so code in a VM can call the system. |
 | `kanban/` | Shared boards of folders, columns and tasks. A column can have a pipeline that runs agent sessions or scripts when a task enters it. |
 | `wiki/` | One shared tree of Markdown pages, nested as deep as you like. Every change is kept as a version that names who made it, and the agent session if it was one. Search finds pages by their words, and by meaning with a model of an embedding provider. See its [README](wiki/README.md). |
 | `scripts/` | Scripts in `/shared/scripts/<name>/` (a `script.yml` and its files), each run in a fresh container, on demand or on a cron schedule. |
@@ -178,7 +177,7 @@ Checks: `cargo test` and `cargo clippy --all-targets` in `backend/`; `npx tsc -b
 | Label | API | Implemented by |
 |---|---|---|
 | `brxsys.ai-provider` | Models for the agent: `GET` models, `POST` messages as SSE. See `agent/provider-api`. | `provider-claude-code`, `provider-anthropic`, `provider-ollama` |
-| `brxsys.ai-tools` | Tools for the agent, seen as `<package>_<tool>`. See `agent/tool-api`. | `environment`, `sandbox`, `wiki` |
+| `brxsys.ai-tools` | Tools for the agent, seen as `<package>_<tool>`. See `agent/tool-api`. | `environment`, `wiki` |
 | `brxsys.ai-skills` | Skills (`SKILL.md`) for the agent, seen as `<package>/<skill>`. See `agent/tool-api`. | `agent`, `kanban`, `scripts`, `vault`, `wiki` |
 | `brxsys.ai-ui` | UIs the agent shows in its replies: a page inline or as a block, which can take an answer. See `agent/tool-api`, and [`client`](client/README.md#uis-in-the-agents-chat) for the page. | `demo-app`, `vault` |
 | `brxsys.environment-provider` | Environments for the environment core. See [`environment/provider-api`](environment/provider-api/README.md). | `environment-incus`, `environment-remote` |

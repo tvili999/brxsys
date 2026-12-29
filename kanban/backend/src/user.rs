@@ -1,6 +1,6 @@
 //! Who is calling: the system's proxy names the signed-in user in `X-Brxsys-User` and
 //! `X-Brxsys-Username`, and a calling package in `X-Brxsys-Source-Pkg`. A package without a user
-//! (e.g. the sandbox's VMs, with its package token) acts as itself. A package acting for a user
+//! (e.g. a VM, with its environment provider's token) acts as itself. A package acting for a user
 //! (the agent's `brx_request` tool) comes with both, and may name its session in
 //! `X-Brxsys-Session`.
 

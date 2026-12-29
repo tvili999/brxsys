@@ -22,7 +22,7 @@ const SESSION: &[(&str, &str)] = &[
     ("x-brxsys-source-pkg", "agent"),
     ("x-brxsys-session", "7"),
 ];
-const PACKAGE: &[(&str, &str)] = &[("x-brxsys-source-pkg", "sandbox")];
+const PACKAGE: &[(&str, &str)] = &[("x-brxsys-source-pkg", "environment-incus")];
 
 struct Api {
     app: axum::Router,

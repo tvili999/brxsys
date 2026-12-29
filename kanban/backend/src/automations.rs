@@ -1904,7 +1904,8 @@ struct Reported {
 }
 
 /// An agent session reports how its step went. The step's token, which only its session was
-/// told, is what lets it: the caller is the package the call came from (a VM's, the sandbox).
+/// told, is what lets it: the caller is the package the call came from (for a VM, its
+/// environment provider).
 async fn finish(
     _: User,
     State(state): State<AppState>,

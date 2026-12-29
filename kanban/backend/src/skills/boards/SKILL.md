@@ -6,11 +6,11 @@ The kanban is a shared board of folders, boards, columns and tasks. Use its HTTP
 prompted you, and the board's history shows it as theirs, "via agent session <id>". Below, `$K`
 stands for `/api`.
 
-**Make every change (create, move, edit, comment) with `brx_request`.** A `curl` from a sandbox
-VM (with its `BRX_URL` and `BRX_API_KEY`) acts as the package `sandbox`, with no user: it can
-read, but a task it moves or creates into a column with a pipeline starts no run and gets
-flagged ("Automation didn't start: the move had no user"). Only an attachment's raw bytes need
-`curl` from a VM (never print the key):
+**Make every change (create, move, edit, comment) with `brx_request`.** A `curl` from a VM
+(with its `BRX_URL` and `BRX_API_KEY`) acts as the package that provides the VM (e.g.
+`environment-incus`), with no user: it can read, but a task it moves or creates into a
+column with a pipeline starts no run and gets flagged ("Automation didn't start: the move had no
+user"). Only an attachment's raw bytes need `curl` from a VM (never print the key):
 
 ```sh
 K="$BRX_URL/pkg/{{package}}/api"; A="Authorization: Bearer $BRX_API_KEY"

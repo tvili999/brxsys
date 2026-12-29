@@ -5,7 +5,8 @@
 //! needed. It reaches only `/pkg/<package>/…`, nothing else of the system or the internet: it
 //! doesn't follow redirects, and the agent's own API refuses its calls (see [`refuse_own_calls`]),
 //! so a model can't change its own session's approvals or sessions with it. The same goes for
-//! every other package's call made for a user, e.g. `curl` from a VM with the sandbox's key.
+//! every other package's call made for a user, e.g. `curl` from a VM with its environment
+//! provider's key.
 
 use std::{sync::LazyLock, time::Duration};
 
@@ -277,9 +278,9 @@ fn describe(package: &str, err: &reqwest::Error) -> String {
 /// Refuses the tool's calls to the agent itself (by any of its names, installed or tunnelled),
 /// and every other package's call made for a user: made as the user, they could raise a session's
 /// approvals, approve its pending calls, or start and drive sessions, without the user. A
-/// session's model could do that through the tool or through a VM (`curl` with the sandbox's key
-/// and `Brxsys-For-User`). The user's own calls (the agent's page, a user's API token) and a
-/// package acting as itself (the kanban's automations) aren't affected.
+/// session's model could do that through the tool or through a VM (`curl` with its
+/// environment provider's key and `Brxsys-For-User`). The user's own calls (the agent's page, a
+/// user's API token) and a package acting as itself (the kanban's automations) aren't affected.
 pub async fn refuse_own_calls(request: Request, next: Next) -> Response {
     if request.headers().contains_key(FROM_TOOL) {
         return (
@@ -553,7 +554,7 @@ mod tests {
         );
         let for_user = [
             ("x-brxsys-user", "1"),
-            ("x-brxsys-source-pkg", "sandbox"),
+            ("x-brxsys-source-pkg", "environment-incus"),
             (MADE_FOR_USER, "1"),
         ];
         assert_eq!(status(call(&for_user).await), StatusCode::FORBIDDEN);

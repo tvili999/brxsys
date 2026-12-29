@@ -1,9 +1,9 @@
 # Secrets
 
 The vault keeps the credentials for logging into things: logins, passwords, tokens, API keys and
-SSH keys. Anything in a sandbox VM can read its shared entries with `BRX_URL` and `BRX_API_KEY`,
-which every shell in the VM has. VMs can't read a user's personal entries, and can't change any; all
-they can add is a temporary one (below).
+SSH keys. Anything in an environment (e.g. a VM) can read its shared entries with
+`BRX_URL` and `BRX_API_KEY`, which every shell in it has. Environments can't read a user's personal
+entries, and can't change any; all they can add is a temporary one (below).
 
 ## Rules
 

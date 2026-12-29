@@ -642,9 +642,9 @@ mod tests {
         let toolset = Toolset::new(
             vec![(Own::Shared, vec![tool("list")])],
             vec![
-                ("dev_sandbox".into(), vec![tool("shell"), tool("read.file"), tool("")]),
-                ("sandbox".into(), vec![tool("shell")]),
-                ("dev".into(), vec![tool("sandbox_shell")]),
+                ("dev_environment".into(), vec![tool("shell"), tool("read.file"), tool("")]),
+                ("environment".into(), vec![tool("shell")]),
+                ("dev".into(), vec![tool("environment_shell")]),
                 // The agent's own come first.
                 ("shared".into(), vec![tool("list")]),
             ],
@@ -652,7 +652,12 @@ mod tests {
         let names: Vec<_> = toolset.definitions().into_iter().map(|t| t.name).collect();
         assert_eq!(
             names,
-            ["dev_sandbox_read_file", "dev_sandbox_shell", "sandbox_shell", "shared_list"]
+            [
+                "dev_environment_read_file",
+                "dev_environment_shell",
+                "environment_shell",
+                "shared_list"
+            ]
         );
         assert!(matches!(toolset.tools[3].source, Source::Own(Own::Shared)));
         assert_eq!(toolset.tools.len(), 4);

@@ -269,7 +269,7 @@ parameters:
         let request = Request::builder()
             .method(Method::POST)
             .uri("/scripts/who/runs")
-            .header("x-brxsys-source-pkg", "sandbox")
+            .header("x-brxsys-source-pkg", "environment-incus")
             .header("content-type", "application/json")
             .body(Body::from(r#"{"wait_s": 10}"#))
             .unwrap();
@@ -277,7 +277,7 @@ parameters:
         assert_eq!(response.status(), StatusCode::CREATED);
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let run: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(lines(&run), ["BRX_USER_ID=", "BRX_USERNAME=sandbox"]);
+        assert_eq!(lines(&run), ["BRX_USER_ID=", "BRX_USERNAME=environment-incus"]);
         assert_eq!(run["user_id"], Value::Null);
         assert_eq!(run["params"], json!({}));
     }
