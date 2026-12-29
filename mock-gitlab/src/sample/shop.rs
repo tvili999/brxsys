@@ -74,6 +74,11 @@ fn before_the_merge_requests(history: &mut History) {
         "The first release\n\nWith a sale.",
         Some(days_ago(29)),
     );
+
+    history.start("clock-that-is-behind", DEFAULT_BRANCH);
+    let notes = File::new("docs/clocks.md", None, Some("This clock is behind.\n"));
+    let older_than_its_parent = step(days_ago(37), ben(), "Write about clocks", vec![notes]);
+    history.commit_step("clock-that-is-behind", older_than_its_parent);
 }
 
 fn open_merge_requests(history: &mut History) -> Vec<MergeRequest> {

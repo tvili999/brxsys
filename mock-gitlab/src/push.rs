@@ -97,6 +97,7 @@ pub fn push(gitlab: &mut Gitlab, at: usize, push: &Push) -> ApiResult<u64> {
     merge_request.discussions.push(Discussion::new(note));
     merge_request.versions.push(version);
     merge_request.updated_at = Utc::now();
+    gitlab.try_merging(at);
     Ok(version_id)
 }
 

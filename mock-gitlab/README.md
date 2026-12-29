@@ -62,7 +62,11 @@ the changes of these together are the merge request's. The default branch is alw
 | Where | What |
 |---|---|
 | shop, `main` | Merge commits, one of a branch that's deleted (`search`), a commit whose author isn't its committer, and authors without an account |
+| shop, `clock-that-is-behind` | A commit that's older than its parent, so with `all=true` only `order=topo` has them the right way round |
 | shop, `v0.1.0` and `v1.0.0` | Tags without and with a message of their own |
+
+Every open merge request that changes something also has a trial merge into `main`, as GitLab makes
+them. **These commits are on no branch and no tag**, and only `all=true` lists them.
 
 ## The API
 
@@ -76,7 +80,8 @@ exists, and the rest is a 404.
 | `GET /projects` | In pages, only what the user may see. `membership`, `search` (in the name and the description), `simple`, `sort`, and `order_by` with `created_at`, `id`, `name`, `path`, `updated_at` or `last_activity_at`. Without a token always `simple`. |
 | `GET /projects/:id` | With the user's `permissions` |
 | `GET /projects/:id/repository/branches`, `GET …/tags` | In pages |
-| `GET /projects/:id/repository/commits/:sha` | Also by the name of a branch or a tag. With `stats`. |
+| `GET /projects/:id/repository/commits` | In pages. `ref_name` (a branch, a tag or a commit), `all`, and `order=topo`, where no parent comes before its child. |
+| `GET …/repository/commits/:sha` | Also by the name of a branch or a tag. With `stats`. |
 | `GET …/repository/commits/:sha/diff` | In pages, with `unidiff`. A merge commit is compared with its first parent. |
 | `GET /projects/:id/merge_requests` | In pages. `state`, `search` (in the title and the description), `source_branch`, `sort`, and `order_by` with `created_at`, `updated_at` or `title`. |
 | `GET /projects/:id/merge_requests/:iid` | |
@@ -92,7 +97,10 @@ exists, and the rest is a 404.
 
 What a client may not expect, and GitLab does too:
 
-- The commits of a merge request and of its versions have empty `parent_ids`, and no `stats`.
+- A list of commits has no `X-Total` and no `X-Total-Pages`, and its `Link` has no `last`. When its
+  last page is full, there's an empty one after it.
+- The commits of a merge request and of its versions have empty `parent_ids`, and no commit in a list
+  has `stats`.
 - A merge request in a list lacks some fields that it has by itself, such as `diff_refs`.
 - `generated_file` is always `null` in the diff of a commit.
 

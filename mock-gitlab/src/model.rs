@@ -172,6 +172,19 @@ impl Gitlab {
         &mut project.expect("ids come from the data").repository
     }
 
+    pub fn try_merging(&mut self, at: usize) {
+        let merge_request = &self.merge_requests[at];
+        let author = self.user(merge_request.author).person();
+        let mut projects = self.projects.iter_mut();
+        let project = projects
+            .find(|it| it.id == merge_request.project)
+            .expect("ids come from the data");
+        let message = merge_request.merge_message(project.path);
+        project
+            .repository
+            .add_trial_merge(merge_request, &message, author);
+    }
+
     /// The user as they're shown in other things, e.g. a note's author. `url` is the mock's.
     pub fn user_json(&self, id: u64, url: &str) -> Value {
         let user = self.user(id);

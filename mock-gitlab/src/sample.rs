@@ -48,6 +48,9 @@ pub fn gitlab() -> Gitlab {
         last_id: 1000,
     };
     discussions::add(&mut gitlab);
+    for merge_request in 0..gitlab.merge_requests.len() {
+        gitlab.try_merging(merge_request);
+    }
     gitlab
 }
 

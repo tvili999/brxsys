@@ -151,7 +151,7 @@ async fn branches_and_tags_are_listed() {
     let names = listed(&client, &path, "mock-anna", "name").await;
     let mut sorted = names.clone();
     sorted.sort_by_key(|name| name.as_str().unwrap().to_owned());
-    assert_eq!((names.len(), &names), (5, &sorted));
+    assert_eq!((names.len(), &names), (6, &sorted));
     let branches = client.get(&path, "mock-ben").await.json;
     let named = |name: &str| {
         let mut branches = branches.as_array().unwrap().iter();
@@ -172,7 +172,13 @@ async fn branches_and_tags_are_listed() {
     );
     assert_eq!(tags.json[0]["commit"]["id"], tags.json[0]["target"]);
     assert_eq!(tags.header("x-total"), "2");
-    for list in ["branches", "tags"] {
+    for list in [
+        "branches",
+        "tags",
+        "commits",
+        "commits/main",
+        "commits/main/diff",
+    ] {
         let hidden = client.get(&format!("{shop}/{list}"), "mock-cara").await;
         assert_eq!(
             hidden.json,

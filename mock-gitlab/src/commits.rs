@@ -15,7 +15,7 @@ use crate::{
     paging::Paging,
     params::Params,
     projects::visible_project,
-    repository::Commit,
+    repository::{Commit, DEFAULT_BRANCH, Order},
     versions::{DiffForm, file_json},
 };
 
@@ -23,8 +23,37 @@ const COMMITS: &str = "/projects/{project}/repository/commits";
 
 pub fn router() -> Router<Shared> {
     Router::new()
+        .route(COMMITS, get(commits))
         .route(&format!("{COMMITS}/{{commit}}"), get(commit))
         .route(&format!("{COMMITS}/{{commit}}/diff"), get(diff))
+}
+
+async fn commits(
+    State(mock): State<Shared>,
+    caller: Caller,
+    Path(project): Path<String>,
+    paging: Paging,
+    params: Params,
+) -> ApiResult<Response> {
+    let user = caller.reader()?;
+    let order = match params.choice("order", &["default", "topo"])? {
+        "topo" => Order::Topological,
+        _ => Order::Chronological,
+    };
+    let everything = params.flag("all")?.unwrap_or(false);
+    let name = params.text("ref_name")?.filter(|name| !name.is_empty());
+
+    let gitlab = mock.gitlab();
+    let project = visible_project(&gitlab, user, &project)?;
+    let commits = if everything {
+        project.repository.log_of_everything(order)
+    } else {
+        let name = name.as_deref().unwrap_or(DEFAULT_BRANCH);
+        project.repository.log(name, order)
+    };
+    Ok(paging.answer_without_total(&commits, |commit| {
+        commit_json(commit, project, &mock.url.base)
+    }))
 }
 
 async fn commit(
