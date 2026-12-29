@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { reloadsTask } from './reloads'
 
 it('reloads for the runs of the open task only', () => {
-  for (const kind of ['run.started', 'run.step', 'run.ended']) {
+  for (const kind of ['run.started', 'run.step', 'run.ended', 'run.sessions_removed']) {
     expect(reloadsTask({ kind, task_id: 7 }, 7)).toBe(true)
     expect(reloadsTask({ kind, task_id: 8 }, 7)).toBe(false)
     expect(reloadsTask({ kind, task_id: 7 }, null)).toBe(false)

@@ -891,6 +891,16 @@ async fn step_sessions_are_saved_and_deleted_with_their_task() {
     // ...until the kanban deletes them: when the task is done, or deleted.
     k.drag(a, done, 0).await;
     assert_eq!(k.seen.lock().unwrap().deleted, [session_a]);
+    // The pages showing them are told, once the steps say so.
+    let runs = k
+        .call(Method::GET, &format!("/tasks/{a}/runs"), Value::Null)
+        .await;
+    assert_eq!(runs[0]["steps"][0]["session_removed"], true);
+    let events = k
+        .call(Method::GET, &format!("/events?task_id={a}"), Value::Null)
+        .await;
+    let told = |event: &&Value| event["kind"] == "run.sessions_removed";
+    assert_eq!(events.as_array().unwrap().iter().filter(told).count(), 1);
     k.call(Method::DELETE, &format!("/tasks/{c}"), Value::Null)
         .await;
     k.automate().await;

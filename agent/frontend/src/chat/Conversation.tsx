@@ -88,6 +88,8 @@ export type ConversationProps = {
   onRemoveQueued?: (item: number) => void
   /** Where what the user writes is kept until it's sent, so it survives closing the page. */
   draft?: DraftStore
+  /** Whether the composer takes the focus as the conversation opens. */
+  focusComposer?: boolean
   /** The connection to the backend is down (or the run's stream broke off), and it's being made
    * again: a notice above the composer says so. */
   reconnecting?: boolean
@@ -208,6 +210,7 @@ export function Conversation({
   onSendQueuedNow,
   onRemoveQueued,
   draft,
+  focusComposer = true,
   reconnecting = false,
   settings,
   context,
@@ -878,6 +881,7 @@ export function Conversation({
             onSend={send}
             onStop={onStop}
             draft={draft}
+            autoFocus={focusComposer}
             settingsOpen={settings ? settingsOpen : undefined}
             onToggleSettings={toggleSettings}
             context={context}
@@ -1139,6 +1143,7 @@ function Composer({
   onSend,
   onStop,
   draft,
+  autoFocus,
   settingsOpen,
   onToggleSettings,
   context,
@@ -1157,6 +1162,8 @@ function Composer({
   onStop: () => void
   /** Where the text is kept until it's sent: loaded when the composer opens, saved as it's typed. */
   draft?: DraftStore
+  /** Whether it takes the focus as it opens. */
+  autoFocus: boolean
   /** Whether the settings bar is open; no settings button when undefined. */
   settingsOpen?: boolean
   onToggleSettings: () => void
@@ -1284,7 +1291,7 @@ function Composer({
         ref={input}
         className="chat-composer-input"
         rows={1}
-        autoFocus
+        autoFocus={autoFocus}
         placeholder={
           answering
             ? 'Or say what to do instead…'

@@ -377,6 +377,9 @@ export default function App() {
             onBack={(boardId) => navigate({ board: boardId, task: null })}
             tab={route.tab ?? 'comments'}
             onTab={(tab) => navigate({ board: route.board, task: route.task, tab }, true)}
+            picked={{ run: route.run ?? null, step: route.step ?? null }}
+            // In place of the last one picked, so that Back leaves the task.
+            onPick={(picked) => navigate({ board: route.board, task: route.task, tab: 'execution', ...picked }, true)}
             onOpen={(task) => navigate({ board: route.board, task, tab: route.tab })}
             onBoard={(boardId, task) => {
               // From the address: the tab may have been switched while the task was loading.

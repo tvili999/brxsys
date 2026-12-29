@@ -867,6 +867,9 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
               onSendQueuedNow={sendQueuedNow}
               onRemoveQueued={removeQueued}
               draft={draftStore}
+              // Embedded, it doesn't take the focus from the page around it, where the user may be
+              // writing, nor scroll that page to itself.
+              focusComposer={!embed || document.hasFocus()}
               onAnswer={answer}
               reconnecting={!!activeRun?.reconnecting || unreachable}
               context={activeSession?.context ?? null}
