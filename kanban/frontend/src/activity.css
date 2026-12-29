@@ -1,0 +1,107 @@
+/* The task's Activity tab: what happened, by day. */
+
+.activity-days {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.activity-day h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  color: var(--bx-text-3);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.activity-day h3::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--bx-line);
+}
+
+.activity-day ol {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-entry {
+  display: flex;
+  gap: 12px;
+}
+
+.activity-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--bx-tone-soft);
+  color: var(--bx-tone);
+}
+
+.activity-icon .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.activity-text {
+  min-width: 0;
+  padding-top: 4px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.activity-text p {
+  margin: 0;
+}
+
+.activity-text strong {
+  color: var(--bx-text);
+  font-weight: 600;
+}
+
+.activity-text time {
+  color: var(--bx-text-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.activity-see {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--bx-accent-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.activity-see:hover {
+  text-decoration: underline;
+}
+
+.activity-see .lucide {
+  width: 13px;
+  height: 13px;
+}
+
+.activity-older {
+  width: 100%;
+}

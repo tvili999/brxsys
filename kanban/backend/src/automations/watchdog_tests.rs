@@ -350,6 +350,25 @@ async fn an_ended_turn_gets_a_nudge() {
     )
     .await;
     assert_eq!(k.run().await["status"], "succeeded");
+    // The history's data says each of these, for the task's page.
+    let events = k
+        .call(Method::GET, &format!("/events?task_id={}", k.task), Value::Null)
+        .await;
+    let mut steps: Vec<Value> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "run.step")
+        .map(|event| event["data"].clone())
+        .collect();
+    steps.reverse();
+    let whats: Vec<_> = steps.iter().map(|data| data["what"].clone()).collect();
+    assert_eq!(
+        whats,
+        ["started", "waiting", "nudged", "waiting", "nudged", "succeeded"]
+    );
+    assert!(steps.iter().all(|data| data["step"] == "Work" && data["step_id"] == id));
+    assert_eq!(steps[2]["stopped_on"], "end_turn");
 }
 
 /// Stopped by someone on purpose: nothing, and not counted.

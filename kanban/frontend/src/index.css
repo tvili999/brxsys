@@ -1,6 +1,7 @@
 /* App-specific layout. Tokens, base styles and components come from @brxsys/ui-kit. */
 @import './tree.css';
 @import './markdown.css';
+@import './activity.css';
 @import './execution.css';
 
 html,
@@ -1203,30 +1204,6 @@ body,
 .comment:hover .comment-actions,
 .comment-actions:focus-within {
   opacity: 1;
-}
-
-.history {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding-left: 11px;
-  color: var(--bx-text-2);
-  font-size: 12.5px;
-}
-
-.history-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--status-idle);
-  transform: translateY(-1px);
-}
-
-.history time {
-  flex: none;
-  color: var(--bx-text-3);
-  font-size: 12px;
 }
 
 /* Rail */
@@ -2985,10 +2962,6 @@ body,
 
   .comment {
     gap: 8px;
-  }
-
-  .history {
-    padding-left: 4px;
   }
 
   .picker-results {
