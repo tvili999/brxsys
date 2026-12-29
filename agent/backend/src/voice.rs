@@ -437,10 +437,12 @@ struct Sender {
 struct Answered {
     served_by: ServedBy,
     usage: Option<Usage>,
-    /// It called [`SEND_DRAFT`].
+    /// It called [`SEND_DRAFT`], or in a branch said the word for it.
     sends: bool,
     /// In a branch: all it wrote, with its tool calls and their results.
     answer: Vec<ProviderMessage>,
+    /// In a branch: the tools it called, each with its `name` and whether it was `refused`.
+    looked_up: Vec<Value>,
 }
 
 /// One answer of a provider to a request.
@@ -471,6 +473,7 @@ impl Call {
     fn shown(&self) -> &str {
         match self.purpose {
             Purpose::Reply if is_not_for_me(&self.text, false) => "",
+            Purpose::Reply if self.in_branch => branch::split_send(&self.text).0,
             Purpose::Reply => split_agenda(&self.text).0,
             Purpose::Draft if NO_DRAFT.starts_with(self.text.trim()) => "",
             Purpose::Draft => &self.text,
@@ -910,7 +913,7 @@ impl Voice {
             let answer = async {
                 match &prompt.branch {
                     Some(branch) => {
-                        voice.answer_in_branch(&state, id, branch, request).await
+                        voice.answer_in_branch(&state, id, sender.user, branch, request).await
                     }
                     None => voice.answer(&state, id, &provider, &request).await,
                 }
@@ -948,7 +951,7 @@ impl Voice {
             matches!(block, ContentBlock::ToolUse { name, .. }
                 if name == SEND_DRAFT && request.tools.iter().any(|tool| tool.name == *name))
         });
-        Ok(Answered { served_by, usage, sends, answer: Vec::new() })
+        Ok(Answered { served_by, usage, sends, answer: Vec::new(), looked_up: Vec::new() })
     }
 
     /// Asks a model, an auto model's of the `tier`, and passes its text on as it comes.
@@ -1047,7 +1050,7 @@ impl Voice {
             return self.cancel(&state.db, &mut running, Some(Purpose::Draft)).await;
         }
         let (text, agenda) = match purpose {
-            Purpose::Reply if in_branch => (text.as_str(), None),
+            Purpose::Reply if in_branch => (branch::split_send(&text).0, None),
             Purpose::Reply => split_agenda(&text),
             Purpose::Draft => (text.as_str(), None),
         };
@@ -1073,6 +1076,9 @@ impl Voice {
                 }
                 if !agenda.is_empty() {
                     data["agenda"] = json!(agenda);
+                }
+                if !answered.looked_up.is_empty() {
+                    data["looked_up"] = json!(answered.looked_up);
                 }
                 Entry::of_call("call_finished", id, data)
             }

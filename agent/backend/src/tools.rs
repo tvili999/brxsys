@@ -527,7 +527,6 @@ impl Toolset {
     }
 
     /// Whether a tool only reads, so that calling it can't change anything.
-    #[allow(dead_code)] // Until a branch looks things up.
     pub fn only_reads(&self, name: &str) -> bool {
         let Some(entry) = self.tools.iter().find(|entry| entry.name == name) else {
             return false;

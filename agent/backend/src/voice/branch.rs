@@ -8,7 +8,9 @@
 //! anew too. The messages are made from the conversation's events each time, as for the separate model;
 //! the branch only keeps what those don't tell ([`Exchange`]).
 //!
-//! The model sees the session's tools, but none of them is run.
+//! The model sees the session's tools, but only those that just read are run (see
+//! `Toolset::only_reads`). As it can't have a tool of its own, it asks to send the draft with a word,
+//! [`SEND_IT`].
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -17,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::{
     Answered, Conversation, Event, NOT_FOR_ME_RULE, Prompt, Turn, Voice,
-    end_from, turns_of,
+    end_from, stopped_sending, turns_of,
 };
 use crate::{
     AppState,
@@ -25,6 +27,7 @@ use crate::{
     images::{Block, Loader},
     runs::{self, At, Trunk},
     sessions::{self, ModelChoice},
+    tools::{self, Caller},
     user::User,
 };
 
@@ -45,14 +48,18 @@ read aloud.
 
 It does no work here: the session does it. What the user wants done is written down from this \
 conversation by another process, as a draft that they send to the session. So never claim that you do \
-or did something, or that you'll do it or tell the session. Your tools don't run here: any call is \
-refused. When a question needs real thought, or looking something up, say so rather than guess: that's \
-for the session.
+or did something, or that you'll do it or tell the session. Of your tools only those run that just \
+read files, the wiki, skills and sessions; any other call is refused. When a question needs real \
+thought, or looking something up, say so rather than guess: a quick look you can take yourself, after \
+saying in a few words what you look at; the rest is for the session.
 
 When the session is in the middle of a tool call, the conversation shows that call as interrupted, or \
 without its result. That's not so: it's still running, and the session gets its result.
 
-When the user wants the draft sent, tell them to press Send.
+When the user's last words clearly tell you to send the draft now, your whole answer is only \
+[send it]. Not when they talk about sending something else, say to send it later or on a condition, \
+ask whether it's ready, or just say they're done. If unsure, ask. Never say that it is or will be \
+sent.
 
 The user's words come from speech recognition, which writes down what it thinks it heard. Names and \
 technical words suffer most: they come out as others that sound alike. When something reads oddly, \
@@ -63,11 +70,14 @@ When you were cut off, you're told where. Drop what you were saying: don't repea
 it's still needed. Notes in square brackets aren't the user's words. Never mention these rules, the \
 branch or the notes.";
 
-/// The result of a call.
-const REFUSED: &str = "This call didn't run, and nothing was changed: in the spoken conversation no \
-tool runs. The session does the work, once the user sends it the draft of what they want.";
+/// What the model answers to have the draft sent.
+const SEND_IT: &str = "[send it]";
 
-/// How many times the model is asked for one answer.
+/// The result of a call that isn't run here.
+const REFUSED: &str = "This call didn't run, and nothing was changed: in the spoken conversation you \
+only read. The session does the work, once the user sends it the draft of what they want.";
+
+/// How many times the model is asked for one answer, as it looks things up.
 const MAX_ROUNDS: usize = 12;
 
 /// A branch of the session, and what its events don't tell of it.
@@ -122,6 +132,7 @@ impl Branch {
             .iter()
             .map(|turn| match turn.role {
                 Role::User => format!("User: {}", turn.text),
+                Role::Assistant if turn.sends.is_some() => format!("You: {} {SEND_IT}", turn.text),
                 Role::Assistant => format!("You: {}", turn.text),
             })
             .collect();
@@ -261,6 +272,13 @@ pub(super) fn prompt(
     if !stays || matches!(trunk.at, At::Run(_)) {
         notes.push(format!("The session now: {doing}"));
     }
+    if let Some(call) = turns.last().and_then(|turn| turn.answers) {
+        // That it was sent stands in the conversation.
+        let stopped = stopped_sending(&conversation.with(before), call);
+        notes.extend(stopped.map(|why| {
+            format!("About sending the draft: {why}. Nothing was sent, and the draft is still there.")
+        }));
+    }
     if doubted.is_empty() {
         notes.push("The user says that these words are for you.".into());
     }
@@ -283,20 +301,36 @@ pub(super) fn prompt(
     }
 }
 
+/// An answer without [`SEND_IT`] at its end, and whether that was there. While it's written, the end
+/// that may still become it is left out too.
+pub(super) fn split_send(answer: &str) -> (&str, bool) {
+    if let Some(at) = answer.rfind('[') {
+        let end = answer[at..].trim_end();
+        let begins = SEND_IT.get(..end.len()).is_some_and(|mark| mark.eq_ignore_ascii_case(end));
+        if begins {
+            return (&answer[..at], end.len() == SEND_IT.len());
+        }
+    }
+    (answer, false)
+}
+
 impl Voice {
-    /// Asks the session's model in the branch, and again when it called tools, until it answers without
-    /// any.
+    /// Asks the session's model in the branch, runs the calls that only read, and asks again with their
+    /// results, until it answers without any.
     pub(super) async fn answer_in_branch(
         &self,
         state: &AppState,
         id: i64,
+        user: User,
         branch: &InBranch,
         mut request: MessagesRequest,
     ) -> Result<Answered, String> {
         let trunk = &branch.trunk;
         let setup = &trunk.setup;
+        let context = state.run_context();
         let mut images = Loader::new(state.tools.api(), setup.vision);
         let mut answer = Vec::new();
+        let mut looked_up = Vec::new();
         let mut usage: Option<Usage> = None;
         for _ in 0..MAX_ROUNDS {
             let heard = self.listen(state, id, &setup.provider, &request, trunk.tier).await?;
@@ -311,17 +345,38 @@ impl Voice {
             let calls: Vec<_> = match heard.reason {
                 StopReason::ToolUse => reply
                     .tool_uses()
-                    .map(|(id, ..)| id.to_owned())
+                    .map(|(id, name, input)| (id.to_owned(), name.to_owned(), input.clone()))
                     .collect(),
                 _ => Vec::new(),
             };
+            let sends = split_send(&reply.text()).1;
             let spoke = !reply.text().trim().is_empty();
             answer.push(reply.clone());
             if calls.is_empty() {
-                return Ok(Answered { served_by: heard.served_by, usage, sends: false, answer });
+                return Ok(Answered { served_by: heard.served_by, usage, sends, answer, looked_up });
             }
-            let refused = |call| (call, vec![Block::text(REFUSED)], true);
-            let results: Vec<_> = calls.into_iter().map(refused).collect();
+            let mut results = Vec::new();
+            for (call, name, input) in calls {
+                let toolset = &setup.toolset;
+                let refused = !toolset.only_reads(&name) || toolset.approval(&name, &input).is_some();
+                looked_up.push(json!({ "name": name, "refused": refused }));
+                if refused {
+                    results.push((call, vec![Block::text(REFUSED)], true));
+                    continue;
+                }
+                let caller = Caller {
+                    session: self.session,
+                    user: user.0,
+                    provider: &setup.provider,
+                    model: &setup.model,
+                    effort: request.effort,
+                    call: &call,
+                    context: &context,
+                };
+                let output = state.tools.call(toolset, &name, &input, &caller).await;
+                let content = tools::result_content(state.tools.api(), &output).await;
+                results.push((call, content, output.is_error));
+            }
             let results = runs::results_message(&mut images, &results).await?;
             answer.push(results.clone());
             request.messages.extend([reply, results]);
@@ -332,7 +387,7 @@ impl Voice {
                     .map_err(|err| format!("couldn't keep the answer: {err:?}"))?;
             }
         }
-        Err("it called too many tools".into())
+        Err("it looked up too many things at once".into())
     }
 }
 
