@@ -75,6 +75,8 @@ One question, then act on the answer.
 - When the session is working, the message waits and comes next: say so. You can't interrupt it, nor \
 approve its calls: the user does that on the screen.
 - Never pass on the same thing twice.
+- What the session does comes back as news, in square brackets. Until then don't say that it's done, nor \
+promise when.
 
 Pass nothing on when they think aloud, or want to talk it through or go through the points first. Then \
 talk with them, one point at a time with one proposal each, and pass it on once they've decided or tell \
@@ -288,6 +290,8 @@ pub(super) struct Now {
     pub doing: String,
     /// The message for the session that's held until this answer.
     pub held: Option<String>,
+    /// The language the user chose, for when they said nothing yet.
+    pub language: Option<&'static str>,
 }
 
 /// What the call that answers in the branch gets: the one that goes on, or a new one when the session
@@ -297,7 +301,7 @@ pub(super) fn prompt(
     trunk: Arc<Trunk>,
     conversation: &Conversation,
     before: &[Event],
-    Now { turn, doing, held }: Now,
+    Now { turn, doing, held, language }: Now,
 ) -> Prompt {
     let turns = turns_of(&conversation.with(before));
     let stays = branch.as_ref().is_some_and(|branch| Arc::ptr_eq(&branch.trunk, &trunk));
@@ -306,6 +310,7 @@ pub(super) fn prompt(
     }
     let branch = branch.get_or_insert_with(|| Branch::new(Arc::clone(&trunk), &turns));
     let doubted = conversation.doubted();
+    let unasked = conversation.last_heard().is_none_or(|last| last <= conversation.answered);
     let mut notes = Vec::new();
     // An idle session's branch ends when that changes, so it needn't be told again.
     if !stays || matches!(branch.at, At::Run(_)) {
@@ -324,10 +329,24 @@ pub(super) fn prompt(
              would still go out: end with a line that has only ===, and nothing after it."
         ));
     }
-    if doubted.is_empty() {
-        notes.push("The user says that these words are for you.".into());
+    if unasked {
+        notes.push(
+            "The user said nothing since. Tell them the news below by yourself, in one or two sentences: \
+             what came of it, or what the session needs from them. Pass nothing on."
+                .into(),
+        );
+    } else {
+        if doubted.is_empty() {
+            notes.push("The user says that these words are for you.".into());
+        }
+        if conversation.news.is_some() {
+            notes.push("Tell them the news of the session too, in a sentence.".into());
+        }
     }
-    notes.push(conversation.answer_in());
+    match language.filter(|_| conversation.last_heard().is_none()) {
+        Some(language) => notes.push(format!("Answer in {language}.")),
+        None => notes.push(conversation.answer_in()),
+    }
     let note = format!("[{}]", notes.join("\n"));
     let messages = branch.messages(&turns, &note);
     let earlier = &messages[..messages.len() - 1];
@@ -342,6 +361,8 @@ pub(super) fn prompt(
         messages,
         tools: Vec::new(),
         doubted,
+        news: conversation.news,
+        unasked,
         branch: Some(InBranch { trunk, name, note }),
     }
 }

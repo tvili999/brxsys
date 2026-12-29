@@ -1,5 +1,7 @@
 //! Talking with a branch of the session.
 
+mod news;
+
 use super::*;
 use crate::{
     automations::tests::ASKED,
