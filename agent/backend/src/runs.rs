@@ -257,10 +257,10 @@ impl Setup {
         provider: &str,
         model: &str,
     ) -> Self {
-        let Who { session, parent, branches, approvals } = who;
+        let Who { session, parent, branches, folds, approvals } = who;
         let kit = match parent {
             Some(_) => Kit::Subagent,
-            None => Kit::Session { branches },
+            None => Kit::Session { branches, folds },
         };
         let (toolset, answers) = tokio::join!(
             context.tools.discover(kit),

@@ -598,7 +598,7 @@ mod tests {
         let has = |toolset: crate::tools::Toolset| {
             toolset.definitions().iter().any(|tool| tool.name == "ui_create")
         };
-        assert!(has(tools.discover(Kit::Session { branches: false }).await));
+        assert!(has(tools.discover(Kit::Session { branches: false, folds: false }).await));
         assert!(!has(tools.discover(Kit::Subagent).await));
     }
 

@@ -1,5 +1,5 @@
 //! A run's tools: the agent's own (see `shared.rs`, `skills.rs`, `transcripts.rs`, `brx.rs`,
-//! `files.rs`, `uis.rs` and `agents.rs`), and those from packages (or dev tunnels) with the `brxsys.ai-tools` label, called
+//! `files.rs`, `folds/read.rs`, `uis.rs` and `agents.rs`), and those from packages (or dev tunnels) with the `brxsys.ai-tools` label, called
 //! through the system's proxy (see `brxsys-tool-api`). Skills from packages with the
 //! `brxsys.ai-skills` label come with them. They're looked up at the start of each run, so a run
 //! has the same tools and skills throughout, and a package that doesn't answer is left out of it.
@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
 use crate::{
-    agents, brx, files,
+    agents, brx, files, folds,
     images::{self, Block},
     providers::Providers,
     runs,
@@ -48,11 +48,12 @@ Leave it out otherwise.";
 /// The tools that only read, by the agent's own source and by package: the only ones that run in a
 /// spoken conversation with a session (see `voice/branch.rs`). A command in a shell isn't one, as it
 /// can change anything.
-const OWN_READS: [(&str, &[&str]); 4] = [
+const OWN_READS: [(&str, &[&str]); 5] = [
     (shared::NAME, &["list", "read_file", "search"]),
     (skills::NAME, &["search", "view"]),
     (transcripts::NAME, &["read"]),
     (files::NAME, &["view"]),
+    (folds::read::NAME, &["read"]),
 ];
 const PACKAGE_READS: [(&str, &[&str]); 2] = [
     ("environment", &["list", "read_file"]),
@@ -91,8 +92,8 @@ pub struct Caller<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kit {
     /// The user's own; `branches` when it works in branches, so that a subagent can be given the
-    /// conversation (see `runs/side_job.rs`).
-    Session { branches: bool },
+    /// conversation (see `runs/side_job.rs`). Then, or when it has `folds`, it can read folded work back.
+    Session { branches: bool, folds: bool },
     /// It gets no tools for starting subagents of its own, nor the one for showing UIs, which nobody
     /// would see.
     Subagent,
@@ -131,6 +132,7 @@ enum Own {
     Sessions,
     Brx,
     Files,
+    Work,
     Uis,
     Agents,
 }
@@ -143,6 +145,7 @@ impl Own {
             Self::Sessions => transcripts::NAME,
             Self::Brx => brx::NAME,
             Self::Files => files::NAME,
+            Self::Work => folds::read::NAME,
             Self::Uis => uis::NAME,
             Self::Agents => agents::NAME,
         }
@@ -195,7 +198,7 @@ impl Tools {
         let providers = async {
             match kit {
                 Kit::Subagent => None,
-                Kit::Session { branches } => Some((self.providers.list().await, branches)),
+                Kit::Session { branches, .. } => Some((self.providers.list().await, branches)),
             }
         };
         let (tools, package_skills, providers) = tokio::join!(
@@ -206,6 +209,9 @@ impl Tools {
         if let Some((providers, branches)) = providers {
             own.push((Own::Agents, agents::definitions(&providers, branches)));
             own.push((Own::Uis, uis::definitions()));
+        }
+        if let Kit::Session { branches: true, .. } | Kit::Session { folds: true, .. } = kit {
+            own.push((Own::Work, folds::read::definitions()));
         }
         let mut toolset = Toolset::new(own, tools);
         toolset.skills = package_skills
@@ -349,6 +355,10 @@ impl Tools {
             }
             Source::Own(Own::Files) => {
                 return files::call(&self.api, &entry.definition.name, input).await;
+            }
+            Source::Own(Own::Work) => {
+                let (name, session) = (&entry.definition.name, caller.session);
+                return folds::read::call(&self.db, session, name, input).await;
             }
             Source::Own(Own::Uis) => {
                 return uis::call(self, caller, &entry.definition.name, input).await;
@@ -722,6 +732,7 @@ mod tests {
                 (Own::Sessions, transcripts::definitions()),
                 (Own::Brx, brx::definitions()),
                 (Own::Files, files::definitions()),
+                (Own::Work, folds::read::definitions()),
                 (Own::Uis, uis::definitions()),
                 (Own::Agents, agents::definitions(&[], false)),
             ],
@@ -749,6 +760,7 @@ mod tests {
                 "shared_search",
                 "skill_search",
                 "skill_view",
+                "work_read",
             ]
         );
         assert!(!toolset.only_reads("no_such_tool"));

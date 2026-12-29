@@ -1,11 +1,13 @@
 //! Folded work: a finished part of a session, of which the model gets only the user's messages, the
 //! final answer of each turn, and a note it wrote itself, without the reasoning, the tool calls and
-//! their results. The messages stay as they are, for the page; what the model
+//! their results. The messages stay as they are, for the page and for reading them back; what the model
 //! gets is made from them each time (see [`view`] and `sessions::load_conversation`).
 //!
-//! The user can unfold it on the page (see `page.rs`).
+//! The model reads the whole of it with `work_read` (see
+//! `read.rs`), and the user can unfold it on the page (see `page.rs`).
 
 pub mod page;
+pub mod read;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -19,7 +21,7 @@ pub const MARKER: &str = "folded";
 const HEADER: &str = "[Note {number}, of folded work. The user's messages and your answers from it are \
 above, word for word. Your reasoning, the tool calls and their results are gone from this conversation, \
 and this note is what you wrote down of them. What it doesn't say, you don't know any more: look it up \
-again rather than guess, where it was, and read a file again before \
+again rather than guess, where it was or with work_read (note {number}), and read a file again before \
 you change it.]";
 
 #[derive(Serialize, FromRow, Clone, Debug)]

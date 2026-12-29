@@ -72,6 +72,8 @@ macro_rules! session_columns {
             "id, folder_id, title, provider, model, effort, approvals, created_at, updated_at, \
              context_used, context_window, parent_id, parent_call, last_end, last_error, \
              last_end_at, saved_at, phase, next_phase, work_in_branches, branch_at, \
+             EXISTS (SELECT 1 FROM folds WHERE folds.session_id = sessions.id \
+             AND folds.unfolded_at IS NULL) AS has_folds, \
              EXISTS (SELECT 1 FROM uis WHERE uis.session_id = sessions.id AND uis.waiting) \
              AS ui_waiting, \
              CASE WHEN saved_at IS NULL AND parent_id IS NULL THEN strftime('%Y-%m-%dT%H:%M:%fZ', ",
@@ -117,6 +119,9 @@ pub struct Session {
     pub work_in_branches: bool,
     /// For a subagent that knows its parent's conversation: the last message of it that it knows.
     pub branch_at: Option<i64>,
+    /// Whether a part of it is folded (see `folds.rs`).
+    #[serde(skip)]
+    pub has_folds: bool,
     parent_call: Option<String>,
     /// How its last run ended (`end_turn`, `stopped`, `error`, `round_limit`; `running` while one
     /// goes on), and with what error: how a subagent's card shows it once it's over.
@@ -721,6 +726,25 @@ pub async fn load_messages<'e>(db: impl SqliteExecutor<'e>, id: i64) -> Result<V
         "SELECT id, role, content, usage, served_by, created_at FROM messages WHERE session_id = ? ORDER BY id",
     )
     .bind(id)
+    .fetch_all(db)
+    .await?;
+    rows.into_iter().map(Message::try_from).collect()
+}
+
+/// The session's messages from `first` to `last`.
+pub async fn messages_between(
+    db: &sqlx::SqlitePool,
+    id: i64,
+    first: i64,
+    last: i64,
+) -> Result<Vec<Message>, ApiError> {
+    let rows: Vec<MessageRow> = sqlx::query_as(
+        "SELECT id, role, content, usage, served_by, created_at FROM messages
+         WHERE session_id = ? AND id BETWEEN ? AND ? ORDER BY id",
+    )
+    .bind(id)
+    .bind(first)
+    .bind(last)
     .fetch_all(db)
     .await?;
     rows.into_iter().map(Message::try_from).collect()
