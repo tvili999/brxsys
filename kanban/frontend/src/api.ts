@@ -331,6 +331,8 @@ export const api = {
   runs: (taskId: number) => request<Run[]>(`tasks/${taskId}/runs`),
   /** A run with its pipeline, which the task's list leaves out. */
   run: (id: number) => request<Run & { pipeline: RunPipeline }>(`runs/${id}`),
+  /** Starts the pipeline of the task's column again, from the beginning. */
+  runAgain: (taskId: number) => post<Run>(`tasks/${taskId}/runs`),
   stopRun: (id: number) => post<void>(`runs/${id}/stop`),
   clearFlag: (taskId: number) => del(`tasks/${taskId}/flag`),
 

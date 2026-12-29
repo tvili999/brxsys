@@ -13,9 +13,10 @@ use axum::{
     Router,
     body::{Body, to_bytes},
     extract::Path,
-    http::{Method, Request},
+    http::{Method, Request, StatusCode},
     routing::{get, post},
 };
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -135,6 +136,19 @@ impl Kanban {
         path: &str,
         body: Value,
     ) -> Value {
+        let (status, value) = self.send_as(who, method, path, body).await;
+        assert!(status.is_success(), "{path}: {status} {value}");
+        value
+    }
+
+    /// Like [`Self::call_as`], for a call that may be refused.
+    async fn send_as(
+        &self,
+        who: &[(&str, &str)],
+        method: Method,
+        path: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
         let mut request = Request::builder().method(method).uri(path);
         for (name, value) in who {
             request = request.header(*name, *value);
@@ -150,9 +164,10 @@ impl Kanban {
         let response = self.app.clone().oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        assert!(status.is_success(), "{path}: {status} {value}");
-        value
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
     }
 
     /// Lets the automations act on what happened, as the app's loop does.
@@ -774,8 +789,8 @@ async fn a_package_create_without_a_user_flags_the_task() {
     let body = json!({ "board_id": b, "column_id": c.todo, "title": "A" });
     let created = k.call_as(&SANDBOX, Method::POST, "/tasks", body).await;
     let task = created["id"].as_i64().unwrap();
-    let flag = "Automation didn't start: the move had no user (moved by sandbox). Move it out of \
-                the column and back in to start it.";
+    let flag = "Automation didn't start: the move had no user (moved by sandbox). Start it in the \
+                task's Execution tab.";
     // The caller learns it at once, from the answer.
     assert_eq!(created["flag"], flag);
     k.automate().await;
@@ -905,4 +920,157 @@ async fn step_sessions_are_saved_and_deleted_with_their_task() {
         .await;
     k.automate().await;
     assert_eq!(k.seen.lock().unwrap().deleted, [session_a, session_c]);
+}
+
+// Running a column's pipeline again by hand.
+
+const ALICE: [(&str, &str); 2] = [("x-brxsys-user", "1"), ("x-brxsys-username", "alice")];
+
+impl Kanban {
+    async fn run_again(&self, who: &[(&str, &str)], task: i64) -> (StatusCode, Value) {
+        let path = format!("/tasks/{task}/runs");
+        let answer = self.send_as(who, Method::POST, &path, Value::Null).await;
+        self.automate().await;
+        answer
+    }
+
+    /// The call is refused with this status and reason, and starts nothing.
+    async fn assert_refused(&self, who: &[(&str, &str)], task: i64, status: u16, why: &str) {
+        let before = self.run_users(task).await.len();
+        let (refused, answer) = self.run_again(who, task).await;
+        assert_eq!((refused.as_u16(), &answer["error"]), (status, &json!(why)));
+        assert_eq!(self.run_users(task).await.len(), before);
+    }
+}
+
+#[tokio::test]
+async fn a_failed_run_starts_again_as_the_one_who_asked() {
+    let k = Kanban::new().await;
+    let (b, c) = k.board("X").await;
+    let a = k.put(b, c.doing, "A").await;
+    k.report("Work", "A", "failure").await;
+    assert!(k.flag(a).await.is_some());
+    // The pipeline as it is now, not as it was.
+    k.pipeline(c.doing, &["Rework"], Some(c.review)).await;
+
+    let (status, run) = k.run_again(&BOB_VIA_AGENT, a).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(run["status"], "running");
+    assert_eq!(run["column_id"], c.doing);
+    assert_eq!(k.flag(a).await, None);
+    k.assert_running(&["Rework A"]).await;
+    assert_eq!(
+        k.run_users(a).await,
+        [(1, "alice".into()), (2, "bob".into())]
+    );
+    let events = k.events_of(a, "run.started").await;
+    assert_eq!(events[0].2.get("by_hand"), None);
+    let (actor, summary, data) = &events[1];
+    assert_eq!(actor, "bob");
+    assert!(summary.contains(" again "), "{summary}");
+    assert_eq!(data["run_id"], run["id"]);
+    assert_eq!(data["by_hand"], true);
+    assert_eq!(data["again"], true);
+    assert_eq!(data["via"], "agent");
+    assert_eq!(data["session"], 7);
+
+    // It goes on like any other.
+    k.done("Rework", "A").await;
+    k.assert_running(&["Push A"]).await;
+}
+
+#[tokio::test]
+async fn running_again_is_refused_with_the_reason() {
+    let k = Kanban::new().await;
+    let (b, c) = k.board("X").await;
+    let a = k.put(b, c.doing, "A").await;
+    let runs = k
+        .call(Method::GET, &format!("/tasks/{a}/runs"), Value::Null)
+        .await;
+    let why = format!("run {} of #{a} is still going on", runs[0]["id"]);
+    k.assert_refused(&ALICE, a, 409, &why).await;
+    k.assert_running(&["Work A"]).await;
+
+    k.report("Work", "A", "failure").await;
+    let why = "only a user can start an automation: its steps run as that user";
+    k.assert_refused(&SANDBOX, a, 400, why).await;
+    assert!(k.flag(a).await.is_some(), "a refusal leaves the flag");
+
+    k.drag(a, c.parked, 0).await;
+    k.assert_refused(&ALICE, a, 400, "Parked has no pipeline to run")
+        .await;
+    k.assert_refused(&ALICE, a + 1, 404, "not found").await;
+}
+
+#[tokio::test]
+async fn calls_at_once_start_one_run() {
+    let k = Kanban::new().await;
+    let (b, c) = k.board("X").await;
+    let a = k.put(b, c.doing, "A").await;
+    k.report("Work", "A", "failure").await;
+    let answers = join_all((0..5).map(|_| k.run_again(&ALICE, a))).await;
+    let count = |of| answers.iter().filter(|(status, _)| *status == of).count();
+    assert_eq!(count(StatusCode::CREATED), 1);
+    assert_eq!(count(StatusCode::CONFLICT), 4);
+    assert_eq!(k.run_users(a).await.len(), 2);
+    assert_eq!(k.started(), ["Work A", "Work A"]);
+}
+
+#[tokio::test]
+async fn a_move_not_acted_on_yet_comes_before_running_again() {
+    let k = Kanban::new().await;
+    let (b, c) = k.board("X").await;
+    let a = k.put(b, c.parked, "A").await;
+    // Not `drag`, which lets the automations act.
+    k.call(
+        Method::POST,
+        &format!("/tasks/{a}/move"),
+        json!({ "column_id": c.doing, "index": 0 }),
+    )
+    .await;
+    let (status, _) = k.run_again(&ALICE, a).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(k.started(), ["Work A"]);
+}
+
+#[tokio::test]
+async fn running_again_waits_in_the_line() {
+    let k = Kanban::new().await;
+    k.limits(NONE, Some(1), NONE).await;
+    let (b, c) = k.board("X").await;
+    let a = k.put(b, c.doing, "A").await;
+    k.put(b, c.doing, "B").await;
+    k.report("Work", "A", "failure").await;
+    k.assert_running(&["Work B"]).await;
+    let (status, run) = k.run_again(&ALICE, a).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(run["steps"][0]["status"], "queued");
+    // B is in flight: A waits until it's through.
+    k.assert_running(&["Work B"]).await;
+    k.done("Work", "B").await;
+    k.assert_running(&["Push B"]).await;
+    k.done("Push", "B").await;
+    k.assert_running(&["Work A"]).await;
+
+    // The limit in total holds too: E was never started, and waits for A's session.
+    k.limits(Some(1), NONE, NONE).await;
+    let e = k.create_as(&SANDBOX, b, c.doing, "E").await;
+    k.run_again(&ALICE, e).await;
+    k.assert_running(&["Work A"]).await;
+    k.report("Work", "A", "failure").await;
+    k.assert_running(&["Work E"]).await;
+}
+
+#[tokio::test]
+async fn a_task_whose_automation_never_started_is_started_by_hand() {
+    let k = Kanban::new().await;
+    let (b, c) = k.board("X").await;
+    let a = k.create_as(&SANDBOX, b, c.doing, "A").await;
+    assert!(k.flag(a).await.is_some());
+    let (status, _) = k.run_again(&ALICE, a).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(k.flag(a).await, None);
+    k.assert_running(&["Work A"]).await;
+    let events = k.events_of(a, "run.started").await;
+    assert_eq!(events[0].2["again"], false);
 }

@@ -46,6 +46,8 @@ it('names the automation for what it did', () => {
 it('says how a run went', () => {
   const ended = (status: Run['status'], reason: string) => says('run.ended', { run_id: 7, status }, { runs: [run({ status, reason })] })
   expect(says('run.started', { run_id: 7, column_id: 2 })).toBe('Doing automation started')
+  expect(says('run.started', { run_id: 7, column_id: 2, by_hand: true, again: true })).toBe('ann started the Doing automation again')
+  expect(says('run.started', { run_id: 7, column_id: 2, by_hand: true, again: false })).toBe('ann started the Doing automation')
   expect(ended('succeeded', 'moved the task to Review')).toBe('Doing automation finished after 40 min')
   expect(ended('failed', 'no way out')).toBe('Doing automation failed after 40 min: no way out')
   expect(ended('stopped', 'stopped by bob')).toBe('Doing automation was stopped by bob')

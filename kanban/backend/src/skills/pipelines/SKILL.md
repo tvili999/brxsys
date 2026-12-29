@@ -7,6 +7,7 @@ column. Each run is kept with its steps. Use the API with the `brx_request` tool
 A run's steps are agent sessions or script runs of a user: the user the move or create that started it was made
 for, and a pipeline's own move goes on as its run's user. A move without a user (a package's key,
 e.g. `curl` from a VM) starts no run and flags the task instead, even when the task ran before.
+`POST $K/tasks/<id>/runs` starts one without a move (see "Acting on runs").
 
 ## Reading a pipeline
 
@@ -147,4 +148,11 @@ How to read a run:
 - `POST $K/runs/<run>/stop` stops a run and keeps its sessions.
 - Moving the task out of the column also stops its runs.
 - `DELETE $K/tasks/<id>/flag` clears a flag; moving the task clears it too.
-- To run a pipeline again, move the task out of its column and back in.
+- `POST $K/tasks/<id>/runs` (no body) runs the pipeline of the column the task is in again, as if
+  the task had just entered: a new run from the beginning, for the user the call is made for, with
+  the pipeline as it is now. It waits in the board's line, clears the task's flag, and doesn't move
+  the task. The steps can do things a second time, such as deploying: ask the user first unless
+  they asked for it. It can't go on from the step that failed.
+  - It answers 201 with the new run, like `GET $K/runs/<run>`.
+  - It's refused with 409 while a run of the task is going on, and with 400 when the column has no
+    pipeline or the call has no user (`curl` from a VM).

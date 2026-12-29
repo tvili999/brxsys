@@ -15,11 +15,10 @@ type Props = {
   me: string | null
   picked: Picked
   onPick: (picked: Picked) => void
-  onStop: (run: number) => void
 }
 
 /** The task's automation runs: a card for each, and of the one shown its pipeline and one step's session. */
-export function Execution({ runs, me, picked, onPick, onStop }: Props) {
+export function Execution({ runs, me, picked, onPick }: Props) {
   // While the user's token is asked for again there's none for a moment: the session stays.
   const known = useRef(me)
   if (me !== null) known.current = me
@@ -42,11 +41,6 @@ export function Execution({ runs, me, picked, onPick, onStop }: Props) {
         <span className="run-title">
           Run {run.id} · {run.username}
         </span>
-        {run.status === 'running' && (
-          <Button size="sm" variant="ghost" icon={<Square />} onClick={() => onStop(run.id)}>
-            Stop run
-          </Button>
-        )}
       </div>
       {run.reason && (run.status === 'failed' || run.status === 'stopped') && <p className="run-reason">{run.reason}</p>}
       {pipeline ? (

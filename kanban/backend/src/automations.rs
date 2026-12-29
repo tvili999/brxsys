@@ -52,6 +52,10 @@
 //! board that got the last session (kept in the db, so a restart doesn't reset it); a board with
 //! nothing that can start is passed over.
 //!
+//! A person can also start the pipeline of the task's column again (`POST /api/tasks/{id}/runs`),
+//! as if the task had just entered it: a new run from the start, back in the board's line. A task
+//! has one run at a time.
+//!
 //! The automations read the events (see `events.rs`), from where they left off, so a move made
 //! while they were busy, or before a restart, is still seen. Everything they do runs one at a
 //! time, under one lock.
@@ -434,21 +438,8 @@ impl Automations {
         };
 
         let mut change = Change::begin(state, &user).await?;
-        let run_id: i64 = sqlx::query_scalar(
-            "INSERT INTO runs (task_id, board_id, column_id, column_name, user_id, username,
-                 pipeline, in_flight)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-        )
-        .bind(task_id)
-        .bind(column.board_id)
-        .bind(column_id)
-        .bind(&column.name)
-        .bind(user_id)
-        .bind(&user.name)
-        .bind(serde_json::to_string(&pipeline).map_err(ApiError::internal)?)
-        .bind(in_flight)
-        .fetch_one(change.conn())
-        .await?;
+        let run_id =
+            insert_run(&mut change, task_id, &column, &pipeline, user_id, in_flight).await?;
         change
             .record(NewEvent {
                 board_id: Some(column.board_id),
@@ -462,9 +453,87 @@ impl Automations {
             })
             .await?;
         change.commit(state).await?;
+        self.set_off(state, run_id, start.id).await
+    }
+
+    /// Goes on from a new run's start node.
+    async fn set_off(&self, state: &AppState, run_id: i64, start: i64) -> Result<(), ApiError> {
         let run = load_run(&state.db, run_id).await?;
-        self.go_on(state, &run, start.id, "next").await?;
+        self.go_on(state, &run, start, "next").await?;
         self.settle(state, run_id).await
+    }
+
+    /// Starts the pipeline of the task's column again, for the user who asked, and clears the
+    /// task's flag. The new run's id. Its agent steps are only queued: the event wakes
+    /// [`Self::follow`], which starts what may start.
+    async fn run_again(
+        &self,
+        state: &AppState,
+        task_id: i64,
+        user: &User,
+    ) -> Result<i64, ApiError> {
+        let Some(user_id) = user.id else {
+            return Err(ApiError::BadRequest(
+                "only a user can start an automation: its steps run as that user".into(),
+            ));
+        };
+        let _lock = self.lock.lock().await;
+        // A move that hasn't been acted on yet comes first: it may start a run itself.
+        self.read_events(state).await?;
+
+        let mut change = Change::begin(state, user).await?;
+        let task = tasks::find(change.conn(), task_id).await?;
+        let running: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM runs WHERE task_id = ? AND status = 'running' LIMIT 1",
+        )
+        .bind(task_id)
+        .fetch_optional(change.conn())
+        .await?;
+        if let Some(run) = running {
+            return Err(ApiError::Conflict(format!(
+                "run {run} of #{task_id} is still going on"
+            )));
+        }
+        let column = boards::column(change.conn(), task.column_id).await?;
+        let mut pipeline = pipelines::of_column(change.conn(), column.id).await?;
+        pipelines::name_targets(change.conn(), &mut pipeline).await?;
+        let Some(start) = start_node(&pipeline) else {
+            return Err(ApiError::BadRequest(format!(
+                "{} has no pipeline to run",
+                column.name
+            )));
+        };
+        // It may be the first one: a move without a user started none.
+        let again: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ? AND column_id = ?)",
+        )
+        .bind(task_id)
+        .bind(column.id)
+        .fetch_one(change.conn())
+        .await?;
+        let run_id = insert_run(&mut change, task_id, &column, &pipeline, user_id, false).await?;
+        sqlx::query("UPDATE tasks SET flag = NULL WHERE id = ?")
+            .bind(task_id)
+            .execute(change.conn())
+            .await?;
+        change
+            .record(NewEvent {
+                board_id: Some(column.board_id),
+                task_id: Some(task_id),
+                kind: "run.started",
+                summary: format!(
+                    "started the automation of {} for #{task_id}{} (run {run_id})",
+                    column.name,
+                    if again { " again" } else { "" }
+                ),
+                data: json!({
+                    "run_id": run_id, "column_id": column.id, "by_hand": true, "again": again,
+                }),
+            })
+            .await?;
+        change.commit(state).await?;
+        self.set_off(state, run_id, start.id).await?;
+        Ok(run_id)
     }
 
     /// Stops the task's runs that are going on, e.g. as it left their column.
@@ -1502,6 +1571,34 @@ impl Automations {
     }
 }
 
+/// Adds a run of a column's pipeline, for the user who makes the change. Its id.
+async fn insert_run(
+    change: &mut Change,
+    task_id: i64,
+    column: &boards::Column,
+    pipeline: &Pipeline,
+    user_id: i64,
+    in_flight: bool,
+) -> Result<i64, ApiError> {
+    let username = change.actor.clone();
+    let run_id = sqlx::query_scalar(
+        "INSERT INTO runs (task_id, board_id, column_id, column_name, user_id, username,
+             pipeline, in_flight)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(task_id)
+    .bind(column.board_id)
+    .bind(column.id)
+    .bind(&column.name)
+    .bind(user_id)
+    .bind(username)
+    .bind(serde_json::to_string(pipeline).map_err(ApiError::internal)?)
+    .bind(in_flight)
+    .fetch_one(change.conn())
+    .await?;
+    Ok(run_id)
+}
+
 async fn load_run(db: &sqlx::SqlitePool, id: i64) -> Result<Run, ApiError> {
     sqlx::query_as(
         "SELECT id, task_id, board_id, user_id, username, pipeline, state, status
@@ -1634,7 +1731,7 @@ fn reachable_without(pipeline: &Pipeline, except: i64) -> HashSet<i64> {
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/tasks/{id}/runs", get(of_task))
+        .route("/tasks/{id}/runs", get(of_task).post(run_again))
         .route("/runs/{id}", get(one))
         .route("/runs/{id}/stop", post(stop))
         .route("/steps/{id}/finish", post(finish))
@@ -1761,6 +1858,22 @@ async fn of_task(
     Ok(Json(runs_of_task(&mut conn, id).await?))
 }
 
+async fn run_again(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<(StatusCode, Json<RunView>), ApiError> {
+    // In a task of its own: a caller that goes away (a reloaded page) would drop it halfway, and
+    // leave a run that nothing sets off.
+    let started = tokio::spawn({
+        let state = state.clone();
+        async move { state.automations.run_again(&state, id, &user).await }
+    });
+    let run = started.await.map_err(ApiError::internal)??;
+    let mut conn = state.db.acquire().await?;
+    Ok((StatusCode::CREATED, Json(run_view(&mut conn, run).await?)))
+}
+
 async fn one(
     _: User,
     State(state): State<AppState>,
@@ -1876,8 +1989,8 @@ pub async fn flag_userless(
         "a move without a user entered a pipeline's column: its automation didn't start"
     );
     let flag = format!(
-        "Automation didn't start: the move had no user (moved by {actor}). Move it out of the \
-         column and back in to start it."
+        "Automation didn't start: the move had no user (moved by {actor}). Start it in the \
+         task's Execution tab."
     );
     sqlx::query("UPDATE tasks SET flag = ? WHERE id = ?")
         .bind(&flag)
