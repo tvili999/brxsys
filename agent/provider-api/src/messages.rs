@@ -23,7 +23,9 @@ pub struct MessagesRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<Tool>,
     /// The caller's id for this conversation. A provider may use it to continue where the last
-    /// request left off, but must answer the same without it.
+    /// request left off, but must answer the same without it. The conversation may also go back:
+    /// `messages` then has an earlier state of it, and goes on differently, e.g. with a note in place of
+    /// finished work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     /// The `session` of the conversation this new one starts from (since 1.3): `messages` begins
