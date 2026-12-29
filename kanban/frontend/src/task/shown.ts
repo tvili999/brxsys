@@ -31,6 +31,15 @@ export const shownRun = (runs: Run[], picked: Picked): Run | null => runs.find((
 export const shownStep = (run: Run, picked: Picked): RunStep | null =>
   run.steps.find((step) => step.id === picked.step) ?? followedStep(run)
 
+/** What's picked without a run that isn't the task's, or a step that isn't the run's, e.g. from a
+ * mistyped link. The same object when there's nothing to leave out. */
+export function knownPick(runs: Run[], picked: Picked): Picked {
+  if (picked.run === null) return picked
+  const run = runs.find(({ id }) => id === picked.run)
+  if (!run) return { run: null, step: null }
+  return picked.step === null || run.steps.some(({ id }) => id === picked.step) ? picked : { run: run.id, step: null }
+}
+
 /** Picking a run follows it; the newest gives way to one that starts later. */
 export const pickRun = (runs: Run[], run: Run): Picked => ({ run: run.id === runs[0]?.id ? null : run.id, step: null })
 

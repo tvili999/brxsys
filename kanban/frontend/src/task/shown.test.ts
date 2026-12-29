@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Run, RunStep } from '../api'
-import { followedStep, isLongReport, pickRun, pickStep, runLabel, shownRun, shownStep, stepContent } from './shown'
+import { followedStep, isLongReport, knownPick, pickRun, pickStep, runLabel, shownRun, shownStep, stepContent } from './shown'
 
 const FOLLOW = { run: null, step: null }
 
@@ -103,6 +103,13 @@ describe('picking', () => {
   it('names an ended step also when it is the one shown', () => {
     const between = run(8, 'running', [step(1, 'succeeded', 1), step(2, 'queued', null)])
     expect(pickStep([between], between, between.steps[0])).toEqual({ run: 8, step: 1 })
+  })
+
+  it("leaves out a run or step that isn't there", () => {
+    expect(knownPick(runs, { run: 99, step: 1 })).toEqual(FOLLOW)
+    expect(knownPick([], { run: 99, step: null })).toEqual(FOLLOW)
+    expect(knownPick(runs, { run: 7, step: 1 })).toEqual({ run: 7, step: null })
+    for (const fine of [FOLLOW, { run: 7, step: null }, { run: 7, step: 4 }]) expect(knownPick(runs, fine)).toBe(fine)
   })
 
   it("follows when the step isn't the run's", () => {

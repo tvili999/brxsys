@@ -1,10 +1,13 @@
-import { Button, cx } from '@brxsys/ui-kit'
+import { Banner, Button, cx } from '@brxsys/ui-kit'
 import { Check, LoaderCircle, Square, X } from '@brxsys/ui-kit/icons'
 import { useEffect, useRef } from 'react'
-import type { Run } from '../api'
-import { pickRun, pickStep, runLabel, shownRun, shownStep, type Picked } from './shown'
-import { STEP_LOOKS, StepExtras, StepView } from './StepView'
+import type { Run, RunStep } from '../api'
+import { attemptsOf } from './pipelineRun'
+import { RunPipeline } from './RunPipeline'
+import { knownPick, pickRun, pickStep, runLabel, shownRun, shownStep, type Picked } from './shown'
+import { StepView } from './StepView'
 import { formatMoment } from './times'
+import { useRunPipeline } from './useRunPipeline'
 
 type Props = {
   /** Newest first. */
@@ -15,15 +18,23 @@ type Props = {
   onStop: (run: number) => void
 }
 
-/** The task's automation runs: a card for each, and of the one shown its steps and one step's session. */
+/** The task's automation runs: a card for each, and of the one shown its pipeline and one step's session. */
 export function Execution({ runs, me, picked, onPick, onStop }: Props) {
   // While the user's token is asked for again there's none for a moment: the session stays.
   const known = useRef(me)
   if (me !== null) known.current = me
 
+  // The address names what's shown. Checked after every change, as it's rarely wrong.
+  useEffect(() => {
+    const known = knownPick(runs, picked)
+    if (known !== picked) onPick(known)
+  })
+
   const run = shownRun(runs, picked)
+  const { pipeline, error, retry } = useRunPipeline(run?.id ?? null)
   if (!run) return <p className="muted">Nothing has run for this task yet.</p>
   const step = shownStep(run, picked)
+  const pick = (of: RunStep) => onPick(pickStep(runs, run, of))
   return (
     <>
       <RunCards runs={runs} shown={run} onPick={(next) => onPick(pickRun(runs, next))} />
@@ -38,23 +49,16 @@ export function Execution({ runs, me, picked, onPick, onStop }: Props) {
         )}
       </div>
       {run.reason && (run.status === 'failed' || run.status === 'stopped') && <p className="run-reason">{run.reason}</p>}
-      {run.steps.length > 0 && (
-        <ol className="run-steps" aria-label="Steps">
-          {run.steps.map((of) => (
-            <li key={of.id}>
-              <button type="button" className="run-step" aria-pressed={of.id === step?.id} onClick={() => onPick(pickStep(runs, run, of))}>
-                <span className={cx('step-dot', `bx-tone-${STEP_LOOKS[of.status].tone}`)} aria-hidden />
-                <span className="step-name">
-                  {of.name}
-                  <StepExtras step={of} />
-                </span>
-                <span className="step-status">{STEP_LOOKS[of.status].label}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
+      {pipeline ? (
+        <RunPipeline key={run.id} run={run} pipeline={pipeline} shown={step} onPick={pick} />
+      ) : error ? (
+        <Banner title="The pipeline can’t be shown" actions={<Button size="sm" onClick={retry}>Retry</Button>}>
+          {error}
+        </Banner>
+      ) : (
+        <div className="run-pipeline run-pipeline--loading" aria-busy="true" />
       )}
-      {step && <StepView run={run} step={step} me={known.current} />}
+      {step && <StepView run={run} step={step} attempts={attemptsOf(run, step.node_id)} onPick={pick} me={known.current} />}
     </>
   )
 }

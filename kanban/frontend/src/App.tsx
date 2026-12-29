@@ -374,6 +374,7 @@ export default function App() {
             me={me}
             live={live}
             version={taskVersion}
+            pipelineVersion={pipelineVersion}
             onBack={(boardId) => navigate({ board: boardId, task: null })}
             tab={route.tab ?? 'comments'}
             onTab={(tab) => navigate({ board: route.board, task: route.task, tab }, true)}
@@ -387,6 +388,7 @@ export default function App() {
               if (now.task === task && now.board !== boardId) navigate({ ...now, board: boardId }, true)
             }}
             onDeleted={(boardId) => navigate({ board: boardId, task: null })}
+            onPipeline={(boardId, column) => navigate({ board: boardId, task: null, automations: true, column })}
           />
         ) : board ? (
           <>

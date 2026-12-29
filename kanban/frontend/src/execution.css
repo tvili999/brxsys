@@ -1,4 +1,4 @@
-/* The task's Execution tab: its runs as cards, the shown one's steps, and a step's session. */
+/* The task's Execution tab: its runs as cards, the shown one's pipeline, and a step's session. */
 
 .run-cards {
   display: flex;
@@ -108,57 +108,286 @@
   overflow-wrap: anywhere;
 }
 
-.run-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.run-step {
-  display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 10px;
-  width: 100%;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 10px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-size: var(--bx-text-small);
-  text-align: left;
-  cursor: pointer;
-}
-
-.run-step:hover {
+.run-pipeline {
+  overflow: hidden;
+  border: 1px solid var(--bx-line);
+  border-radius: 16px;
   background: var(--bx-surface-2);
 }
 
-.run-step[aria-pressed='true'] {
-  background: var(--bx-accent-soft);
+.run-pipeline--loading {
+  height: 210px;
 }
 
-.step-dot {
-  width: 8px;
-  height: 8px;
+.run-pipeline-box {
+  width: 100%;
+  min-height: 170px;
+}
+
+.run-pipeline > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px 0;
+  color: var(--bx-text-2);
+  font-size: 12px;
+}
+
+.run-pipeline-note {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--bx-surface);
+  font-weight: 600;
+}
+
+.run-pipeline-note .lucide {
+  width: 12px;
+  height: 12px;
+}
+
+.run-pipeline .react-flow {
+  --xy-background-color: var(--bx-surface-2);
+  --xy-background-pattern-dots-color-default: color-mix(in srgb, var(--bx-text-3) 45%, transparent);
+  --xy-edge-stroke-width-default: 2;
+  --xy-controls-button-background-color-default: var(--bx-surface);
+  --xy-controls-button-background-color-hover-default: var(--bx-surface-3);
+  --xy-controls-button-color-default: var(--bx-text);
+  --xy-controls-button-color-hover-default: var(--bx-text);
+  --xy-controls-button-border-color-default: var(--bx-line);
+  --xy-attribution-background-color-default: transparent;
+  font-family: inherit;
+}
+
+/* One finger scrolls the page (see RunPipeline). */
+.run-pipeline .react-flow__pane {
+  touch-action: pan-x pan-y;
+}
+
+.run-pipeline .react-flow__controls {
+  overflow: hidden;
+  margin: 8px;
+  border-radius: 10px;
+  box-shadow: var(--bx-shadow);
+}
+
+.run-pipeline .react-flow__handle {
+  visibility: hidden;
+  min-width: 0;
+  min-height: 0;
+  width: 1px;
+  height: 1px;
+  border: 0;
+}
+
+.run-link .react-flow__edge-path {
+  opacity: 0.7;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 5;
+}
+
+.run-node {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0 9px;
+  border: 2px solid var(--bx-tone);
+  border-radius: 12px;
+  background: var(--bx-surface);
+  color: var(--bx-text);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: all;
+}
+
+.run-node:hover {
+  box-shadow: var(--bx-shadow);
+}
+
+.run-node[aria-pressed='true'] {
+  border-color: var(--bx-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bx-accent) 22%, transparent);
+}
+
+.run-node:focus-visible {
+  outline: 2px solid var(--bx-accent);
+  outline-offset: 3px;
+}
+
+.run-node--unstarted {
+  border: 1.5px dashed var(--bx-text-3);
+  color: var(--bx-text-2);
+  cursor: default;
+}
+
+.run-node--unstarted:hover {
+  box-shadow: none;
+}
+
+.run-node-name,
+.run-node-state > span,
+.run-mark-caption {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-node-name {
+  font-weight: 700;
+}
+
+.run-node-state {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--bx-tone, var(--bx-text-2));
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.run-node-state .lucide {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+/* On the corner, as the state needs the whole line. */
+.run-node-attempts {
+  position: absolute;
+  top: -10px;
+  right: -8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bx-peach-soft);
+  color: var(--bx-peach);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.run-node-attempts .lucide {
+  width: 10px;
+  height: 10px;
+}
+
+.run-mark,
+.run-join {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  color: var(--bx-text-3);
+}
+
+.run-mark--on {
+  color: var(--bx-tone);
+}
+
+.run-mark .lucide {
+  width: 16px;
+  height: 16px;
+}
+
+.run-join {
+  border: 1.5px dashed currentColor;
   border-radius: 50%;
-  background: var(--bx-tone);
+  background: var(--bx-surface);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
 }
 
-.step-name {
-  overflow-wrap: anywhere;
+.run-join.run-mark--on {
+  border-style: solid;
 }
 
-.step-extra,
-.step-status {
+.run-mark-caption {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  max-width: 84px;
+  color: var(--bx-text-2);
+  font-size: 11px;
+  transform: translateX(-50%);
+}
+
+/* From the top down, the links leave below: beside the mark instead. */
+.run-pipeline--turned .run-mark-caption {
+  top: 50%;
+  left: 100%;
+  max-width: 110px;
+  transform: translateY(-50%);
+}
+
+.attempts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px 12px;
+  font-size: var(--bx-text-small);
+}
+
+.attempts-label {
+  flex: none;
   color: var(--bx-text-2);
 }
 
+.attempts-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.attempt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--bx-surface-2);
+  color: var(--bx-text-2);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.attempt:hover {
+  background: var(--bx-surface-3);
+}
+
+.attempt[aria-selected='true'] {
+  border-color: var(--bx-accent);
+  background: var(--bx-surface);
+  color: var(--bx-text);
+}
+
+.attempt-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--bx-tone);
+}
+
 .step-extra {
+  color: var(--bx-text-2);
   font-weight: 400;
 }
 

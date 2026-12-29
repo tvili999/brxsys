@@ -210,6 +210,13 @@ export type Pipeline = {
   updated_at: string | null
 }
 
+/** The pipeline a run follows: a copy from when it started, which later edits don't change. */
+export type RunPipeline = { nodes: RunPipelineNode[]; edges: PipelineEdge[] }
+export type RunPipelineNode = PipelineNode & {
+  /** Move nodes: what the column was called, as it may be gone. */
+  target_column_name?: string | null
+}
+
 /** A node as saved: `key` names it in the links (a saved node's id, as text, or a new key). */
 export type NodeInput = Omit<PipelineNode, 'id'> & { id: number | null; key: string }
 
@@ -316,6 +323,8 @@ export const api = {
   deleteAttachment: (id: number) => del(`attachments/${id}`),
 
   runs: (taskId: number) => request<Run[]>(`tasks/${taskId}/runs`),
+  /** A run with its pipeline, which the task's list leaves out. */
+  run: (id: number) => request<Run & { pipeline: RunPipeline }>(`runs/${id}`),
   stopRun: (id: number) => post<void>(`runs/${id}/stop`),
   clearFlag: (taskId: number) => del(`tasks/${taskId}/flag`),
 
