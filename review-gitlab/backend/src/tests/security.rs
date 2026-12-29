@@ -22,6 +22,7 @@ async fn answers_only_people() {
         (Method::GET, "/review/v1/review?url=x"),
         (Method::GET, "/review/v1/files?url=x&version=1"),
         (Method::GET, "/review/v1/discussions?url=x"),
+        (Method::POST, "/review/v1/discussions?url=x"),
         (Method::PUT, "/review/v1/discussions/1?url=x"),
         (Method::POST, "/review/v1/discussions/1/comments?url=x"),
         (Method::PUT, "/review/v1/discussions/1/comments/1?url=x"),

@@ -9,7 +9,7 @@ use axum::{
 };
 use brxsys_review_provider_api::{
     COMMENT_PATH, COMMENTS_PATH, Comment, DISCUSSION_PATH, DISCUSSIONS_PATH, Discussion,
-    Discussions, May, Resolve, Text,
+    Discussions, May, NewDiscussion, Resolve, Text,
 };
 use reqwest::Url;
 use serde::Deserialize;
@@ -19,7 +19,7 @@ use crate::{
     AppState, address,
     error::{Body, Path, Query, Refusal},
     gitlab::Failure,
-    positions::Position,
+    positions::{Position, position},
     reviews::{Asked, Commits, Opened, open},
     user::User,
 };
@@ -31,7 +31,7 @@ const MAX_TEXT: usize = 1_000_000;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route(DISCUSSIONS_PATH, get(list))
+        .route(DISCUSSIONS_PATH, get(list).post(start))
         .route(DISCUSSION_PATH, put(resolve))
         .route(COMMENTS_PATH, post(reply))
         .route(COMMENT_PATH, put(edit).delete(delete))
@@ -45,6 +45,47 @@ async fn list(
     let opened = open(user, &state, &asked.url).await?;
     let found = opened.discussions().await;
     found.map(Json).map_err(|failure| opened.refusal(failure))
+}
+
+async fn start(
+    user: User,
+    State(state): State<AppState>,
+    Query(asked): Query<Asked>,
+    Body(new): Body<NewDiscussion>,
+) -> Result<(StatusCode, Json<Discussion>), Refusal> {
+    let key = key(asked.key)?;
+    let mut body = json!({ "body": text(new.body)? });
+    let opened = open(user, &state, &asked.url).await?;
+    let writing = Writing::new(&opened).await?;
+    let gone = |error: &str| Refusal::new(StatusCode::CONFLICT, error);
+    let mut refused = "GitLab doesn’t take this comment.";
+    if let Some(place) = new.place {
+        refused = match place.lines {
+            Some(_) => "GitLab doesn’t take a comment on these lines.",
+            None => "GitLab doesn’t take a comment on this file.",
+        };
+        let read = |failure| opened.refusal(failure);
+        let versions = opened.versions().await.map_err(read)?;
+        let version = versions
+            .iter()
+            .find(|version| version.commits.name() == place.version)
+            .ok_or_else(|| gone("GitLab doesn’t have these changes any more."))?;
+        let files = opened.diffs(version).await.map_err(read)?;
+        let position = files
+            .into_iter()
+            .map(|diff| diff.file())
+            .find(|file| file.old_path == place.old_path && file.new_path == place.new_path)
+            .and_then(|file| position(&place, &version.commits, file.diff.as_deref()));
+        body["position"] = position.ok_or_else(|| gone("These lines aren’t in the changes."))?;
+    }
+    let url = writing.url(&["discussions"]);
+    writing.once(&state, &key)?;
+    let started = writing.post(&state, &key, url, body).await;
+    let started: Thread = started.map_err(|failure| match failure {
+        Failure::Other(400) => gone(refused),
+        failure => writing.refusal(failure),
+    })?;
+    Ok((StatusCode::CREATED, Json(writing.read(started)?)))
 }
 
 async fn resolve(

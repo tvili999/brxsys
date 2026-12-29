@@ -28,6 +28,10 @@ They're read with the user, the merge request and the project, whose `permission
 do. A project that's archived, or a locked merge request for those who aren't members, can only be read.
 GitLab's own notes are left out.
 
+A place in the provider API is a side and a line number. GitLab's `position` needs both numbers of a line
+that didn't change, and a code of them for several lines, so `positions.rs` finds them in the file's diff
+in the version the comment was written on.
+
 **A comment is never written twice.** A call that writes is tried again only when GitLab surely didn't
 carry it out: it couldn't be reached, or it refused it for its rate limit. When the answer is late, lost
 or an error of the server, the viewer is told that it isn't known (`unsure`), and looks. So it is for a
