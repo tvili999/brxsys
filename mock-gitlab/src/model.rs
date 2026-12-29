@@ -5,7 +5,11 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::{diff::File, discussions::Discussion};
+use crate::{
+    diff::File,
+    discussions::Discussion,
+    repository::{DEFAULT_BRANCH, Person, Repository},
+};
 
 pub type Time = DateTime<Utc>;
 
@@ -56,13 +60,16 @@ pub struct Project {
     pub public: bool,
     /// Users with their access level.
     pub members: Vec<(u64, u8)>,
+    pub description: &'static str,
+    pub created_at: Time,
+    pub repository: Repository,
 }
 
 pub struct MergeRequest {
     pub id: u64,
     pub iid: u64,
     pub project: u64,
-    pub title: &'static str,
+    pub title: String,
     pub description: &'static str,
     /// `opened`, `closed` or `merged`.
     pub state: &'static str,
@@ -71,6 +78,7 @@ pub struct MergeRequest {
     pub locked: bool,
     pub author: u64,
     pub source_branch: String,
+    pub merge_commit: Option<String>,
     pub created_at: Time,
     pub updated_at: Time,
     /// Oldest first, and there's always one.
@@ -103,6 +111,13 @@ impl MergeRequest {
     pub fn latest(&self) -> &Version {
         self.versions.last().expect("there's always a version")
     }
+
+    pub fn merge_message(&self, project: &str) -> String {
+        format!(
+            "Merge branch '{}' into '{DEFAULT_BRANCH}'\n\n{}\n\nSee merge request {project}!{}",
+            self.source_branch, self.title, self.iid
+        )
+    }
 }
 
 /// The SHA-1 of a text: file names in line codes, and the made-up commits.
@@ -111,6 +126,22 @@ pub fn sha(text: &str) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+impl User {
+    pub fn person(&self) -> Person {
+        Person {
+            name: self.name.to_owned(),
+            email: format!("{}@example.com", self.username),
+        }
+    }
+}
+
+impl Project {
+    pub fn last_activity_at(&self) -> Time {
+        let newest = self.repository.newest_commit_at();
+        newest.map_or(self.created_at, |at| at.max(self.created_at))
+    }
 }
 
 impl Token {
@@ -133,6 +164,25 @@ impl Gitlab {
             .iter()
             .find(|project| project.id == id)
             .expect("ids come from the data")
+    }
+
+    pub fn repository_mut(&mut self, project: u64) -> &mut Repository {
+        let mut projects = self.projects.iter_mut();
+        let project = projects.find(|it| it.id == project);
+        &mut project.expect("ids come from the data").repository
+    }
+
+    pub fn try_merging(&mut self, at: usize) {
+        let merge_request = &self.merge_requests[at];
+        let author = self.user(merge_request.author).person();
+        let mut projects = self.projects.iter_mut();
+        let project = projects
+            .find(|it| it.id == merge_request.project)
+            .expect("ids come from the data");
+        let message = merge_request.merge_message(project.path);
+        project
+            .repository
+            .add_trial_merge(merge_request, &message, author);
     }
 
     /// The user as they're shown in other things, e.g. a note's author. `url` is the mock's.

@@ -6,11 +6,11 @@ use chrono::Utc;
 use serde::Deserialize;
 
 use crate::{
-    diff::{Content, File, Kind},
+    diff::{Content, File, Kind, between},
     discussions::{self, Discussion},
     error::{ApiError, ApiResult},
-    model::{Gitlab, MergeRequest, Version},
-    sample,
+    model::{DiffRefs, Gitlab, MergeRequest, Version},
+    repository::Signature,
 };
 
 /// What the new version changes. When nothing is asked, it puts a line at the top of a file, so
@@ -39,9 +39,18 @@ pub fn push(gitlab: &mut Gitlab, at: usize, push: &Push) -> ApiResult<u64> {
     let files = next_files(merge_request, push)?;
     let (id, author) = (merge_request.id, merge_request.author);
     let number = merge_request.versions.len() + 1;
+    let changes = between(&merge_request.latest().files, &files);
+    let (project, branch) = (merge_request.project, merge_request.source_branch.clone());
+    let refs = merge_request.latest().refs.clone();
+    let title = format!("Push version {number}");
+    let signature = Signature::by(gitlab.user(author).person(), Utc::now());
+    let head = gitlab
+        .repository_mut(project)
+        .commit_to(&branch, &title, signature, changes);
+    let merge_request = &gitlab.merge_requests[at];
     let version = Version {
         id: id * 100 + number as u64,
-        refs: sample::refs(id, number),
+        refs: DiffRefs { head, ..refs },
         created_at: Utc::now(),
         files,
     };
@@ -80,16 +89,15 @@ pub fn push(gitlab: &mut Gitlab, at: usize, push: &Push) -> ApiResult<u64> {
     }
 
     let commit = &version.refs.head[..8];
-    let title = gitlab.merge_requests[at].title;
     let body = format!(
-        "added 1 commit\n\n<ul><li>{commit} - {}</li></ul>\n\n[Compare with previous version]({link})",
-        title.replace('&', "&amp;").replace('<', "&lt;")
+        "added 1 commit\n\n<ul><li>{commit} - {title}</li></ul>\n\n[Compare with previous version]({link})"
     );
     let note = gitlab.new_note(discussions::Kind::System, author, &body, Utc::now());
     let merge_request = &mut gitlab.merge_requests[at];
     merge_request.discussions.push(Discussion::new(note));
     merge_request.versions.push(version);
     merge_request.updated_at = Utc::now();
+    gitlab.try_merging(at);
     Ok(version_id)
 }
 

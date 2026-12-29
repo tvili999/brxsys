@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    Shared,
+    Mock, Shared,
     diff::{self, Content, File, Kind, Line},
     discussions::discussion_json,
     error::{ApiError, ApiResult},
@@ -66,7 +66,16 @@ async fn other(State(mock): State<Shared>, uri: Uri) -> Response {
         let project = project.replace('/', "%2F");
         return Redirect::to(&format!("{base}/#/mr/{project}/{iid}")).into_response();
     }
+    if leads_to_a_project(&mock, path) {
+        return Redirect::to(&format!("{base}/#/")).into_response();
+    }
     (StatusCode::NOT_FOUND, "The mock GitLab has no such page.\n").into_response()
+}
+
+fn leads_to_a_project(mock: &Mock, path: &str) -> bool {
+    let project = path.split_once("/-/").map_or(path, |(project, _)| project);
+    let gitlab = mock.gitlab();
+    gitlab.projects.iter().any(|it| it.path == project)
 }
 
 async fn state(State(mock): State<Shared>) -> Json<Value> {

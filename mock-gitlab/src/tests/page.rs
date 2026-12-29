@@ -33,6 +33,11 @@ async fn the_addresses_of_the_api_lead_to_it() {
             "/gitlab/-/user_settings/personal_access_tokens?name=x",
             "/gitlab/#/users",
         ),
+        ("/gitlab/example/handbook", "/gitlab/#/"),
+        (
+            "/gitlab/example/platform/web/shop/-/tree/feature-1",
+            "/gitlab/#/",
+        ),
     ] {
         let answer = client.get(path, "").await;
         assert_eq!(

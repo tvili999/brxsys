@@ -199,6 +199,49 @@ impl File {
     }
 }
 
+pub fn between(before: &[File], after: &[File]) -> Vec<File> {
+    let same_file =
+        |a: &File, b: &File| a.old_path == b.old_path && a.old.is_some() == b.old.is_some();
+    let mut changes = Vec::new();
+    for file in after {
+        match before.iter().find(|it| same_file(it, file)) {
+            None => changes.push(file.clone()),
+            Some(earlier) if earlier.new == file.new && earlier.new_path == file.new_path => {}
+            Some(earlier) => changes.push(continued(earlier, file)),
+        }
+    }
+    for file in before {
+        if !after.iter().any(|it| same_file(it, file)) {
+            changes.push(undone(file));
+        }
+    }
+    changes
+}
+
+fn continued(earlier: &File, file: &File) -> File {
+    let next = File::new(&file.new_path, earlier.new.as_deref(), file.new.as_deref());
+    let next = File {
+        generated: file.generated,
+        ..next.content(file.content)
+    };
+    match earlier.new {
+        Some(_) => next.renamed_from(&earlier.new_path),
+        None => next,
+    }
+}
+
+fn undone(file: &File) -> File {
+    let back = File::new(&file.old_path, file.new.as_deref(), file.old.as_deref());
+    let back = File {
+        generated: file.generated,
+        ..back.content(file.content)
+    };
+    match file.new {
+        Some(_) => back.renamed_from(&file.new_path),
+        None => back,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,5 +277,32 @@ mod tests {
         let lines = lines(&numbered(20), &near);
         let hunks = hunks(&lines);
         assert_eq!((hunks.len(), hunks[0].clone()), (1, 1..15));
+    }
+
+    #[test]
+    fn changes_between_two_states_go_on_from_the_first() {
+        let first = [
+            File::new("a", Some("1\n"), Some("2\n")),
+            File::new("b", None, Some("x\n")),
+            File::new("same", None, Some("same\n")),
+            File::new("c", Some("old\n"), None),
+        ];
+        let second = [
+            File::new("moved", Some("1\n"), Some("3\n")).renamed_from("a"),
+            File::new("same", None, Some("same\n")),
+        ];
+        let changes: Vec<_> = between(&first, &second)
+            .into_iter()
+            .map(|file| (file.old_path, file.old, file.new_path, file.new))
+            .collect();
+        let text = |text: &str| Some(text.to_owned());
+        assert_eq!(
+            changes,
+            [
+                ("a".into(), text("2\n"), "moved".into(), text("3\n")),
+                ("b".into(), text("x\n"), "b".into(), None),
+                ("c".into(), None, "c".into(), text("old\n")),
+            ]
+        );
     }
 }

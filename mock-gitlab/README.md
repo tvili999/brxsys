@@ -1,6 +1,7 @@
 # Mock GitLab
 
-A stand-in for GitLab, for developing and testing what talks to its merge request API. Nothing in
+A stand-in for GitLab, for developing and testing what talks to its API for projects, merge requests
+and commits. Nothing in
 this repo is ever tested against a real GitLab. It's not a package and isn't installed anywhere. All
 its data is made up and in memory: a restart brings back the sample data.
 
@@ -50,9 +51,30 @@ A token is taken from the `PRIVATE-TOKEN` header, from `Authorization: Bearer`, 
 
 | Project | Who sees it | Merge requests |
 |---|---|---|
-| `example/platform/web/shop` (101) | anna (maintainer), ben (developer) | `!1` has every kind of change, in two versions, and every kind of discussion. `!2` is empty. `!3` is very large: 320 files, one `too_large` and the last ones `collapsed`, with 130 discussions. `!4` is merged. |
+| `example/platform/web/shop` (101) | anna (maintainer), ben (developer) | `!1` has every kind of change, in two versions, and every kind of discussion. `!2` is empty. `!3` is very large: 320 files, one `too_large` and the last ones `collapsed`, with 130 discussions. `!4` is merged. `!5` has every kind of commit message. `!6` is closed. |
 | `example/platform/api` (102) | ben | `!1` is a draft |
 | `example/handbook` (103) | Everyone, also without a token | `!1` has texts that are easy to show wrong. `!2` is locked: only anna can comment. |
+| `example/platform/monorepo` (104) | anna, ben | 345 of them, opened, closed and merged |
+| `example/platform/empty` (105) | anna (maintainer), ben | None: its repository is empty |
+| `example/notes` (106) | cara | None |
+| `example/libraries/…` (201 to 224) | anna (maintainer), ben | None. They're there for a second page of projects. |
+
+### Commits
+
+Each project has a history that fits its merge requests: their commits are on their source branch, and
+the changes of these together are the merge request's. The default branch is always `main`.
+
+| Where | What |
+|---|---|
+| shop, `main` | Merge commits, one of a branch that's deleted (`search`), a commit whose author isn't its committer, and authors without an account |
+| shop, `feature-5` | Every kind of message: only a title, Markdown, lines wrapped by hand, trailers, HTML, none at all, one without a title, and a very long one. By three people, on several days. |
+| shop, `feature-5-examples` | Starts from `feature-5` and not from `main` |
+| shop, `clock-that-is-behind` | A commit that's older than its parent, so with `all=true` only `order=topo` has them the right way round |
+| shop, `v0.1.0` and `v1.0.0` | Tags without and with a message of their own |
+| monorepo | Over 1,000 commits on `main`, and over 100 branches |
+
+Every open merge request that changes something also has a trial merge into `main`, as GitLab makes
+them. **These commits are on no branch and no tag**, and only `all=true` lists them.
 
 ## The API
 
@@ -63,8 +85,15 @@ exists, and the rest is a 404.
 |---|---|
 | `GET /version`, `GET /user` | |
 | `GET /personal_access_tokens/self` | The token of the request: its scopes and when it expires |
+| `GET /projects` | In pages, only what the user may see. `membership`, `search` (in the name and the description), `simple`, `sort`, and `order_by` with `created_at`, `id`, `name`, `path`, `updated_at` or `last_activity_at`. Without a token always `simple`. |
 | `GET /projects/:id` | With the user's `permissions` |
+| `GET /projects/:id/repository/branches`, `GET …/tags` | In pages |
+| `GET /projects/:id/repository/commits` | In pages. `ref_name` (a branch, a tag or a commit), `all`, and `order=topo`, where no parent comes before its child. |
+| `GET …/repository/commits/:sha` | Also by the name of a branch or a tag. With `stats`. |
+| `GET …/repository/commits/:sha/diff` | In pages, with `unidiff`. A merge commit is compared with its first parent. |
+| `GET /projects/:id/merge_requests` | In pages. `state`, `search` (in the title and the description), `source_branch`, `sort`, and `order_by` with `created_at`, `updated_at` or `title`. |
 | `GET /projects/:id/merge_requests/:iid` | |
+| `GET …/merge_requests/:iid/commits` | In pages, the newest first |
 | `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |
 | `GET …/diffs` | In pages, with `unidiff` |
 | `GET …/discussions`, `GET …/discussions/:id` | In pages |
@@ -73,6 +102,16 @@ exists, and the rest is a 404.
 | `PUT …/discussions/:id` | `resolved`, by a developer or who opened the merge request |
 | `PUT …/discussions/:id/notes/:note_id` | `body` of one's own note, or `resolved` |
 | `DELETE …/discussions/:id/notes/:note_id` | One's own note. Maintainers can change everyone's. |
+
+What a client may not expect, and GitLab does too:
+
+- A list of commits has no `X-Total` and no `X-Total-Pages`, and its `Link` has no `last`. When its
+  last page is full, there's an empty one after it.
+- The commits of a merge request and of its versions have empty `parent_ids`, and no commit in a list
+  has `stats`.
+- A merge request in a list lacks some fields that it has by itself, such as `diff_refs`.
+- A commit without a message has the title `No commit message`.
+- `generated_file` is always `null` in the diff of a commit.
 
 Parameters can be JSON, a form (also multipart) or in the address, e.g. `position[new_line]=3`.
 
@@ -119,7 +158,9 @@ Under `/mock`, without a token. The bodies are JSON.
 | `GET /mock/requests`, `DELETE /mock/requests` | The newest 500 requests to the API: whose token they came with (never the token itself), their body and their answer |
 | `GET /mock/failures`, `POST /mock/failures` | The failures that are on, and switching one on |
 | `DELETE /mock/failures/:id`, `DELETE /mock/failures` | Switching one or all of them off |
-| `POST /mock/projects/:id/merge_requests/:iid/push` | A new version |
+| `POST /mock/projects/:id/merge_requests/:iid/push` | A new version, with its commit |
+
+A push makes a new commit on the source branch, which everything that shows commits has right away.
 
 Without anything in its body (`{}`), a push puts a line at the top of the first file. Its comments
 move along with their lines. A comment whose line changes is outdated: it stays at the version it was

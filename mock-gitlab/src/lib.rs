@@ -6,6 +6,7 @@
 
 mod api;
 mod auth;
+mod commits;
 mod control;
 mod diff;
 mod discussions;
@@ -17,7 +18,10 @@ mod page;
 mod paging;
 mod params;
 mod positions;
+mod projects;
 mod push;
+mod refs;
+mod repository;
 mod sample;
 #[cfg(test)]
 mod tests;

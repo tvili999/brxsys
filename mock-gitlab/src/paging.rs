@@ -63,25 +63,32 @@ impl Paging {
     /// Answers with the asked page of `all`.
     pub fn answer<T>(&self, all: &[T], json: impl Fn(&T) -> Value) -> Response {
         let pages = all.len().div_ceil(self.per_page).max(1);
-        let from = (self.page - 1).saturating_mul(self.per_page);
-        let items: Vec<Value> = all
-            .iter()
-            .skip(from)
-            .take(self.per_page)
-            .map(json)
-            .collect();
-        (self.headers(all.len(), pages), Json(items)).into_response()
+        let next = (self.page < pages).then(|| self.page + 1);
+        let headers = self.headers(next, Some((all.len(), pages)));
+        (headers, Json(self.items(all, json))).into_response()
     }
 
-    fn headers(&self, total: usize, pages: usize) -> HeaderMap {
+    pub fn answer_without_total<T>(&self, all: &[T], json: impl Fn(&T) -> Value) -> Response {
+        let items = self.items(all, json);
+        let full = items.len() == self.per_page;
+        let next = full.then(|| self.page + 1);
+        (self.headers(next, None), Json(items)).into_response()
+    }
+
+    fn items<T>(&self, all: &[T], json: impl Fn(&T) -> Value) -> Vec<Value> {
+        let from = (self.page - 1).saturating_mul(self.per_page);
+        let items = all.iter().skip(from).take(self.per_page);
+        items.map(json).collect()
+    }
+
+    fn headers(&self, next: Option<usize>, total: Option<(usize, usize)>) -> HeaderMap {
         let prev = (self.page > 1).then(|| self.page - 1);
-        let next = (self.page < pages).then(|| self.page + 1);
         let or_empty = |page: Option<usize>| page.map_or(String::new(), |page| page.to_string());
         let links: Vec<String> = [
             ("prev", prev),
             ("next", next),
             ("first", Some(1)),
-            ("last", Some(pages)),
+            ("last", total.map(|(_, pages)| pages)),
         ]
         .into_iter()
         .filter_map(|(rel, page)| Some(format!("<{}>; rel=\"{rel}\"", self.link(page?))))
@@ -92,10 +99,14 @@ impl Paging {
             ("x-per-page", self.per_page.to_string()),
             ("x-prev-page", or_empty(prev)),
             ("x-next-page", or_empty(next)),
-            ("x-total", total.to_string()),
-            ("x-total-pages", pages.to_string()),
         ]
         .into_iter()
+        .chain(total.into_iter().flat_map(|(items, pages)| {
+            [
+                ("x-total", items.to_string()),
+                ("x-total-pages", pages.to_string()),
+            ]
+        }))
         .filter_map(|(name, value)| {
             let name = axum::http::HeaderName::from_static(name);
             Some((name, HeaderValue::from_str(&value).ok()?))
