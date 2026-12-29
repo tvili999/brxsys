@@ -13,7 +13,8 @@ const LANE_NAMES: Record<Lane, string> = {
 
 /** How far outside of what's shown bars are drawn, in px: they're there when it's scrolled. */
 const MARGIN = 400
-/** An action takes no time: how wide it's drawn, when the next one leaves it the room. */
+/** An action takes little time or none: how wide it's drawn at least, when the next one leaves it the
+ * room. */
 const ACTION_PX = 56
 const MIN_BAR_PX = 5
 /** A narrower bar has no room for its name. */
@@ -107,7 +108,7 @@ export function Timeline({
       const x = xOf(axis, bar.from)
       let width = Math.max(MIN_BAR_PX, xOf(axis, endOf(bar, now)) - x)
       if (bar.lane === 'actions') {
-        width = Math.max(MIN_BAR_PX, Math.min(ACTION_PX, nextAction - x - 2))
+        width = Math.max(MIN_BAR_PX, Math.min(Math.max(ACTION_PX, width), nextAction - x - 2))
         nextAction = x
       }
       if (x + width < left || x > right) continue

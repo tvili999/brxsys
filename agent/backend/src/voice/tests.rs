@@ -44,7 +44,7 @@ async fn stored(agent: &Agent, id: i64) -> Vec<Event> {
 /// The events once no call runs.
 async fn settled(agent: &Agent, id: i64) -> Vec<Event> {
     for _ in 0..1000 {
-        if agent.state.runs.voices.of(id).calls.lock().await.is_empty() {
+        if agent.state.runs.voices.of(id).running.lock().await.calls.is_empty() {
             return stored(agent, id).await;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -56,11 +56,11 @@ async fn settled(agent: &Agent, id: i64) -> Vec<Event> {
 async fn writing(agent: &Agent, id: i64) {
     for _ in 0..1000 {
         let voice = agent.state.runs.voices.of(id);
-        let calls = voice.calls.lock().await;
-        if calls.len() == 2 && calls.iter().all(|call| !call.text.is_empty()) {
+        let running = voice.running.lock().await;
+        if running.calls.len() == 2 && running.calls.iter().all(|call| !call.text.is_empty()) {
             return;
         }
-        drop(calls);
+        drop(running);
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("the voice calls of session {id} wrote nothing");
@@ -176,7 +176,7 @@ async fn new_speech_cancels_and_loses_nothing() {
     writing(&agent, id).await;
     // Asked twice, they go on.
     end_turn(&agent, id).await;
-    assert_eq!(agent.state.runs.voices.of(id).calls.lock().await.len(), 2);
+    assert_eq!(agent.state.runs.voices.of(id).running.lock().await.calls.len(), 2);
 
     let (code, _) = post(&agent, id, "cancel", None).await;
     assert_eq!(code, StatusCode::NO_CONTENT);
@@ -207,7 +207,7 @@ async fn keeps_a_phrase_once() {
     end_turn(&agent, id).await;
     writing(&agent, id).await;
     assert_eq!(post(&agent, id, "heard", Some(body.clone())).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(agent.state.runs.voices.of(id).calls.lock().await.len(), 2);
+    assert_eq!(agent.state.runs.voices.of(id).running.lock().await.calls.len(), 2);
     let events = stored(&agent, id).await;
     let heard: Vec<_> = events.iter().filter(|e| e.kind == "heard").map(Event::text).collect();
     assert_eq!(heard, ["hang"]);
@@ -293,7 +293,7 @@ async fn an_edit_is_kept() {
     let edited = json!({ "text": "Mine", "base": events.last().unwrap().id });
     assert_eq!(post(&agent, id, "draft", Some(edited)).await.0, StatusCode::NO_CONTENT);
     let voice = agent.state.runs.voices.of(id);
-    let running: Vec<_> = voice.calls.lock().await.iter().map(|call| call.purpose).collect();
+    let running: Vec<_> = voice.running.lock().await.calls.iter().map(|call| call.purpose).collect();
     assert_eq!(running, [Purpose::Reply]);
     assert_eq!(draft(&agent, id).await, "Mine");
 }
@@ -552,6 +552,7 @@ async fn refuses_others_and_bad_calls() {
         ("POST", "heard", Some(phrase)),
         ("POST", "cancel", None),
         ("POST", "turn", None),
+        ("POST", "actions/1/cancel", Some(json!({ "by": "user" }))),
         ("PUT", "draft", Some(json!({ "text": "x" }))),
         ("POST", "send", choice()),
     ] {
@@ -590,4 +591,223 @@ async fn refuses_others_and_bad_calls() {
     let bad = json!({ "language": "xx" });
     let (code, _) = agent.call("PATCH", "/voice/preferences", Some(1), Some(bad)).await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
+}
+
+/// The events once no action goes on and no call runs.
+async fn acted(agent: &Agent, id: i64) -> Vec<Event> {
+    for _ in 0..1000 {
+        let voice = agent.state.runs.voices.of(id);
+        let running = voice.running.lock().await;
+        if running.calls.is_empty() && running.action.is_none() {
+            drop(running);
+            return stored(agent, id).await;
+        }
+        drop(running);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the action of session {id} didn't end");
+}
+
+/// Waits until the draft is counted down; the action's id.
+async fn counting(agent: &Agent, id: i64) -> i64 {
+    for _ in 0..1000 {
+        if let Some(last) = stored(agent, id).await.last()
+            && last.kind == "action_counting"
+        {
+            return last.data.0["action"].as_i64().unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("nothing is counted down in session {id}");
+}
+
+/// The last event's kind and data.
+fn end(events: &[Event]) -> (&str, &Value) {
+    let last = events.last().unwrap();
+    (&last.kind, &last.data.0)
+}
+
+/// A page that follows the conversation: without one nothing is sent by itself.
+fn watch(agent: &Agent, id: i64) -> broadcast::Receiver<Live> {
+    agent.state.runs.voices.of(id).live.subscribe()
+}
+
+/// Told to, the model sends the draft: with what was said in the same breath, after a countdown,
+/// once, with the model of the page.
+#[tokio::test]
+async fn sends_when_told() {
+    let agent = Agent::new().await;
+    let id = session(&agent, NEW_TITLE).await;
+    let _pages = (watch(&agent, id), watch(&agent, id));
+    say(&agent, id, "say one").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    say(&agent, id, "slowly tag it, then send it").await;
+    let model = json!({ "provider": "fake", "model": "fake-2", "effort": null });
+    assert_eq!(post(&agent, id, "turn", Some(model)).await.0, StatusCode::NO_CONTENT);
+    // From two tabs.
+    end_turn(&agent, id).await;
+    let events = acted(&agent, id).await;
+    let kinds = kinds(&events);
+    let at = |kind| kinds.iter().rposition(|found| *found == kind).unwrap();
+    assert_eq!(kinds.iter().filter(|kind| **kind == "action_started").count(), 1);
+    assert!(at("action_started") < at("call_finished"), "the draft took longer: {kinds:?}");
+    assert_eq!(kinds[at("call_finished")..], ["call_finished", "action_counting", "sent"]);
+    let (_, sent) = end(&events);
+    assert_eq!(sent["text"], "Do: say one, slowly tag it, then send it");
+    assert_eq!(sent["action"], events[at("action_started")].id);
+
+    agent.ended(id).await;
+    tokio::time::sleep(COUNTDOWN).await;
+    let messages = agent.messages(id).await;
+    assert_eq!(messages.iter().filter(|message| message["role"] == "user").count(), 1);
+    let model = sessions::model_of(&agent.db, User(1), id).await.unwrap().model;
+    assert_eq!(model.as_deref(), Some("fake-2"));
+    assert_eq!(draft(&agent, id).await, "");
+}
+
+/// Cancel, talking on, editing the draft and leaving the page each stop it, and the draft stays.
+#[tokio::test]
+async fn sending_can_be_stopped() {
+    let agent = Agent::new().await;
+    for by in ["user", "speech", "phrase", "edit", "typing", "left", "gone"] {
+        let id = session(&agent, by).await;
+        let page = watch(&agent, id);
+        say(&agent, id, "say one, then send it").await;
+        end_turn(&agent, id).await;
+        let action = counting(&agent, id).await;
+        let cancel = format!("actions/{action}/cancel");
+        let wrong = format!("actions/{}/cancel", action + 1);
+        let wanted = match by {
+            "user" | "left" => {
+                let body = Some(json!({ "by": by }));
+                assert_eq!(post(&agent, id, &wrong, body.clone()).await.0, StatusCode::NO_CONTENT);
+                assert_eq!(kinds(&stored(&agent, id).await).last(), Some(&"action_counting"));
+                assert_eq!(post(&agent, id, &cancel, body).await.0, StatusCode::NO_CONTENT);
+                by
+            }
+            "speech" => {
+                post(&agent, id, "cancel", None).await;
+                by
+            }
+            "typing" => {
+                post(&agent, id, "cancel", Some(json!({ "by": "edit" }))).await;
+                "edit"
+            }
+            "phrase" => {
+                say(&agent, id, "say wait").await;
+                "speech"
+            }
+            "edit" => {
+                post(&agent, id, "draft", Some(json!({ "text": "Mine", "base": null }))).await;
+                by
+            }
+            _ => {
+                drop(page);
+                "left"
+            }
+        };
+        let events = acted(&agent, id).await;
+        let cancelled = events.iter().find(|event| event.kind == "action_cancelled").unwrap();
+        assert_eq!(cancelled.data.0, json!({ "action": action, "by": wanted }));
+        tokio::time::sleep(COUNTDOWN * 2).await;
+        assert!(!kinds(&stored(&agent, id).await).contains(&"sent"), "{by}");
+        assert!(agent.messages(id).await.is_empty(), "{by}");
+        let kept = if by == "edit" { "Mine" } else { "Do: say one, then send it" };
+        assert_eq!(draft(&agent, id).await, kept);
+    }
+}
+
+/// The model knows that what it asked for came to nothing.
+#[tokio::test]
+async fn the_model_learns_that_it_was_stopped() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let _page = watch(&agent, id);
+    say(&agent, id, "send it").await;
+    end_turn(&agent, id).await;
+    counting(&agent, id).await;
+    say(&agent, id, "say wait").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    let reply = request(&agent, id, Purpose::Reply).await;
+    assert_eq!(reply.tools.len(), 1);
+    let [_, asked, answered] = &reply.messages[..] else {
+        panic!("{:?}", reply.messages);
+    };
+    let [ContentBlock::ToolUse { id: call, .. }] = &asked.content[..] else {
+        panic!("{asked:?}");
+    };
+    let [ContentBlock::ToolResult { tool_use_id, content, .. }, ContentBlock::Text { text }] =
+        &answered.content[..]
+    else {
+        panic!("{answered:?}");
+    };
+    assert_eq!((call, text.as_str()), (tool_use_id, "say wait"));
+    assert!(matches!(&content[0], ContentBlock::Text { text } if text.contains("stopped it")));
+    let drafting = request(&agent, id, Purpose::Draft).await;
+    assert!(drafting.tools.is_empty());
+    assert!(!drafting.messages[0].text().contains("Assistant"), "it said nothing");
+
+    // Cut off before the call, its result goes too.
+    say(&agent, id, &"y".repeat(MAX_CONVERSATION)).await;
+    let conversation = Conversation::load(&agent.db, id).await.unwrap();
+    let messages = conversation.reply_prompt("").messages;
+    assert_eq!((messages.len(), messages[0].content.len()), (1, 1));
+}
+
+/// Without a draft that has all that was said, nothing is sent.
+#[tokio::test]
+async fn sends_nothing_without_the_draft() {
+    let agent = Agent::new().await;
+    for (phrase, error) in [
+        ("fail, then send it", "what you said last couldn't be written into the draft"),
+        ("nothing, send it", "there's no draft to send"),
+    ] {
+        let id = session(&agent, "voice").await;
+        let _page = watch(&agent, id);
+        say(&agent, id, phrase).await;
+        end_turn(&agent, id).await;
+        let events = acted(&agent, id).await;
+        let failed = events.iter().find(|event| event.kind == "action_failed").unwrap();
+        assert_eq!(failed.data.0["error"], error);
+        assert_eq!(draft(&agent, id).await, "");
+        assert!(agent.messages(id).await.is_empty());
+    }
+
+    // Edited after it was said, but before the model answered.
+    let id = session(&agent, "voice").await;
+    let _page = watch(&agent, id);
+    say(&agent, id, "send it").await;
+    post(&agent, id, "draft", Some(json!({ "text": "Mine", "base": null }))).await;
+    end_turn(&agent, id).await;
+    let events = acted(&agent, id).await;
+    let stopped = events.iter().find(|event| event.kind == "action_cancelled").unwrap();
+    assert_eq!(stopped.data.0["by"], "edit");
+    assert!(!kinds(&events).contains(&"action_counting"));
+}
+
+/// The Send button during the countdown sends once, and an action a restart cut off is over.
+#[tokio::test]
+async fn an_action_ends_once() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let _page = watch(&agent, id);
+    say(&agent, id, "send it").await;
+    end_turn(&agent, id).await;
+    let action = counting(&agent, id).await;
+    assert_eq!(post(&agent, id, "send", choice()).await.0, StatusCode::OK);
+    tokio::time::sleep(COUNTDOWN * 2).await;
+    let events = stored(&agent, id).await;
+    assert_eq!((end(&events).0, &end(&events).1["action"]), ("sent", &json!(action)));
+    assert_eq!(kinds(&events).iter().filter(|kind| **kind == "sent").count(), 1);
+    mark_cut_off(&agent.db).await.unwrap();
+    assert_eq!(stored(&agent, id).await.len(), events.len());
+
+    say(&agent, id, "send it").await;
+    end_turn(&agent, id).await;
+    let action = counting(&agent, id).await;
+    mark_cut_off(&agent.db).await.unwrap();
+    let events = stored(&agent, id).await;
+    assert_eq!(end(&events), ("action_cancelled", &json!({ "action": action, "by": "restart" })));
 }

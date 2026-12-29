@@ -67,6 +67,32 @@ describe('entries', () => {
     })
   })
 
+  it('follows an action to its end, in one entry', () => {
+    const events: VoiceEvent[] = [
+      started(1, 0),
+      { id: 2, at: at(1_000), kind: 'action_started', call: 1, name: 'send_draft', through: 1 },
+    ]
+    expect(entriesOf(events)[1]).toMatchObject({ status: 'running', timing: 'send_draft', text: 'Waits for the draft', bars: [{ to: null }] })
+    events.push({ id: 3, at: at(1_500), kind: 'action_counting', action: 2, ms: 3_000 })
+    expect(entriesOf(events)[1]).toMatchObject({ status: 'running', text: 'Sends in 3.0 s, unless it’s cancelled' })
+    const ended = (event: VoiceEvent) => entriesOf([...events, event])
+    const sent = ended({ id: 4, at: at(4_500), kind: 'sent', text: 'a', through: 1, action: 2 })
+    expect(sent.map(({ kind, status }) => [kind, status])).toEqual([['reply', 'running'], ['action', 'done'], ['send', 'done']])
+    expect(sent[1].bars).toEqual([
+      { lane: 'actions', look: 'action', from: T + 1_000, to: T + 4_500, waiting: { from: T + 1_000, to: T + 1_500 } },
+    ])
+    expect(ended({ id: 4, at: at(2_000), kind: 'action_cancelled', action: 2, by: 'speech' })[1]).toMatchObject({
+      status: 'cancelled',
+      text: 'Cancelled, as the user talked on',
+    })
+    expect(ended({ id: 4, at: at(2_000), kind: 'action_failed', action: 2, error: 'full' })[1]).toMatchObject({
+      status: 'failed',
+      text: 'Nothing sent: full',
+    })
+    const restarted = ended({ id: 4, at: at(9_000_000), kind: 'action_cancelled', action: 2, by: 'restart' })
+    expect(restarted[1].bars[0].to).toBe(T + 1_500)
+  })
+
   it('doesn’t take a call that a restart cut off for a long one', () => {
     const [entry] = entriesOf([started(1, 0), first(2, 900, 1), failed(3, 3_600_000, 1)])
     expect(entry).toMatchObject({ status: 'failed', timing: 'first text after 0.9 s', text: 'overloaded' })

@@ -291,6 +291,9 @@ export type Settings = {
 /** What a call of the voice model is for: answering the user, or rewriting the draft. */
 export type VoicePurpose = 'reply' | 'draft'
 
+/** What stopped the voice model's action. */
+export type VoiceStop = 'user' | 'speech' | 'edit' | 'left' | 'restart'
+
 /** Something that happened in a session's voice conversation (see `voice.rs`), with its place in the
  * order and its time. */
 export type VoiceEvent = { id: number; at: string } & (
@@ -311,14 +314,22 @@ export type VoiceEvent = { id: number; at: string } & (
       call: number
       purpose: VoicePurpose
       text: string
+      /** The tool it called. */
+      tool?: 'send_draft'
       served_by: ServedBy
       usage: Usage | null
     }
   | { kind: 'call_cancelled'; call: number; purpose: VoicePurpose; text: string }
   | { kind: 'call_failed'; call: number; purpose: VoicePurpose; text: string; error: string }
+  /** The call asked to send the draft; `action` is this event in those that follow. It waits for the
+   * draft, then counts down, and ends cancelled, failed or sent. */
+  | { kind: 'action_started'; call: number; name: 'send_draft'; through: number }
+  | { kind: 'action_counting'; action: number; ms: number }
+  | { kind: 'action_cancelled'; action: number; by: VoiceStop }
+  | { kind: 'action_failed'; action: number; error: string }
   /** The draft, as the user or a send left it, and the last phrase that's in it. */
   | { kind: 'edited'; text: string; through: number }
-  | { kind: 'sent'; text: string; through: number }
+  | { kind: 'sent'; text: string; through: number; action?: number }
 )
 
 /** How a phrase was heard, for the debug view. Its times are in ms back from when the phrase's final
@@ -339,6 +350,7 @@ export type VoiceRequest = {
   effort?: Effort | null
   system?: string | null
   messages: { role: 'user' | 'assistant'; content: ContentBlock[] }[]
+  tools?: { name: string; description: string }[]
 }
 
 /** What the stream of a voice conversation sends: its events, and between them the text the calls
@@ -613,10 +625,16 @@ export const api = {
     /** A phrase the user said; sent again with the same key, it's kept once. */
     heard: (sessionId: number, phrase: { key: string; text: string; language: string; timing: VoiceTiming }) =>
       sendKept(`sessions/${sessionId}/voice/heard`, 'POST', phrase),
-    /** The user goes on speaking: cancels the calls that run. */
-    cancel: (sessionId: number) => request<void>(`sessions/${sessionId}/voice/cancel`, { method: 'POST' }),
-    /** The user's turn is over: starts the calls there's something to do for. */
-    turn: (sessionId: number) => request<void>(`sessions/${sessionId}/voice/turn`, { method: 'POST' }),
+    /** The user goes on speaking, or typing in the draft: cancels the calls that run, and the action. */
+    cancel: (sessionId: number, by: 'speech' | 'edit') =>
+      request<void>(`sessions/${sessionId}/voice/cancel`, { method: 'POST', json: { by } }),
+    /** Stops an action alone. */
+    cancelAction: (sessionId: number, action: number, by: 'user' | 'left') =>
+      sendKept(`sessions/${sessionId}/voice/actions/${action}/cancel`, 'POST', { by }),
+    /** The user's turn is over: starts the calls there's something to do for. The draft is sent with
+     * the model, if they said to. */
+    turn: (sessionId: number, model: ModelChoice) =>
+      request<void>(`sessions/${sessionId}/voice/turn`, { method: 'POST', json: model }),
     /** The draft as the user edited it; `base` is the event that set the one they edited. */
     saveDraft: (sessionId: number, text: string, base: number | null) =>
       sendKept(`sessions/${sessionId}/voice/draft`, 'PUT', { text, base }),
