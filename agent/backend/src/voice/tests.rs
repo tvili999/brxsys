@@ -10,6 +10,8 @@ use tower::ServiceExt;
 
 use super::*;
 
+mod branch;
+
 use crate::automations::tests::Agent;
 
 /// A session of user 1's on the fake provider, that nothing was said in.
