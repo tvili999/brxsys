@@ -95,7 +95,7 @@ async fn lists_the_search_which_needs_no_approval() {
     assert!(tools[0].get("requires_approval").is_none());
     assert_eq!(tools[0]["input_schema"]["required"], json!(["query"]));
     let description = tools[0]["description"].as_str().unwrap();
-    assert!(description.contains("wiki/reading") && description.contains("wiki/writing"));
+    assert!(description.contains("wiki/using") && description.contains("wiki/writing"));
 
     // Not to someone who didn't come through the system.
     let (status, _) = wiki.send(&[], Method::GET, "/ai/v1/tools", Value::Null).await;

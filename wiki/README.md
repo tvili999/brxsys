@@ -102,8 +102,14 @@ Ctrl/Cmd+K, or the box over the tree, searches all pages by words and by meaning
 - **The tool** `search` (`wiki_search` in a session, `backend/src/tools.rs`) gives the search's best passages
   as text: each with its page, heading, place in the tree and link, and in full. It gives 5 by default and at
   most 20, and needs no approval.
-- **Two skills** (`backend/src/skills/`): `reading` for finding and linking pages, and `writing` for where
-  things go and how to change pages safely. Both also tell about comments. A test runs their examples, the `http` blocks.
+- **Three skills** (`backend/src/skills/`). The first two are pinned: every session sees their descriptions, so those
+  carry the message. A test runs the skills' examples, the `http` blocks.
+  - `using`: how things should be done. Sessions look for the rules before a choice and check their result against
+    them. It also tells how to search, open and link pages, and about comments. The guides are listed on a top-level page
+    called *Guides*. Sessions write new rules as pages titled `[Draft] …`, which the user accepts or rejects.
+  - `memory`: what sessions need to remember. They note it by themselves under a top-level page called *Memory*,
+    or on the topic's own page if it has one.
+  - `writing`: where things go and how to change pages safely.
 - Sessions change pages through the HTTP API with the agent's `brx_request`, as their user. Each change is
   in the page's history with its session.
 
