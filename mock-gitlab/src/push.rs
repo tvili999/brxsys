@@ -6,7 +6,7 @@ use chrono::Utc;
 use serde::Deserialize;
 
 use crate::{
-    diff::{Content, File, Kind},
+    diff::{Content, File, Kind, between},
     discussions::{self, Discussion},
     error::{ApiError, ApiResult},
     model::{DiffRefs, Gitlab, MergeRequest, Version},
@@ -39,13 +39,14 @@ pub fn push(gitlab: &mut Gitlab, at: usize, push: &Push) -> ApiResult<u64> {
     let files = next_files(merge_request, push)?;
     let (id, author) = (merge_request.id, merge_request.author);
     let number = merge_request.versions.len() + 1;
+    let changes = between(&merge_request.latest().files, &files);
     let (project, branch) = (merge_request.project, merge_request.source_branch.clone());
     let refs = merge_request.latest().refs.clone();
     let title = format!("Push version {number}");
     let signature = Signature::by(gitlab.user(author).person(), Utc::now());
     let head = gitlab
         .repository_mut(project)
-        .commit_to(&branch, &title, signature);
+        .commit_to(&branch, &title, signature, changes);
     let merge_request = &gitlab.merge_requests[at];
     let version = Version {
         id: id * 100 + number as u64,

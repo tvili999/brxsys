@@ -1,9 +1,75 @@
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    response::Response,
+    routing::get,
+};
 use serde_json::{Value, json};
 
 use crate::{
+    Shared,
+    auth::Caller,
+    diff::Kind,
+    error::{ApiError, ApiResult},
     model::{Project, time},
+    paging::Paging,
+    params::Params,
+    projects::visible_project,
     repository::Commit,
+    versions::{DiffForm, file_json},
 };
+
+const COMMITS: &str = "/projects/{project}/repository/commits";
+
+pub fn router() -> Router<Shared> {
+    Router::new()
+        .route(&format!("{COMMITS}/{{commit}}"), get(commit))
+        .route(&format!("{COMMITS}/{{commit}}/diff"), get(diff))
+}
+
+async fn commit(
+    State(mock): State<Shared>,
+    caller: Caller,
+    Path((project, name)): Path<(String, String)>,
+    params: Params,
+) -> ApiResult<Json<Value>> {
+    let user = caller.reader()?;
+    let with_stats = params.flag("stats")?.unwrap_or(true);
+    let gitlab = mock.gitlab();
+    let project = visible_project(&gitlab, user, &project)?;
+    let commit = find_commit(project, &name)?;
+    let mut body = commit_json(commit, project, &mock.url.base);
+    if with_stats {
+        body["stats"] = stats_json(commit);
+    }
+    body["status"] = Value::Null;
+    body["project_id"] = project.id.into();
+    body["last_pipeline"] = Value::Null;
+    Ok(Json(body))
+}
+
+async fn diff(
+    State(mock): State<Shared>,
+    caller: Caller,
+    Path((project, name)): Path<(String, String)>,
+    Query(form): Query<DiffForm>,
+    paging: Paging,
+) -> ApiResult<Response> {
+    let user = caller.reader()?;
+    let gitlab = mock.gitlab();
+    let project = visible_project(&gitlab, user, &project)?;
+    let commit = find_commit(project, &name)?;
+    Ok(paging.answer(&commit.changes_to_first_parent, |file| {
+        let mut body = file_json(file, form.headers());
+        body["generated_file"] = Value::Null;
+        body
+    }))
+}
+
+fn find_commit<'a>(project: &'a Project, name: &str) -> ApiResult<&'a Commit> {
+    let commit = project.repository.find(name);
+    commit.ok_or_else(|| ApiError::not_found("Commit"))
+}
 
 fn commit_json(commit: &Commit, project: &Project, url: &str) -> Value {
     let signature = &commit.signature;
@@ -37,4 +103,18 @@ fn title(message: &str) -> &str {
         return "No commit message";
     }
     message.split(['\r', '\n']).next().unwrap_or_default()
+}
+
+fn stats_json(commit: &Commit) -> Value {
+    let count = |kind| {
+        let files = commit.changes_to_first_parent.iter();
+        let lines = files.flat_map(|file| &file.lines);
+        lines.filter(|line| line.kind == kind).count()
+    };
+    let (additions, deletions) = (count(Kind::Added), count(Kind::Removed));
+    json!({
+        "additions": additions,
+        "deletions": deletions,
+        "total": additions + deletions,
+    })
 }

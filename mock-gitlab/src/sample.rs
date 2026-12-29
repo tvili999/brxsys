@@ -6,7 +6,7 @@ mod files;
 use chrono::{Duration, Utc};
 
 use crate::{
-    diff::File,
+    diff::{File, between},
     model::{
         DEVELOPER, DiffRefs, Gitlab, MAINTAINER, MergeRequest, Project, Time, Token, User, Version,
     },
@@ -99,21 +99,24 @@ fn commit_versions(gitlab: &mut Gitlab, merge_request: usize) {
 
     if repository.is_empty() {
         let signature = Signature::by(author.clone(), days_ago(60));
-        repository.commit_to(DEFAULT_BRANCH, "Initial commit", signature);
+        repository.commit_to(DEFAULT_BRANCH, "Initial commit", signature, vec![]);
     }
     let base = repository.branches[DEFAULT_BRANCH].clone();
     let branch = &merge_request.source_branch;
     repository.branches.insert(branch.clone(), base.clone());
+    let mut before: &[File] = &[];
     for version in &mut merge_request.versions {
-        if !version.files.is_empty() {
+        let changes = between(before, &version.files);
+        if !changes.is_empty() {
             let signature = Signature::by(author.clone(), version.created_at);
-            repository.commit_to(branch, merge_request.title, signature);
+            repository.commit_to(branch, merge_request.title, signature, changes);
         }
         version.refs = DiffRefs {
             base: base.clone(),
             start: base.clone(),
             head: repository.branches[branch].clone(),
         };
+        before = &version.files;
     }
 }
 

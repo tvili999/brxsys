@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::{
     Shared,
     auth::Caller,
-    discussions,
+    commits, discussions,
     error::{ApiError, ApiResult},
     merge_requests,
     model::time,
@@ -19,6 +19,7 @@ pub fn router(mock: Shared) -> Router<Shared> {
         .route("/user", get(user))
         .route("/personal_access_tokens/self", get(own_token))
         .merge(projects::router())
+        .merge(commits::router())
         .merge(merge_requests::router())
         .merge(versions::router())
         .merge(discussions::router())

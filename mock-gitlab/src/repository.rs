@@ -3,9 +3,13 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
 };
 
-use crate::model::{Time, sha};
+use crate::{
+    diff::File,
+    model::{Time, sha},
+};
 
 pub const DEFAULT_BRANCH: &str = "main";
+const SHORTEST_ID: usize = 7;
 
 #[derive(Clone)]
 pub struct Person {
@@ -37,6 +41,7 @@ pub struct Commit {
     pub parents: Vec<String>,
     pub message: String,
     pub signature: Signature,
+    pub changes_to_first_parent: Vec<File>,
 }
 
 pub struct Repository {
@@ -74,6 +79,7 @@ impl Repository {
         parents: Vec<String>,
         message: &str,
         signature: Signature,
+        changes: Vec<File>,
     ) -> String {
         let index = self.commits().len();
         let id = sha(&format!("commit {index} of project {}", self.project));
@@ -83,15 +89,42 @@ impl Repository {
             parents,
             message: message.to_owned(),
             signature,
+            changes_to_first_parent: changes,
         });
         id
     }
 
-    pub fn commit_to(&mut self, branch: &str, message: &str, signature: Signature) -> String {
+    pub fn commit_to(
+        &mut self,
+        branch: &str,
+        message: &str,
+        signature: Signature,
+        changes: Vec<File>,
+    ) -> String {
         let parents = self.branches.get(branch).cloned().into_iter().collect();
-        let id = self.add_unreferenced(parents, message, signature);
+        let id = self.add_unreferenced(parents, message, signature, changes);
         self.branches.insert(branch.to_owned(), id.clone());
         id
+    }
+
+    pub fn find(&self, name: &str) -> Option<&Commit> {
+        self.index_of(name).map(|index| &self.commits()[index])
+    }
+
+    fn index_of(&self, name: &str) -> Option<usize> {
+        let id = self.branches.get(name).map_or(name, String::as_str);
+        let known = self.index_by_id.get(&id.to_ascii_lowercase()).copied();
+        known.or_else(|| self.index_of_shortened(name))
+    }
+
+    fn index_of_shortened(&self, id: &str) -> Option<usize> {
+        if id.len() < SHORTEST_ID {
+            return None;
+        }
+        let id = id.to_ascii_lowercase();
+        let mut matching =
+            (0..self.commits().len()).filter(|&at| self.commits()[at].id.starts_with(&id));
+        matching.next().filter(|_| matching.next().is_none())
     }
 
     fn parents_of(&self, index: usize) -> impl Iterator<Item = usize> {

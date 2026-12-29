@@ -29,13 +29,13 @@ pub fn router() -> Router<Shared> {
 }
 
 #[derive(Deserialize)]
-struct DiffForm {
+pub struct DiffForm {
     /// `true` for diffs that start with the file names.
     unidiff: Option<String>,
 }
 
 impl DiffForm {
-    fn headers(&self) -> bool {
+    pub fn headers(&self) -> bool {
         matches!(self.unidiff.as_deref(), Some("true" | "1"))
     }
 }
@@ -135,7 +135,7 @@ fn version_json(merge_request: &MergeRequest, version: &Version) -> Value {
     })
 }
 
-fn file_json(file: &File, headers: bool) -> Value {
+pub fn file_json(file: &File, headers: bool) -> Value {
     let mode = |there| if there { "100644" } else { "0" };
     json!({
         "diff": file.diff(headers),

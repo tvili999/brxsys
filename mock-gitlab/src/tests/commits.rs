@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use super::Client;
 
+const COMMITS: &str = "/api/v4/projects/101/repository/commits";
 const MERGE_REQUEST: &str = "/api/v4/projects/101/merge_requests/1";
 
 async fn commits(client: &Client, path: &str) -> Vec<Value> {
@@ -40,4 +41,42 @@ async fn a_version_has_the_commits_up_to_it() {
 
     let empty = "/api/v4/projects/101/merge_requests/2/commits";
     assert_eq!(commits(&client, empty).await, Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn one_commit_has_stats_and_a_diff() {
+    let client = Client::new();
+    let push = "/mock/projects/101/merge_requests/1/push";
+    let files = json!({ "files": { "new.md": "New\nfile\n" } });
+    client.call("POST", push, "", files).await;
+    let before = commits(&client, &format!("{MERGE_REQUEST}/commits")).await;
+
+    let head = format!("{COMMITS}/feature-1");
+    let commit = client.get(&head, "mock-anna").await.json;
+    assert_eq!(
+        commit["stats"],
+        json!({ "additions": 2, "deletions": 0, "total": 2 })
+    );
+    assert_eq!(commit["parent_ids"], json!([before[1]["id"]]));
+    let id = commit["id"].as_str().unwrap();
+    for name in [id, &id[..8]] {
+        let same = client.get(&format!("{COMMITS}/{name}"), "mock-anna").await;
+        assert_eq!(same.json, commit);
+    }
+
+    let diff = client
+        .get(&format!("{head}/diff?unidiff=true"), "mock-anna")
+        .await;
+    assert_eq!(diff.header("x-total"), "1");
+    let text = "--- /dev/null\n+++ b/new.md\n@@ -0,0 +1,2 @@\n+New\n+file\n";
+    assert_eq!(diff.json[0]["diff"], text);
+    assert_eq!(diff.json[0]["generated_file"], Value::Null);
+
+    for path in ["nothing", "nothing/diff"] {
+        let missing = client.get(&format!("{COMMITS}/{path}"), "mock-anna").await;
+        assert_eq!(missing.status, 404);
+        assert_eq!(missing.json, json!({ "message": "404 Commit Not Found" }));
+        let hidden = client.get(&format!("{COMMITS}/{path}"), "mock-cara").await;
+        assert_eq!(hidden.json, json!({ "message": "404 Project Not Found" }));
+    }
 }
