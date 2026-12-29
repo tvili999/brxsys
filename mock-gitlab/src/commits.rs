@@ -71,7 +71,7 @@ fn find_commit<'a>(project: &'a Project, name: &str) -> ApiResult<&'a Commit> {
     commit.ok_or_else(|| ApiError::not_found("Commit"))
 }
 
-fn commit_json(commit: &Commit, project: &Project, url: &str) -> Value {
+pub fn commit_json(commit: &Commit, project: &Project, url: &str) -> Value {
     let signature = &commit.signature;
     json!({
         "id": commit.id,

@@ -4,7 +4,7 @@ use super::days_ago;
 use crate::{
     diff::{File, between},
     model::{DiffRefs, MergeRequest, Time, Version},
-    repository::{DEFAULT_BRANCH, Person, Repository, Signature},
+    repository::{DEFAULT_BRANCH, Person, Repository, Signature, Tag},
 };
 
 pub struct History {
@@ -98,6 +98,15 @@ impl History {
             .branches
             .insert(DEFAULT_BRANCH.to_owned(), id.clone());
         id
+    }
+
+    pub fn tag(&mut self, name: &str, message: &str, created_at: Option<Time>) {
+        self.repository.tags.push(Tag {
+            name: name.to_owned(),
+            message: message.to_owned(),
+            target: self.repository.branches[DEFAULT_BRANCH].clone(),
+            created_at,
+        });
     }
 
     pub fn open(&mut self, project: u64, opened: Opened) -> MergeRequest {

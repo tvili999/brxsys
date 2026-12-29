@@ -10,7 +10,7 @@ use crate::{
     error::{ApiError, ApiResult},
     merge_requests,
     model::time,
-    projects, traffic, versions,
+    projects, refs, traffic, versions,
 };
 
 pub fn router(mock: Shared) -> Router<Shared> {
@@ -20,6 +20,7 @@ pub fn router(mock: Shared) -> Router<Shared> {
         .route("/personal_access_tokens/self", get(own_token))
         .merge(projects::router())
         .merge(commits::router())
+        .merge(refs::router())
         .merge(merge_requests::router())
         .merge(versions::router())
         .merge(discussions::router())

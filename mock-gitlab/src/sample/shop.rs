@@ -40,6 +40,7 @@ fn before_the_merge_requests(history: &mut History) {
     history.commit("Initial commit", anna_at(40), readme("Sells things."));
     let basket = texts_before(&files::basket(2));
     history.commit("Add the basket", anna_at(38), basket);
+    history.tag("v0.1.0", "", None);
 
     history.start("search", DEFAULT_BRANCH);
     let search = |lines| File::new("src/search.ts", None, Some(lines));
@@ -68,6 +69,11 @@ fn before_the_merge_requests(history: &mut History) {
     };
     let banner = texts_before(&files::banner());
     history.commit("Add a banner for the sale", rebased, banner);
+    history.tag(
+        "v1.0.0",
+        "The first release\n\nWith a sale.",
+        Some(days_ago(29)),
+    );
 }
 
 fn open_merge_requests(history: &mut History) -> Vec<MergeRequest> {

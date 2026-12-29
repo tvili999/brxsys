@@ -62,6 +62,7 @@ the changes of these together are the merge request's. The default branch is alw
 | Where | What |
 |---|---|
 | shop, `main` | Merge commits, one of a branch that's deleted (`search`), a commit whose author isn't its committer, and authors without an account |
+| shop, `v0.1.0` and `v1.0.0` | Tags without and with a message of their own |
 
 ## The API
 
@@ -74,7 +75,8 @@ exists, and the rest is a 404.
 | `GET /personal_access_tokens/self` | The token of the request: its scopes and when it expires |
 | `GET /projects` | In pages, only what the user may see. `membership`, `search` (in the name and the description), `simple`, `sort`, and `order_by` with `created_at`, `id`, `name`, `path`, `updated_at` or `last_activity_at`. Without a token always `simple`. |
 | `GET /projects/:id` | With the user's `permissions` |
-| `GET /projects/:id/repository/commits/:sha` | Also by the name of a branch. With `stats`. |
+| `GET /projects/:id/repository/branches`, `GET …/tags` | In pages |
+| `GET /projects/:id/repository/commits/:sha` | Also by the name of a branch or a tag. With `stats`. |
 | `GET …/repository/commits/:sha/diff` | In pages, with `unidiff`. A merge commit is compared with its first parent. |
 | `GET /projects/:id/merge_requests` | In pages. `state`, `search` (in the title and the description), `source_branch`, `sort`, and `order_by` with `created_at`, `updated_at` or `title`. |
 | `GET /projects/:id/merge_requests/:iid` | |

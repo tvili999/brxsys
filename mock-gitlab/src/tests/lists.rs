@@ -142,3 +142,42 @@ async fn merge_requests_in_a_list_lack_what_only_one_has() {
         );
     }
 }
+
+#[tokio::test]
+async fn branches_and_tags_are_listed() {
+    let client = Client::new();
+    let shop = "/api/v4/projects/101/repository";
+    let path = format!("{shop}/branches");
+    let names = listed(&client, &path, "mock-anna", "name").await;
+    let mut sorted = names.clone();
+    sorted.sort_by_key(|name| name.as_str().unwrap().to_owned());
+    assert_eq!((names.len(), &names), (5, &sorted));
+    let branches = client.get(&path, "mock-ben").await.json;
+    let named = |name: &str| {
+        let mut branches = branches.as_array().unwrap().iter();
+        branches.find(|it| it["name"] == name).unwrap()
+    };
+    let main = named("main");
+    assert_eq!(
+        (&main["default"], &main["can_push"]),
+        (&json!(true), &json!(false))
+    );
+    assert_eq!(named("feature-4")["merged"], true);
+    assert_eq!(named("feature-1")["merged"], false);
+
+    let tags = client.get(&format!("{shop}/tags"), "mock-anna").await;
+    assert_eq!(
+        (&tags.json[0]["name"], &tags.json[1]["name"]),
+        (&json!("v1.0.0"), &json!("v0.1.0"))
+    );
+    assert_eq!(tags.json[0]["commit"]["id"], tags.json[0]["target"]);
+    assert_eq!(tags.header("x-total"), "2");
+    for list in ["branches", "tags"] {
+        let hidden = client.get(&format!("{shop}/{list}"), "mock-cara").await;
+        assert_eq!(
+            hidden.json,
+            json!({ "message": "404 Project Not Found" }),
+            "{list}"
+        );
+    }
+}
