@@ -68,19 +68,28 @@ async fn serves_the_skills_with_frontmatter_and_the_package_name() {
     let (status, listed) = send(&app, Method::GET, "/ai/v1/skills", None).await;
     assert_eq!(status, StatusCode::OK);
     let listed: Vec<SkillSummary> = serde_json::from_str(&listed).unwrap();
-    let names: Vec<&str> = listed.iter().map(|skill| skill.name.as_str()).collect();
-    assert_eq!(names, ["reading", "writing"]);
+    let names: Vec<String> = listed.iter().map(|skill| skill.name.clone()).collect();
+    assert_eq!(names, ["using", "memory", "writing"]);
+    let pinned = listed.iter().filter(|skill| skill.pinned);
+    let pinned: Vec<&str> = pinned.map(|skill| skill.name.as_str()).collect();
+    assert_eq!(pinned, ["using", "memory"]);
+    assert!(listed[0].description.contains(" wiki_search: "));
     for skill in listed {
-        assert!(!skill.pinned);
+        // The agent leaves out a skill with a longer one.
         assert!(skill.description.chars().count() <= 1024, "{}", skill.name);
         let path = format!("/ai/v1/skills/{}/SKILL.md", skill.name);
         let (status, text) = send(&app, Method::GET, &path, None).await;
         assert_eq!(status, StatusCode::OK);
         assert!(text.starts_with(&format!("---\nname: {}\ndescription: \"", skill.name)));
         assert!(!text.contains("{{"), "{}", skill.name);
-        assert!(text.contains("](/pages/wiki/#/page/41?at="));
+        // How to link a page.
+        assert!(skill.name == "memory" || text.contains("](/pages/wiki/#/page/41?at="));
+        // They're one set: each points to the others.
+        for other in names.iter().filter(|name| **name != skill.name) {
+            assert!(text.contains(&format!("`wiki/{other}`")), "{} to {other}", skill.name);
+        }
     }
-    for path in ["/ai/v1/skills/nope/SKILL.md", "/ai/v1/skills/reading/nope.md"] {
+    for path in ["/ai/v1/skills/nope/SKILL.md", "/ai/v1/skills/using/nope.md"] {
         let (status, _) = send(&app, Method::GET, path, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
