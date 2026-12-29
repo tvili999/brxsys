@@ -1,0 +1,66 @@
+/* A comment's Markdown. */
+
+.markdown {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.markdown > * {
+  margin: 0 0 8px;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-size: var(--bx-text-body);
+  font-weight: 700;
+}
+
+.markdown :is(ul, ol) {
+  padding-left: 22px;
+}
+
+.markdown a {
+  color: var(--bx-accent-text);
+  text-decoration: underline;
+}
+
+.markdown code {
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: var(--bx-surface-2);
+  font-size: 12px;
+  font-variant-ligatures: none;
+}
+
+.markdown pre {
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: 10px;
+  background: var(--bx-surface-2);
+}
+
+.markdown pre code {
+  padding: 0;
+  background: transparent;
+  overflow-wrap: normal;
+}
+
+.markdown blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--bx-line);
+  color: var(--bx-text-2);
+}
+
+.markdown table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.markdown :is(th, td) {
+  padding: 4px 8px;
+  border: 1px solid var(--bx-line);
+}

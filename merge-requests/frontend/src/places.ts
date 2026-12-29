@@ -73,6 +73,9 @@ export function nameOf(place: Place | null): string {
   return start.side === 'old' && end.side === 'old' ? `Removed line ${numbers}` : `Line ${numbers}`
 }
 
+/** The name after other words. */
+export const inSentence = (name: string) => name.charAt(0).toLowerCase() + name.slice(1)
+
 export const samePlace = (a: Place | null, b: Place | null) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
