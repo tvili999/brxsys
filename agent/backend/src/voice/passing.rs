@@ -143,7 +143,7 @@ impl Voice {
                 return Ok(());
             }
         };
-        let queued = !added.sent();
+        let queued = !added.is_sent();
         let data = json!({ "action": id, "text": text, "through": through, "queued": queued });
         self.record(&state.db, running, Entry::new("message_sent", data)).await?;
         name_session(&state.db, self.session, &text).await?;

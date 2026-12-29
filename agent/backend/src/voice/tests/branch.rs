@@ -315,6 +315,56 @@ async fn a_message_can_be_stopped() {
     }
 }
 
+/// Stopped while an answer is written that has it in the next message, it doesn't come back with that.
+#[tokio::test]
+async fn a_stopped_message_doesnt_come_back() {
+    let agent = agent().await;
+    let id = session(&agent, "larch").await;
+    let _page = watch(&agent, id);
+    ask(&agent, id, "say On it.¶===¶say one").await;
+    let action = counting(&agent, id).await;
+    say(&agent, id, "sleep 300").await;
+    end_turn(&agent, id).await;
+    post(&agent, id, &format!("actions/{action}/cancel"), Some(json!({ "by": "user" }))).await;
+    let events = stored(&agent, id).await;
+    assert_eq!(kinds(&events)[events.len() - 2..], ["call_cancelled", "action_cancelled"]);
+    end_turn(&agent, id).await;
+    reply(&agent, id).await;
+    let told = asked("sleep 300", true).messages.last().unwrap().text();
+    assert!(!told.contains("isn't sent yet") && told.contains("[The user stopped your message"), "{told}");
+}
+
+/// With a message left in the queue, that's the one that is sent, and the new one waits.
+#[tokio::test]
+async fn an_older_message_goes_first() {
+    let agent = agent().await;
+    let id = session(&agent, "linden").await;
+    let _page = watch(&agent, id);
+    sqlx::query("INSERT INTO queued_messages (session_id, kind, text, provider, model) VALUES (?, 'message', 'slow tool', 'fake', 'big')")
+        .bind(id)
+        .execute(&agent.db)
+        .await
+        .unwrap();
+    ask(&agent, id, "say On it.¶===¶say new").await;
+    assert_eq!(last(&acted(&agent, id).await, "message_sent")["queued"], json!(true));
+    assert_eq!(passed(&agent, id).await, (vec!["slow tool".to_owned()], vec!["say new".to_owned()]));
+}
+
+/// A message that's held isn't sent once the user talks with the separate model, which can't change it.
+#[tokio::test]
+async fn a_held_message_ends_with_the_branch() {
+    let agent = agent().await;
+    let id = session(&agent, "hazel").await;
+    let _page = watch(&agent, id);
+    ask(&agent, id, "say On it.¶===¶say it").await;
+    counting(&agent, id).await;
+    post(&agent, id, "cancel", None).await;
+    prefer(&agent, json!({ "talk_with": "model" })).await;
+    ask(&agent, id, "say more").await;
+    assert_eq!(last(&stored(&agent, id).await, "action_cancelled")["by"], "user");
+    assert!(agent.messages(id).await.is_empty());
+}
+
 /// What was passed on isn't in the next draft, for a user who goes back to the separate model.
 #[tokio::test]
 async fn the_draft_starts_after_a_message() {

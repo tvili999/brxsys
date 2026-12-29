@@ -320,7 +320,8 @@ pub(super) fn prompt(
              after this answer, when that has no ===. When it has, what you write after that is sent \
              instead, and the one above never is. So write === only when the user's last words change it, \
              withdraw it or ask for something more to be done. Then the new message has all that's still to \
-             be done, also what stands above, or nothing at all when they withdraw it."
+             be done, also what stands above. When they withdraw it all, saying so isn't enough, as it \
+             would still go out: end with a line that has only ===, and nothing after it."
         ));
     }
     if doubted.is_empty() {

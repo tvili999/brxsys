@@ -124,11 +124,14 @@ pub struct Added {
     /// The session had no run, so the queue was sent on at once (this message, or one queued
     /// before it): the page follows the run.
     sent: bool,
+    #[serde(skip)]
+    is_own: bool,
 }
 
 impl Added {
-    pub fn sent(&self) -> bool {
-        self.sent
+    /// Whether this message was sent, and not one queued before it.
+    pub fn is_sent(&self) -> bool {
+        self.is_own
     }
 }
 
@@ -208,8 +211,9 @@ pub async fn enqueue(
     check_room(&mut tx, id).await?;
     tx.commit().await?;
 
-    let sent = send_on(state, id).await;
-    Ok(Added { item, sent })
+    let sent = send_next(state, id).await;
+    let is_own = sent == Some(item.id);
+    Ok(Added { item, sent: sent.is_some(), is_own })
 }
 
 /// Refuses what was just queued when the queue is over its limit.
@@ -229,7 +233,15 @@ async fn check_room(conn: &mut sqlx::SqliteConnection, session: i64) -> Result<(
 /// Sends the queue on after something was added, if the session has no run; whether it did. A run
 /// that ended before it was queued didn't see it; one that ends after does, and sends it itself.
 pub async fn send_on(state: &AppState, session: i64) -> bool {
-    !state.runs.is_running(session) && drain(state, session).await.is_some()
+    send_next(state, session).await.is_some()
+}
+
+/// The same, with the id of the message it sent.
+async fn send_next(state: &AppState, session: i64) -> Option<i64> {
+    if state.runs.is_running(session) {
+        return None;
+    }
+    drain(state, session).await
 }
 
 /// Queues the user's answer of the UI `ui`, as text for the model, with the session's model. The

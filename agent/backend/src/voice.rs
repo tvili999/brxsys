@@ -2279,7 +2279,8 @@ async fn cancel(
 }
 
 /// Stops an action, by its `action_started` event, and leaves the calls that run: the draft they
-/// write stays. One that's over stays as it ended.
+/// write stays. One that's over stays as it ended. An answer that was told that the message is held may
+/// have it in the next one: it's written again, without.
 async fn cancel_action(
     user: User,
     State(state): State<AppState>,
@@ -2289,6 +2290,9 @@ async fn cancel_action(
     let voice = voice_of(&state, user, id).await?;
     let mut running = voice.running.lock().await;
     if running.action.as_ref().is_some_and(|goes_on| goes_on.id == action) {
+        if running.held().is_some() {
+            voice.cancel(&state.db, &mut running, Some(Purpose::Reply)).await?;
+        }
         voice.stop_action(&state.db, &mut running, by).await?;
     }
     Ok(StatusCode::NO_CONTENT)
@@ -2330,6 +2334,10 @@ async fn turn(
     };
     let (with_model, trunk) = tokio::join!(with_model, trunk);
     let mut running = voice.running.lock().await;
+    // The user went over to the separate model, which knows nothing of a message that's held.
+    if with_model.is_some() && running.held().is_some() {
+        voice.stop_action(&state.db, &mut running, By::User).await?;
+    }
     let conversation = Conversation::load(&state.db, id).await?;
     let Some(last) = conversation.last_heard() else {
         return Ok(StatusCode::NO_CONTENT);
