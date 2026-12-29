@@ -698,6 +698,36 @@ mod tests {
         assert_eq!(phase(&agent, id).await, (Value::Null, Value::Null));
     }
 
+    /// A side job stays on the tier its parent was at, whose model has read the conversation.
+    #[tokio::test]
+    async fn a_side_job_keeps_its_parents_tier() {
+        let agent = Agent::new().await;
+        let (auto, _, _) = auto_model(&agent).await;
+        let parent = start(&agent, "say hello", "Auto").await;
+        let model = crate::sessions::ModelChoice {
+            provider: Some(ROUTES.into()),
+            model: Some(auto.to_string()),
+            effort: None,
+        };
+        let at = agent.messages(parent).await.last().unwrap()["id"].as_i64();
+        let job = crate::sessions::insert_subagent(
+            &agent.state,
+            User(1),
+            parent,
+            "call",
+            "job",
+            model,
+            at,
+        )
+        .await
+        .unwrap()
+        .id;
+        assert_eq!(agent.send(job, "edit").await, StatusCode::ACCEPTED);
+        agent.ended(job).await;
+        assert_eq!(tiers(&agent, job).await, ["plan", "plan"]);
+        assert_eq!(phase(&agent, job).await.0, "plan");
+    }
+
     /// A tier's route stops at its usage limit, with the route's message.
     #[tokio::test]
     async fn a_limited_tier_stops_its_runs() {

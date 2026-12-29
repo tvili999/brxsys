@@ -137,3 +137,6 @@ pub(super) fn is_new_branch(messages: &[Message]) -> bool {
         .take_while(|message| message.role == "user" && !is_compaction(message))
         .any(is_opening)
 }
+
+#[cfg(test)]
+mod tests;

@@ -450,7 +450,9 @@ pub(crate) mod tests {
     /// (see `voice.rs`), it lists the phrases, or fails after the phrase `fail` and never finishes
     /// after `hang`. In a voice conversation, words with `honey` in them aren't for it, unless it's not
     /// told that there may be such. In a branch of a session it answers `[send it]` to what ends with
-    /// `send it`. `read <name>` reads that file in the shared folder, and answers what it got. What it's
+    /// `send it`. `start <input>, ...` calls `agents_start` with each of those JSON inputs, waits for the
+    /// subagents that started, and answers what the last calls gave; `recall` answers the
+    /// conversation's first line. `read <name>` reads that file in the shared folder, and answers what it got. What it's
     /// asked in a session is kept in [`ASKED`]. Its file store has two files, [`DOCX`] and [`PNG`].
     /// The speech-to-text provider `hears` says how much audio it got (see [`fake_listen`]); `deaf`
     /// doesn't answer. The text-to-speech provider `speaks` answers with who says what, but for its
@@ -667,6 +669,8 @@ pub(crate) mod tests {
                     let answered_tools = request
                         .messages
                         .last()
+                        // Those before a side job's words are its parent's.
+                        .filter(|message| message.text().is_empty())
                         .is_some_and(|message| message.tool_results().next().is_some());
                     let summarizing = request
                         .system
@@ -758,6 +762,49 @@ pub(crate) mod tests {
                             ]
                         }
                         _ if in_branch && last.ends_with("send it") => end("[Send it]".into()),
+                        "recall" if !summarizing => {
+                            let first = request.messages.first().map(|message| message.text());
+                            end(first.unwrap_or_default().lines().next().unwrap_or_default().into())
+                        }
+                        _ if last.starts_with("start ") && !summarizing => {
+                            let mut calls: Vec<(&str, Value)> = Vec::new();
+                            let mut gave = String::new();
+                            if answered_tools {
+                                let results = request.messages.last().unwrap().tool_results();
+                                let texts: Vec<String> = results
+                                    .flat_map(|(_, content, _)| content)
+                                    .filter_map(|block| match block {
+                                        ContentBlock::Text { text } => Some(text.clone()),
+                                        _ => None,
+                                    })
+                                    .collect();
+                                let ids: Vec<i64> = texts
+                                    .iter()
+                                    .filter_map(|text| serde_json::from_str::<Value>(text).ok())
+                                    .filter_map(|started| started["id"].as_i64())
+                                    .collect();
+                                gave = texts.join("\n");
+                                if !ids.is_empty() {
+                                    calls.push(("agents_wait", json!({ "ids": ids, "timeout_s": 10 })));
+                                }
+                            } else {
+                                let inputs = format!("[{}]", &last["start ".len()..]);
+                                let inputs: Vec<Value> = serde_json::from_str(&inputs).unwrap();
+                                calls.extend(inputs.into_iter().map(|input| ("agents_start", input)));
+                            }
+                            if calls.is_empty() {
+                                end(gave)
+                            } else {
+                                let calls = calls.into_iter().enumerate().map(|(at, (name, input))| {
+                                    Event::ToolUse {
+                                        id: format!("call-{}-{at}", request.messages.len()),
+                                        name: name.into(),
+                                        input,
+                                    }
+                                });
+                                calls.chain([Event::Stop { reason: StopReason::ToolUse }]).collect()
+                            }
+                        }
                         _ if last.starts_with("read ") && !summarizing && !answered_tools => vec![
                             Event::Text { text: "let me look".into() },
                             Event::ToolUse {
