@@ -1,0 +1,239 @@
+/* The task's Execution tab: its runs as cards, the shown one's steps, and a step's session. */
+
+.run-cards {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  /* Room for the focus ring, which the scroller would cut off. */
+  padding: 3px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  list-style: none;
+}
+
+.run-cards li {
+  flex: 1 0 150px;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.run-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 2px solid transparent;
+  border-radius: 14px;
+  background: var(--bx-surface-2);
+  color: var(--bx-text);
+  font: inherit;
+  font-size: var(--bx-text-small);
+  text-align: left;
+  cursor: pointer;
+}
+
+.run-card:hover {
+  background: var(--bx-surface-3);
+}
+
+.run-card[aria-pressed='true'] {
+  border-color: var(--bx-accent);
+  background: var(--bx-surface);
+}
+
+.run-card-column,
+.run-card-status > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-card-column {
+  font-weight: 600;
+}
+
+.run-card-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--bx-tone);
+}
+
+.run-card-status .lucide {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.run-card time {
+  color: var(--bx-text-3);
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .run-card-spin {
+    animation: run-card-spin 1.6s linear infinite;
+  }
+}
+
+@keyframes run-card-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.run-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+}
+
+.run-title {
+  min-width: 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  overflow-wrap: anywhere;
+}
+
+.run-reason {
+  margin: 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  overflow-wrap: anywhere;
+}
+
+.run-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-step {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--bx-text-small);
+  text-align: left;
+  cursor: pointer;
+}
+
+.run-step:hover {
+  background: var(--bx-surface-2);
+}
+
+.run-step[aria-pressed='true'] {
+  background: var(--bx-accent-soft);
+}
+
+.step-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bx-tone);
+}
+
+.step-name {
+  overflow-wrap: anywhere;
+}
+
+.step-extra,
+.step-status {
+  color: var(--bx-text-2);
+}
+
+.step-extra {
+  font-weight: 400;
+}
+
+.step-view {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--bx-line);
+  border-radius: 16px;
+}
+
+.step-view-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 12px 16px;
+}
+
+.step-view-head h3 {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--bx-text-body);
+  overflow-wrap: anywhere;
+}
+
+.step-view-times {
+  margin-left: auto;
+  color: var(--bx-text-3);
+  font-size: var(--bx-text-small);
+}
+
+.step-report {
+  padding: 0 16px 12px;
+  font-size: var(--bx-text-small);
+}
+
+.step-report p {
+  max-width: 90ch;
+  margin: 0;
+  color: var(--bx-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.step-report .step-report--folded {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.step-report .bx-button {
+  margin: 4px 0 0 -10px;
+}
+
+.step-view .bx-empty {
+  border: 0;
+  border-top: 1px solid var(--bx-line);
+  border-radius: 0;
+}
+
+/* As tall as the window allows with the step's name above it. The page in it scrolls by itself. */
+.step-frame {
+  display: block;
+  width: 100%;
+  height: clamp(300px, calc(100dvh - 130px), 820px);
+  border: 0;
+  border-top: 1px solid var(--bx-line);
+}
+
+/* Short enough that the page can still be scrolled past it, also on a phone on its side: a drag on
+ * the frame scrolls the frame. */
+@media (width < 640px), (hover: none), (pointer: coarse) {
+  .step-frame {
+    height: clamp(160px, 68dvh, 620px);
+  }
+}

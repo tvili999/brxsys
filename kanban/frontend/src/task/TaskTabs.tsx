@@ -3,8 +3,9 @@ import { Activity, ArrowDown, ArrowUp, MessageSquare, Workflow } from '@brxsys/u
 import { useId, useRef, type KeyboardEvent } from 'react'
 import { TABS, type Tab } from '../route'
 import { CommentList } from './Comments'
+import { Execution } from './Execution'
 import { History } from './History'
-import { Runs } from './Runs'
+import type { Picked } from './shown'
 import { runDot, tabForKey } from './tabs'
 import { historyOf } from './timeline'
 import { useCommentOrder } from './useCommentOrder'
@@ -22,10 +23,13 @@ type Props = {
   me: string | null
   tab: Tab
   onTab: (tab: Tab) => void
+  /** The run and step picked in the Execution tab. */
+  picked: Picked
+  onPick: (picked: Picked) => void
 }
 
 /** The task's conversation, its history and its automation runs, as tabs. */
-export function TaskTabs({ page, me, tab, onTab }: Props) {
+export function TaskTabs({ page, me, tab, onTab, picked, onPick }: Props) {
   const id = useId()
   const buttons = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({})
   const comments = useComments(page)
@@ -40,7 +44,7 @@ export function TaskTabs({ page, me, tab, onTab }: Props) {
     const next = tabForKey(tab, event.key)
     if (!next) return
     event.preventDefault()
-    onTab(next)
+    if (next !== tab) onTab(next)
     buttons.current[next]?.focus()
   }
 
@@ -72,7 +76,8 @@ export function TaskTabs({ page, me, tab, onTab }: Props) {
                 aria-selected={tab === of}
                 aria-controls={`${id}-${of}-panel`}
                 tabIndex={tab === of ? 0 : -1}
-                onClick={() => onTab(of)}
+                // The open one again would lose the run and step picked in it.
+                onClick={() => of !== tab && onTab(of)}
               >
                 <span className="task-tab-icon" aria-hidden>
                   <Icon />
@@ -107,7 +112,11 @@ export function TaskTabs({ page, me, tab, onTab }: Props) {
         <CommentList page={page} comments={comments} me={me} order={order} />
       </div>
       <div {...panel('activity')}>{tab === 'activity' && <History events={history} />}</div>
-      <div {...panel('execution')}>{tab === 'execution' && <Runs runs={page.runs} onStop={(run) => void page.stopRun(run)} />}</div>
+      <div {...panel('execution')}>
+        {tab === 'execution' && (
+          <Execution runs={page.runs} me={me} picked={picked} onPick={onPick} onStop={(run) => void page.stopRun(run)} />
+        )}
+      </div>
     </div>
   )
 }

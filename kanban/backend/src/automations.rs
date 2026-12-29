@@ -1173,25 +1173,46 @@ impl Automations {
         Ok(())
     }
 
-    /// Deletes the sessions of the task's runs from the agent. The steps keep their ids.
+    /// Deletes the sessions of the task's runs from the agent. The steps keep their ids. An event
+    /// says so, for the pages that show one of them.
     async fn remove_sessions(&self, state: &AppState, task_id: i64) -> Result<(), ApiError> {
-        let sessions: Vec<(i64, i64, i64)> = sqlx::query_as(
-            "SELECT s.id, s.session_id, r.user_id FROM run_steps s JOIN runs r ON r.id = s.run_id
+        let sessions: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+            "SELECT s.id, s.session_id, r.user_id, r.username
+             FROM run_steps s JOIN runs r ON r.id = s.run_id
              WHERE r.task_id = ? AND s.session_id IS NOT NULL AND NOT s.session_removed",
         )
         .bind(task_id)
         .fetch_all(&state.db)
         .await?;
-        for (step, session, user) in sessions {
+        let mut removed = None;
+        for (step, session, user, username) in sessions {
             match self.agent.delete(user, session).await {
                 Ok(()) => {
                     sqlx::query("UPDATE run_steps SET session_removed = 1 WHERE id = ?")
                         .bind(step)
                         .execute(&state.db)
                         .await?;
+                    removed = Some(User::new(Some(user), username));
                 }
                 Err(err) => tracing::warn!(session, %err, "couldn't delete an agent's session"),
             }
+        }
+        let Some(user) = removed else {
+            return Ok(());
+        };
+        let mut change = Change::begin(state, &user).await?;
+        // A deleted task has no page to tell.
+        if let Ok(task) = tasks::find(change.conn(), task_id).await {
+            change
+                .record(NewEvent {
+                    board_id: Some(task.board_id),
+                    task_id: Some(task_id),
+                    kind: "run.sessions_removed",
+                    summary: format!("deleted the automation sessions of #{task_id}"),
+                    data: json!({}),
+                })
+                .await?;
+            change.commit(state).await?;
         }
         Ok(())
     }
