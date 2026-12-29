@@ -20,6 +20,7 @@ impl Refusal {
             Error {
                 error,
                 connect: None,
+                unsure: false,
             },
         )
     }

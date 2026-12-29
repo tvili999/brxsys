@@ -27,18 +27,24 @@ provider's package.** The calls come through the system's proxy, with the user's
 
 **Refuse calls with `X-Brxsys-For-User`, with a `403`.** The system sets it when a package makes a call
 for a user, which any package can do, and so can anything that has a package's key, such as an agent
-in a VM. If a provider answered those, an agent could read with a person's account, and later comment
-under their name. Refuse calls without a user too, with a `401`.
+in a VM. If a provider answered those, an agent could read with a person's account, and comment under their
+name. Refuse calls without a user too, with a `401`.
 
 ## Endpoints (version 1)
 
-All are `GET` under `/review/v1/`, and answer JSON.
+All are under `/review/v1/`, and take and answer JSON.
 
-| Path | Answer |
+| Call | Answer |
 | --- | --- |
-| `/review/v1/provider` | What the provider is |
-| `/review/v1/review?url=<address>` | A review |
-| `/review/v1/files?url=<address>&version=<version>` | Its changed files |
+| `GET provider` | What the provider is |
+| `GET review?url=<address>` | A review |
+| `GET files?url=<address>&version=<version>` | Its changed files |
+| `GET discussions?url=<address>` | What was said about it, and what the user may do |
+| `POST discussions?url=<address>` | The discussion that was started |
+| `PUT discussions/<id>?url=<address>` with `{ "resolved": true }`, or `false` | The discussion |
+| `POST discussions/<id>/comments?url=<address>` with `{ "body": "…" }`: a reply | The comment |
+| `PUT discussions/<id>/comments/<id>?url=<address>` with `{ "body": "…" }`: one's own | The comment |
+| `DELETE discussions/<id>/comments/<id>?url=<address>`: one's own | Nothing. With its last comment, the discussion is gone too. |
 
 `url` is an address as people copy it, so it can go on after the review's own: `…/41/diffs?view=inline#note_7`
 is the review of `…/41`. Unknown fields are ignored on both sides.
@@ -46,13 +52,14 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
 ### The provider
 
 ```json
-{ "name": "GitLab", "addresses": ["https://gitlab.example.com/"] }
+{ "name": "GitLab", "addresses": ["https://gitlab.example.com/"], "discussions": true }
 ```
 
 - `name` is shown as in "Open in GitLab".
 - `addresses` are what the addresses it can handle start with, down to a path if the service has one
   (`https://example.com/gitlab/`). When several providers have a fitting one, the longest wins, then
   the package that comes first by name. The scheme and the port must be the same.
+- `discussions` is left out by a provider that only shows changes. It's never asked for them then.
 - Answer within 10 seconds from what the provider knows, without asking its service. It needs no
   connected account.
 
@@ -74,7 +81,7 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
 - `state` is `open`, `draft`, `merged` or `closed`. A draft that's merged or closed is that.
 - `url` is its page for people, with `http` or `https`.
 - `version` names the changes, and is opaque to the viewer. The viewer asks for the review again every
-  minute while it's open, and offers the new changes when the version is another one.
+  30 seconds while it's in sight, and offers the new changes when the version is another one.
 
 ### The files
 
@@ -116,6 +123,78 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
 - `generated` files start folded. Leave it out if the service doesn't say.
 - `incomplete` is `true` when there are more files than the provider can give.
 
+### The discussions
+
+```json
+{
+  "me": "Anna Example",
+  "may": { "comment": true, "resolve": true },
+  "base": "https://gitlab.example.com/group/project",
+  "discussions": [
+    {
+      "id": "6a9c1750b37d",
+      "place": {
+        "version": "8c1f0f6",
+        "old_path": "src/runner.rs",
+        "new_path": "src/runner.rs",
+        "lines": { "start": { "side": "old", "line": 81 }, "end": { "side": "new", "line": 81 } }
+      },
+      "outdated": false,
+      "resolvable": true,
+      "resolved": false,
+      "comments": [
+        {
+          "id": "1126",
+          "author": "Ben Example",
+          "mine": false,
+          "body": "What if the task **waits** on another one?",
+          "created_at": "2026-05-04T09:30:00.000Z"
+        }
+      ]
+    }
+  ]
+}
+```
+
+- All of them come in one answer, oldest first. The viewer asks again every 30 seconds while it's in
+  sight. Leave out what the service itself notes, such as "added 2 commits".
+- `me` is the name the user's comments are posted under.
+- `may` is what the user may do, and the viewer offers only that. `comment` is also about changing and
+  deleting their own comments, which are those with `mine`. When it's `false`, `why_not` says why in a
+  sentence.
+- `base` goes before the relative addresses in the comments.
+- `place` is left out for a discussion on the whole review, and its `lines` for one on a whole file.
+  Both ends of `lines` are the same for a single line. A line is named by its number on a side: `old`
+  for a removed one, `new` for an added one. One that didn't change can be named on either.
+- `outdated` means that `place` is in an older version, as the service didn't bring it to the newest one:
+  mostly because its lines changed since. The viewer asks for the `files` of that version to show the
+  lines it was about. Otherwise `place` is in the newest version. When the service doesn't say which
+  version the lines are of, leave them out.
+- `resolvable` is `false` for a comment that nobody can resolve.
+- `body` is Markdown. The viewer shows no HTML from it, and no images, only links to them.
+
+A new one says where it is and its text:
+
+```json
+{
+  "place": {
+    "version": "8c1f0f6",
+    "old_path": "src/runner.rs",
+    "new_path": "src/runner.rs",
+    "lines": { "start": { "side": "new", "line": 81 }, "end": { "side": "new", "line": 81 } }
+  },
+  "body": "Log it when there’s nothing to start."
+}
+```
+
+- `version` is the one the user saw, which may not be the newest any more. It still goes there.
+- **Never carry out a comment twice.** Try again only what the service surely didn't do. When that isn't
+  known, answer an error with `unsure`: the viewer then looks whether the comment is there.
+- Both `POST`s come with a `key` in the query, a new one each time the user sends something. Browsers send
+  a request again by themselves when the connection ends before the answer. So when a key was there
+  already, don't carry it out: answer an error with `unsure`. A key whose comment surely wasn't written
+  can come again. Refuse a `POST` without a key, with a `400`.
+
 ### Errors
 
 Any status that isn't a success, with a sentence that the viewer shows:
@@ -131,6 +210,10 @@ Any status that isn't a success, with a sentence that the viewer shows:
 | `400` | The address isn't one of a review | Says so |
 | `502`, `503`, `504` | The service can't be reached, or answers nonsense | Says so, with a retry |
 | Any other | | Shows the sentence, with a retry |
+
+When a comment or another change fails, its text stays in the viewer and can be sent again. With
+`"unsure": true` in the error, or without an answer, the viewer first asks for the discussions, to see
+whether it was carried out anyway.
 
 ## The page to connect an account
 
@@ -167,3 +250,10 @@ The viewer takes the message only from the iframe it shows, on the system's orig
 | `no_diff` | `too_large` and `collapsed` are `too_large`. The `diff` of a `binary` is `Binary files … differ`. | Without a `patch`: `too_large` if it has `changes`, otherwise `binary` |
 | `generated` | `generated_file` | Not told |
 | `incomplete` | The instance's limit of files | Over 3000 files |
+| A discussion | `GET …/discussions`, without the notes that are `system` | A thread of `GET …/pulls/:number/comments`, by `in_reply_to_id`. On the whole one: a comment of `GET …/issues/:number/comments`. |
+| `place` | `position`. A line that didn't change needs both its numbers there, which the provider finds in the diff. | `path`, `commit_id`, `side` and `line`, and `start_side` and `start_line` for several: `LEFT` is `old`, `RIGHT` is `new` |
+| `outdated` | The commits in `position` aren't those in `diff_refs` | `line` is `null`. The place is in `original_line` and `original_commit_id`. |
+| `resolved`, resolving | `resolved` of its notes, `PUT …/discussions/:id` | Only in GraphQL: `reviewThreads` with `isResolved`, `resolveReviewThread` |
+| `may.comment` | Not in an archived project. When `discussion_locked`, only members. | Not in an archived repository. When `locked`, only collaborators. |
+| `may.resolve` | Developers, and who opened it | `viewerCanResolve` of a thread, in GraphQL |
+| `base` | The project's `web_url` | `https://github.com` |
