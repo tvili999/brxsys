@@ -4,7 +4,8 @@ import { packageUrl } from '@brxsys/client'
 
 export const PROVIDER_LABEL = 'brxsys.review-provider=1'
 
-export type Provider = { name: string; addresses: string[] }
+/** Without `discussions` it only has the changes. */
+export type Provider = { name: string; addresses: string[]; discussions: boolean }
 
 export type ReviewState = 'open' | 'draft' | 'merged' | 'closed'
 
@@ -38,20 +39,20 @@ export type Files = { version: string; files: ChangedFile[]; incomplete: boolean
 /** The answer isn't what the contract says. */
 export class Nonsense extends Error {}
 
-type Fields = Record<string, unknown>
+export type Fields = Record<string, unknown>
 
-function fields(data: unknown): Fields {
+export function fields(data: unknown): Fields {
   if (typeof data !== 'object' || data === null) throw new Nonsense()
   return data as Fields
 }
 
-function text(from: Fields, name: string): string {
+export function text(from: Fields, name: string): string {
   const value = from[name]
   if (typeof value !== 'string') throw new Nonsense()
   return value
 }
 
-function oneOf<T extends string>(value: unknown, all: readonly T[]): T | null {
+export function oneOf<T extends string>(value: unknown, all: readonly T[]): T | null {
   return all.find((one) => one === value) ?? null
 }
 
@@ -74,7 +75,11 @@ export function webAddress(value: string): URL | null {
 export function readProvider(data: unknown): Provider {
   const from = fields(data)
   if (!Array.isArray(from.addresses)) throw new Nonsense()
-  return { name: text(from, 'name'), addresses: from.addresses.filter((address) => typeof address === 'string') }
+  return {
+    name: text(from, 'name'),
+    addresses: from.addresses.filter((address) => typeof address === 'string'),
+    discussions: from.discussions === true,
+  }
 }
 
 export function readReview(data: unknown): Review {
