@@ -1,15 +1,19 @@
 import { Input } from '@brxsys/ui-kit'
-import { ChevronDown, ChevronRight, FileText, FolderClosed, FolderOpen, Search } from '@brxsys/ui-kit/icons'
+import { ChevronDown, ChevronRight, FileText, FolderClosed, FolderOpen, MessageSquare, Search } from '@brxsys/ui-kit/icons'
 import { useEffect, useRef, type CSSProperties } from 'react'
 import { ChangePill } from './ChangePill'
 import type { Item } from './files'
+import type { FileTalk } from './grouped'
 import { LineCounts } from './LineCounts'
 import type { Folder, Leaf, Node } from './tree'
 import type { FilesView } from './useFiles'
 import { useTree, type TreeView } from './useTree'
 
+/** What's said in each file. */
+type Talks = (FileTalk | null)[]
+
 /** The changed files as a tree with a filter, with the file being read marked. */
-export function FileTree({ view, onPick }: { view: FilesView; onPick: (at: number) => void }) {
+export function FileTree({ view, talks, onPick }: { view: FilesView; talks: Talks; onPick: (at: number) => void }) {
   const { items, reading } = view
   const tree = useTree(items, view.tree)
   const rows = useRef<HTMLDivElement>(null)
@@ -38,7 +42,7 @@ export function FileTree({ view, onPick }: { view: FilesView; onPick: (at: numbe
       />
       <div ref={rows} className="tree-rows">
         {tree.nodes.length > 0 ? (
-          <Rows nodes={tree.nodes} depth={0} items={items} reading={reading} tree={tree} onPick={onPick} />
+          <Rows nodes={tree.nodes} depth={0} items={items} talks={talks} reading={reading} tree={tree} onPick={onPick} />
         ) : (
           <p className="tree-none">No file has that in its name.</p>
         )}
@@ -47,7 +51,7 @@ export function FileTree({ view, onPick }: { view: FilesView; onPick: (at: numbe
   )
 }
 
-type RowsProps = { nodes: Node[]; depth: number; items: Item[]; reading: number; tree: TreeView; onPick: (at: number) => void }
+type RowsProps = { nodes: Node[]; depth: number; items: Item[]; talks: Talks; reading: number; tree: TreeView; onPick: (at: number) => void }
 
 function Rows({ nodes, ...rest }: RowsProps) {
   return (
@@ -82,8 +86,9 @@ function FolderRow({ folder, depth, tree, ...rest }: Omit<RowsProps, 'nodes'> & 
   )
 }
 
-function FileRow({ leaf, depth, items, reading, onPick }: Omit<RowsProps, 'nodes'> & { leaf: Leaf }) {
+function FileRow({ leaf, depth, items, talks, reading, onPick }: Omit<RowsProps, 'nodes'> & { leaf: Leaf }) {
   const { file, path } = items[leaf.file]
+  const open = talks[leaf.file]?.open ?? 0
   return (
     <li>
       <button
@@ -97,6 +102,13 @@ function FileRow({ leaf, depth, items, reading, onPick }: Omit<RowsProps, 'nodes
         <FileText aria-hidden />
         <span className="tree-name">{leaf.name}</span>
         <ChangePill change={file.change} />
+        {open > 0 && (
+          <span className="tree-talk">
+            <MessageSquare aria-hidden />
+            {open}
+            <span className="bx-visually-hidden"> open {open === 1 ? 'discussion' : 'discussions'}</span>
+          </span>
+        )}
         <LineCounts added={file.added} removed={file.removed} />
       </button>
     </li>

@@ -1,7 +1,7 @@
 # Merge requests
 
-Shows a merge request's changed files in a tree, and their changes. It only shows: there's no
-commenting yet. It knows no GitLab and no GitHub: a merge request comes from a provider package, found by
+Shows a merge request's changed files in a tree, their changes, and what's said about them. Users
+comment on lines or on the whole merge request, answer, and resolve, under their own name. It knows no GitLab and no GitHub: a merge request comes from a provider package, found by
 its label, and the contract of those is in [`provider-api`](provider-api/README.md).
 
 - **In a task of the kanban**, as the tab "MR" of tasks that have `mr` metadata: the merge request's
@@ -17,8 +17,22 @@ page and lists the tab.
 |---|---|
 | `open.ts`, `contract.ts` | Choosing the provider of an address, asking it, and checking what it answers |
 | `diff.ts`, `tree.ts`, `files.ts` | Reading diffs, building the tree, and what's shown of each file |
-| `use*.ts` | What the views show and do: the merge request, its files, the tree and the layout |
+| `discussions.ts`, `places.ts`, `grouped.ts` | Reading the discussions, and finding where each is: at its lines, or listed as outdated |
+| `drafts.ts`, `arrived.ts`, `talk.ts` | Writing: what's kept in the browser, whether a comment arrived, and sending it once |
+| `use*.ts` | What the views show and do: the merge request, its files, its discussions, the tree and the layout |
 | `Lines.tsx` | The lines. All have the same height, so only those near the window are drawn. The browser's own search finds only those. |
+| `keepPlace.ts` | What's being read stays where it is when something comes in above it |
+
+## Comments
+
+- **Nothing written is lost.** A draft is in the browser's storage from its first letter until its
+  comment is surely there, so also after a reload or in another tab. The field says so when the browser
+  doesn't keep it.
+- **Nothing is sent twice.** Without a clear answer, the viewer looks among the discussions whether the
+  comment arrived, and only then offers to send it again.
+- A comment goes to the version it was written on. Discussions and the version are asked for every 30
+  seconds while the page is visible. New comments come in by themselves, new changes when the user says so.
+- Comments are Markdown by others: HTML in them is shown as text, and images are only links.
 
 ## Trying it
 
