@@ -1040,6 +1040,14 @@ body,
   font-weight: 600;
 }
 
+.dropdown-description {
+  width: min(280px, 100%);
+  margin: 0;
+  padding: 0 8px 8px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
 .dropdown-popover ul {
   margin: 0;
   padding: 0;

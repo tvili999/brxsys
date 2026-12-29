@@ -27,7 +27,7 @@ use crate::{
     error::ApiError,
     folders,
     providers::Provider,
-    sessions::{self, ContextSize, ModelChoice, Sender},
+    sessions::{self, ContextSize, ModelChoice, NewSession, Sender},
     settings, system,
     user::User,
 };
@@ -101,6 +101,9 @@ struct Start {
     /// `normal` or `relaxed`.
     #[serde(default)]
     approvals: Option<String>,
+    /// Whether it works in branches (see `runs/side_job.rs`); as the agent's settings say when left out.
+    #[serde(default)]
+    work_in_branches: Option<bool>,
     /// The folder at the top of the user's tree it goes in, made if it isn't there.
     #[serde(default)]
     folder: Option<String>,
@@ -150,17 +153,15 @@ async fn start(
         body.folder.as_deref().unwrap_or(DEFAULT_FOLDER),
     )
     .await?;
-    let approvals = body.approvals.as_deref().unwrap_or("normal");
-    let session = sessions::insert(
-        &state,
-        user,
-        Some(folder),
-        &body.title,
-        model.clone(),
-        approvals,
-        body.saved,
-    )
-    .await?;
+    let new = NewSession {
+        folder: Some(folder),
+        title: &body.title,
+        model: model.clone(),
+        approvals: body.approvals.as_deref().unwrap_or("normal"),
+        work_in_branches: body.work_in_branches,
+        saved: body.saved,
+    };
+    let session = sessions::insert(&state, user, new).await?;
     let text = &body.text;
     let sent = if body.reply {
         let events =

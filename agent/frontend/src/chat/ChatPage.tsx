@@ -101,6 +101,10 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
   const [defaultModel, setDefaultModel] = useState<ModelChoice | null>(null)
   /** The approvals of the next new session: every one starts at normal. */
   const [draftApprovals, setDraftApprovals] = useState<Approvals>('normal')
+  /** The settings' default for working in branches, and what's chosen for the next new session, if
+   * anything is. */
+  const [defaultBranches, setDefaultBranches] = useState(false)
+  const [draftBranches, setDraftBranches] = useState<boolean | undefined>(undefined)
   const [drawerOpen, setDrawerOpen] = useState(false)
   /** Whether the open drawer has a history entry of its own, which the browser's Back removes. */
   const drawerEntry = useRef(false)
@@ -320,9 +324,11 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
         // The default model is asked along with them, so a changed one shows without a reload. A
         // failed request keeps the one known.
         api.settings().then(
-          (settings) =>
-            !cancelled &&
-            setDefaultModel((current) => (sameChoice(current, settings.default_model) ? current : settings.default_model)),
+          (settings) => {
+            if (cancelled) return
+            setDefaultModel((current) => (sameChoice(current, settings.default_model) ? current : settings.default_model))
+            setDefaultBranches(settings.work_in_branches)
+          },
           () => {},
         ),
       ])
@@ -527,6 +533,16 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
     api.updateSession(active, { approvals: next }).then(updateSession, fail)
   }
 
+  const inBranches = active === null ? (draftBranches ?? defaultBranches) : (activeSession?.work_in_branches ?? false)
+  const chooseBranches = (next: boolean) => {
+    if (active === null || !activeSession) {
+      setDraftBranches(next)
+      return
+    }
+    updateSession({ ...activeSession, work_in_branches: next })
+    api.updateSession(active, { work_in_branches: next }).then(updateSession, fail)
+  }
+
   /** Chooses the tier of the next request, for a session on an auto model. */
   const chooseTier = (next: Tier | null) => {
     if (active === null || !activeSession) return
@@ -590,8 +606,9 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
     try {
       if (session === null) {
         const title = titleFrom(text) || titleFrom(files[0]?.filename ?? '') || 'Attached files'
-        const created = await api.createSession(title, null, choice, draftApprovals)
+        const created = await api.createSession(title, null, choice, draftApprovals, draftBranches)
         setDraftApprovals('normal')
+        setDraftBranches(undefined)
         // A model picked for this new session was for it alone: the next starts from the default again.
         setDraft(null)
         markLoaded(created.id, [])
@@ -642,12 +659,13 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
     if (files > 0) return fail('Send or remove the attached files first')
     makingVoice.current = true
     try {
-      const created = await api.createSession(VOICE_TITLE, null, choice, draftApprovals)
+      const created = await api.createSession(VOICE_TITLE, null, choice, draftApprovals, draftBranches)
       if (typed) {
         await api.saveDraft(created.id, typed)
         await api.saveDraft(null, '')
       }
       setDraftApprovals('normal')
+      setDraftBranches(undefined)
       setDraft(null)
       markLoaded(created.id, [])
       setSessions((current) => sortSessions([created, ...(current ?? [])]))
@@ -974,6 +992,13 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
                     options={APPROVALS}
                     onChange={chooseApprovals}
                   />
+                  <Dropdown<'on' | 'off'>
+                    label="Work in branches"
+                    description={BRANCHES_DESCRIPTION}
+                    value={inBranches ? 'on' : 'off'}
+                    options={ON_OFF}
+                    onChange={(value) => chooseBranches(value === 'on')}
+                  />
                 </>
               }
             />
@@ -1028,6 +1053,13 @@ const APPROVALS = (['normal', 'relaxed'] as const).map((value) => ({
   value,
   label: APPROVALS_LABELS[value],
 }))
+
+const BRANCHES_DESCRIPTION =
+  'Long side jobs run in a branch of this session, and only their result comes back. After a change, the next answer may take longer.'
+const ON_OFF = [
+  { value: 'off' as const, label: 'Off' },
+  { value: 'on' as const, label: 'On' },
+]
 
 const isCompaction = (block: ContentBlock) => block.type === 'text' && block.compaction === true
 

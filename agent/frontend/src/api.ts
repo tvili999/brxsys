@@ -74,6 +74,9 @@ export type Session = {
   effort: Effort | null
   /** Taken by the next message's run. */
   approvals: Approvals
+  /** Whether its long side jobs may run in a branch of it. Taken by the next message's run; always off
+   * for a subagent. */
+  work_in_branches: boolean
   created_at: string
   /** When the last message came. */
   updated_at: string
@@ -288,6 +291,8 @@ export type Settings = {
   voice_model: ModelChoice | null
   /** What turns speech into text in the voice panel, for everyone; null for the browser's own. */
   speech_to_text: RecognizerChoice | null
+  /** Whether new sessions work in branches, for everyone. */
+  work_in_branches: boolean
 }
 
 /** A model of a speech-to-text provider, by its package's name. */
@@ -577,15 +582,22 @@ export const api = {
     folderId: number | null,
     model: ModelChoice | null,
     approvals: Approvals = 'normal',
+    /** The settings' default when undefined. */
+    workInBranches?: boolean,
   ) =>
     request<Session>('sessions', {
       method: 'POST',
-      json: { title, folder_id: folderId, ...model, approvals },
+      json: { title, folder_id: folderId, ...model, approvals, work_in_branches: workInBranches },
     }),
   /** A new title or a folder saves the session too. */
   updateSession: (
     id: number,
-    changes: { title?: string; folder_id?: number | null } | ModelChoice | { approvals: Approvals } | { saved: boolean },
+    changes:
+      | { title?: string; folder_id?: number | null }
+      | ModelChoice
+      | { approvals: Approvals }
+      | { work_in_branches: boolean }
+      | { saved: boolean },
   ) =>
     request<Session>(`sessions/${id}`, { method: 'PATCH', json: changes }),
   deleteSession: (id: number) => request<void>(`sessions/${id}`, { method: 'DELETE' }),

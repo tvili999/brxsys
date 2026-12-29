@@ -71,7 +71,7 @@ macro_rules! session_columns {
         concat!(
             "id, folder_id, title, provider, model, effort, approvals, created_at, updated_at, \
              context_used, context_window, parent_id, parent_call, last_end, last_error, \
-             last_end_at, saved_at, phase, next_phase, \
+             last_end_at, saved_at, phase, next_phase, work_in_branches, \
              EXISTS (SELECT 1 FROM uis WHERE uis.session_id = sessions.id AND uis.waiting) \
              AS ui_waiting, \
              CASE WHEN saved_at IS NULL AND parent_id IS NULL THEN strftime('%Y-%m-%dT%H:%M:%fZ', ",
@@ -112,6 +112,9 @@ pub struct Session {
     /// For a subagent: the session that started it, and the id of the `agents_start` call that
     /// did.
     pub parent_id: Option<i64>,
+    /// Whether its model may give subagents the whole conversation (see `runs/side_job.rs`). Taken by the
+    /// next message's run; always off for a subagent.
+    pub work_in_branches: bool,
     parent_call: Option<String>,
     /// How its last run ended (`end_turn`, `stopped`, `error`, `round_limit`; `running` while one
     /// goes on), and with what error: how a subagent's card shows it once it's over.
@@ -285,6 +288,9 @@ struct CreateSession {
     model: ModelChoice,
     #[serde(default)]
     approvals: Option<String>,
+    /// As the settings say when left out.
+    #[serde(default)]
+    work_in_branches: Option<bool>,
     /// Kept until deleted; else temporary, deleted after a while without activity.
     #[serde(default)]
     saved: bool,
@@ -295,31 +301,38 @@ async fn create(
     State(state): State<AppState>,
     Json(body): Json<CreateSession>,
 ) -> Result<(StatusCode, Json<Session>), ApiError> {
-    let approvals = body.approvals.as_deref().unwrap_or("normal");
-    let session = insert(
-        &state,
-        user,
-        body.folder_id,
-        &body.title,
-        body.model,
-        approvals,
-        body.saved,
-    )
-    .await?;
+    let new = NewSession {
+        folder: body.folder_id,
+        title: &body.title,
+        model: body.model,
+        approvals: body.approvals.as_deref().unwrap_or("normal"),
+        work_in_branches: body.work_in_branches,
+        saved: body.saved,
+    };
+    let session = insert(&state, user, new).await?;
     Ok((StatusCode::CREATED, Json(session)))
 }
 
-/// Makes a session in the user's folder (or at the top), checked as the page's would be: saved, or
-/// temporary.
+/// A session to make.
+pub struct NewSession<'a> {
+    /// At the top of the tree without one.
+    pub folder: Option<i64>,
+    pub title: &'a str,
+    pub model: ModelChoice,
+    pub approvals: &'a str,
+    /// As the settings say when it's `None`.
+    pub work_in_branches: Option<bool>,
+    /// Else it's temporary.
+    pub saved: bool,
+}
+
+/// Makes a session of the user's, checked as the page's would be.
 pub async fn insert(
     state: &AppState,
     user: User,
-    folder: Option<i64>,
-    title: &str,
-    model: ModelChoice,
-    approvals: &str,
-    saved: bool,
+    new: NewSession<'_>,
 ) -> Result<Session, ApiError> {
+    let NewSession { folder, title, model, approvals, work_in_branches, saved } = new;
     let title = validate_title(title)?;
     if let Some(folder) = folder {
         folders::ensure_owned(&state.db, user, folder).await?;
@@ -328,8 +341,9 @@ pub async fn insert(
     let approvals = validate_approvals(approvals)?;
     Ok(sqlx::query_as(concat!(
         "INSERT INTO sessions (user_id, folder_id, title, provider, model, effort, approvals,
-             saved_at)
+             work_in_branches, saved_at)
          VALUES (?, ?, ?, ?, ?, ?, ?,
+             COALESCE(?, (SELECT work_in_branches FROM settings WHERE id = 1)),
              CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END)
          RETURNING ",
         session_columns!()
@@ -341,6 +355,7 @@ pub async fn insert(
     .bind(model.model)
     .bind(model.effort)
     .bind(approvals)
+    .bind(work_in_branches)
     .bind(saved)
     .fetch_one(&state.db)
     .await?)
@@ -400,6 +415,9 @@ struct UpdateSession {
     /// Taken by the next message's run.
     #[serde(default)]
     approvals: Option<String>,
+    /// Taken by the next message's run too. A subagent has no such switch.
+    #[serde(default)]
+    work_in_branches: Option<bool>,
     /// Saves the session, or makes it temporary again. A new title or a folder saves it too, unless
     /// this says otherwise.
     #[serde(default)]
@@ -453,6 +471,21 @@ async fn update(
             .bind(id)
             .execute(&mut *tx)
             .await?;
+    }
+    if let Some(on) = body.work_in_branches {
+        let changed = sqlx::query(
+            "UPDATE sessions SET work_in_branches = ? WHERE id = ? AND parent_id IS NULL",
+        )
+        .bind(on)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if changed == 0 {
+            return Err(ApiError::BadRequest(
+                "a subagent can't work in branches: it starts no subagents".into(),
+            ));
+        }
     }
     let ModelChoice {
         provider,

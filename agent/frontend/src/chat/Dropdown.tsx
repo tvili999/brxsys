@@ -14,13 +14,15 @@ export type DropdownOption<T extends string> = {
 export type DropdownProps<T extends string> = {
   /** What it sets, e.g. "Model"; shown muted before the value, and as the popover's heading. */
   label: string
+  /** What it does, in a sentence or two, above the options. */
+  description?: string
   value: T
   options: DropdownOption<T>[]
   onChange: (value: T) => void
 }
 
 /** A button showing the current value, opening a list of options above it. */
-export function Dropdown<T extends string>({ label, value, options, onChange }: DropdownProps<T>) {
+export function Dropdown<T extends string>({ label, description, value, options, onChange }: DropdownProps<T>) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
 
@@ -59,6 +61,7 @@ export function Dropdown<T extends string>({ label, value, options, onChange }: 
       {open && (
         <div className="dropdown-popover">
           <h3 className="dropdown-heading">{label}</h3>
+          {description && <p className="dropdown-description">{description}</p>}
           <ul role="listbox" aria-label={label}>
             {options.map((option) => (
               <li key={option.value}>

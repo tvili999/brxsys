@@ -719,7 +719,8 @@ mod tests {
                 "temporary_session_days": 3,
                 "default_model": null,
                 "voice_model": null,
-                "speech_to_text": null
+                "speech_to_text": null,
+                "work_in_branches": false
             })
         );
         for bad in [
@@ -750,7 +751,8 @@ mod tests {
                 "temporary_session_days": 3,
                 "default_model": null,
                 "voice_model": null,
-                "speech_to_text": null
+                "speech_to_text": null,
+                "work_in_branches": false
             })
         );
 
@@ -787,7 +789,8 @@ mod tests {
                 "temporary_session_days": 3,
                 "default_model": null,
                 "voice_model": null,
-                "speech_to_text": null
+                "speech_to_text": null,
+                "work_in_branches": false
             })
         );
         start(&agent, second, "hang").await.unwrap();

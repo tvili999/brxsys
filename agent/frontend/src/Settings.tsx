@@ -34,7 +34,7 @@ import { LANGUAGE_NAMES } from './voice/sentences'
 import { browserVoice } from './voice/sound'
 
 /** The settings that are whole numbers, each a field of a limits form. */
-type Limit = Exclude<keyof Settings, 'default_model' | 'voice_model' | 'speech_to_text'>
+type Limit = Exclude<keyof Settings, 'default_model' | 'voice_model' | 'speech_to_text' | 'work_in_branches'>
 
 /** A setting's field: the default an empty field stands for (the backend's), the most it may be
  * (none: any), and the unit shown after it, singular and plural. */
@@ -56,6 +56,9 @@ const DESCRIPTION =
 
 const DEFAULT_MODEL_DESCRIPTION =
   'The model new sessions start with, for everyone. You can still pick another one in a session. With no default, a new session starts with the model you used last.'
+
+const BRANCHES_DESCRIPTION =
+  'Whether new sessions work in branches, for everyone, also those that packages start. Long side jobs then run in a branch of the session, which knows its whole conversation, and only their result comes back. You can still change it in each session.'
 
 const VOICE_MODEL_DESCRIPTION =
   "The model that answers in the voice panel and writes the draft, for everyone. A mid-size one such as Sonnet suits it best: small ones forget more, and aren't always faster. With none chosen, it's the small model of the session's provider, at its lowest effort."
@@ -121,7 +124,8 @@ function parse(draft: string, { fallback, max = Number.MAX_SAFE_INTEGER }: Spec)
 }
 
 /** The settings page the system shows in the agent's settings (`/settings`): the default model, the
- * voice panel's, its speech recognition and its voices, the subagent limits, how long temporary sessions are kept, and the sounds. */
+ * voice panel's, its speech recognition and its voices, the subagent limits, whether
+ * sessions work in branches, how long temporary sessions are kept, and the sounds. */
 export function SettingsPage() {
   const state = useSyncExternalStore(session.subscribe, session.getState)
   const anonymous = state.status === 'anonymous'
@@ -168,6 +172,10 @@ export function SettingsPage() {
       <Card>
         <CardHeader title="Subagents" description={DESCRIPTION} />
         <LimitsForm fields={SUBAGENT_LIMITS} />
+      </Card>
+      <Card>
+        <CardHeader title="Work in branches" description={BRANCHES_DESCRIPTION} />
+        <BranchesForm />
       </Card>
       <Card>
         <CardHeader title="Temporary sessions" description={SESSIONS_DESCRIPTION} />
@@ -677,6 +685,91 @@ function TalkForm() {
       )}
       <div className="settings-actions">
         <Button type="submit" variant="primary" loading={saving} disabled={!changed || saving}>
+          Save
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+/** Whether new sessions work in branches, saved on its own. */
+function BranchesForm() {
+  const toast = useToast()
+  const [saved, setSaved] = useState<boolean | null>(null)
+  const [on, setOn] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let current = true
+    api
+      .settings()
+      .then(({ work_in_branches }) => {
+        if (!current) return
+        setSaved(work_in_branches)
+        setOn(work_in_branches)
+      })
+      .catch((err: unknown) => current && setLoadError(err instanceof Error ? err.message : String(err)))
+    return () => {
+      current = false
+    }
+  }, [attempt])
+
+  if (loadError) {
+    const retry = () => {
+      setLoadError(null)
+      setAttempt((n) => n + 1)
+    }
+    return (
+      <Banner
+        className="settings-banner"
+        title="Couldn't load the settings"
+        actions={<Button onClick={retry}>Try again</Button>}
+      >
+        {loadError}
+      </Banner>
+    )
+  }
+  if (saved === null) return null
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (on === saved || saving) return
+    setSaving(true)
+    try {
+      const { work_in_branches } = await api.updateSettings({ work_in_branches: on })
+      setSaved(work_in_branches)
+      setOn(work_in_branches)
+      setSaveError(null)
+      toast({ tone: 'green', message: 'Saved' })
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form className="settings-form" noValidate onSubmit={(event) => void submit(event)}>
+      <Field label="New sessions">
+        <Select
+          aria-label="Work in branches in new sessions"
+          value={on ? 'on' : 'off'}
+          onChange={(event) => setOn(event.target.value === 'on')}
+        >
+          <option value="off">Off</option>
+          <option value="on">On</option>
+        </Select>
+      </Field>
+      {saveError && (
+        <Banner className="settings-banner" title="Couldn't save the settings">
+          {saveError}
+        </Banner>
+      )}
+      <div className="settings-actions">
+        <Button type="submit" variant="primary" loading={saving} disabled={on === saved || saving}>
           Save
         </Button>
       </div>
