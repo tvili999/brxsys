@@ -5,6 +5,7 @@ import { TABS, type Tab } from '../route'
 import { ActivityList } from './ActivityList'
 import { CommentList } from './Comments'
 import { Execution } from './Execution'
+import { RunButton } from './RunButton'
 import type { Picked } from './shown'
 import { runDot, tabForKey } from './tabs'
 import { useActivity } from './useActivity'
@@ -20,6 +21,8 @@ const LOOKS = {
 
 type Props = {
   page: LoadedTask
+  /** Whether the task's column has a pipeline. */
+  runnable: boolean
   me: string | null
   tab: Tab
   onTab: (tab: Tab) => void
@@ -29,7 +32,7 @@ type Props = {
 }
 
 /** The task's conversation, its history and its automation runs, as tabs. */
-export function TaskTabs({ page, me, tab, onTab, picked, onPick }: Props) {
+export function TaskTabs({ page, runnable, me, tab, onTab, picked, onPick }: Props) {
   const id = useId()
   const buttons = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({})
   const comments = useComments(page)
@@ -98,13 +101,28 @@ export function TaskTabs({ page, me, tab, onTab, picked, onPick }: Props) {
           <Button
             size="sm"
             variant="ghost"
-            className="task-tabs-order"
+            className="task-tabs-action"
             icon={order === 'oldest' ? <ArrowDown /> : <ArrowUp />}
             title={order === 'oldest' ? 'Show the newest first' : 'Show the oldest first'}
             onClick={toggleOrder}
           >
             {order === 'oldest' ? 'Oldest first' : 'Newest first'}
           </Button>
+        )}
+        {tab === 'execution' && (
+          <RunButton
+            task={page.task}
+            runs={page.runs}
+            runnable={runnable}
+            onRun={page.runAgain}
+            onStop={(run) => void page.stopRun(run)}
+            onAnswer={(started) => {
+              // The button that had the focus is gone.
+              buttons.current.execution?.focus()
+              // The newest run is the one that just started.
+              if (started) onPick({ run: null, step: null })
+            }}
+          />
         )}
       </div>
       {/* Stays while it's hidden, so what's being written in it, or uploaded, isn't lost. */}
@@ -124,9 +142,7 @@ export function TaskTabs({ page, me, tab, onTab, picked, onPick }: Props) {
         )}
       </div>
       <div {...panel('execution')}>
-        {tab === 'execution' && (
-          <Execution runs={page.runs} me={me} picked={picked} onPick={onPick} onStop={(run) => void page.stopRun(run)} />
-        )}
+        {tab === 'execution' && <Execution runs={page.runs} me={me} picked={picked} onPick={onPick} />}
       </div>
     </div>
   )

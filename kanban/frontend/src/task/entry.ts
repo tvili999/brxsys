@@ -176,7 +176,11 @@ function sayRun(event: BoardEvent, run: Run | undefined): Said | null {
   if (event.kind === 'run.sessions_removed') return { look: 'deleted', text: ' deleted the sessions of its steps' }
   if (!run) return null
   const pick = { run: run.id, step: null }
-  if (event.kind === 'run.started') return { look: 'started', text: ' started', pick }
+  if (event.kind === 'run.started') {
+    // Someone asked for it, rather than a move.
+    if (event.data?.by_hand) return { look: 'started', who: event.actor, text: ` started the ${run.column_name} automation${event.data.again ? ' again' : ''}`, pick }
+    return { look: 'started', text: ' started', pick }
+  }
   if (event.kind !== 'run.ended') return null
   const took = run.ended_at && ` after ${formatDuration(run.started_at, run.ended_at)}`
   switch (event.data?.status) {

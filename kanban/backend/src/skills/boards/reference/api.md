@@ -51,6 +51,7 @@ The colours (of boards, task types and agent steps) are `accent`, `blue`, `peach
 | `POST /tasks/<id>/dependencies` | `depends_on` | The task waits on that one. |
 | `DELETE /tasks/<id>/dependencies/<other>` | | |
 | `DELETE /tasks/<id>/flag` | | Clears an automation's flag. |
+| `POST /tasks/<id>/runs` | | Runs the pipeline of the task's column again (see the `pipelines` skill). |
 
 ## Comments and files
 
