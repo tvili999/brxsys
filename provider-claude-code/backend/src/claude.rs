@@ -1,13 +1,18 @@
 //! Answering through `claude -p`, streaming stream-json. Built-in tools are off; the request's
 //! tools are given to it as MCP tools (see `mcp.rs`).
 //!
-//! A caller's `session` maps to a Claude Code session, three ways:
+//! A caller's `session` maps to a Claude Code session, four ways:
 //! - **Waiting:** a reply that calls tools ends the answer, but `claude` goes on: it waits inside
 //!   the tool calls. When the next request brings exactly their results, they answer the calls and
 //!   the same process streams on.
 //! - **Resumed:** when a request continues the conversation as the last answer left it, with a new
 //!   message, that session is resumed with only the message, so Claude Code keeps its history and
 //!   prompt cache.
+//! - **Branched:** when a new session's `branch_of` names a conversation its messages start with,
+//!   that one's session is forked (`--fork-session`) with only what's new. The original may be
+//!   answering or waiting meanwhile, and its session file then has more than the messages it's known
+//!   to match, such as half a reply. So a fork always starts at a point where they did match: the
+//!   end of one of its answers, by the uuid of the last message (`--resume-session-at`).
 //! - **Fresh:** otherwise (no session id, a restart, an edited or compacted conversation), a new
 //!   session starts from the conversation written out as text, tool calls included.
 
@@ -41,6 +46,9 @@ const WAIT_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// What `claude` waits for one MCP call, in ms: longer than the wait above, so it's never what ends
 /// it.
 const MCP_TOOL_TIMEOUT: &str = "3600000";
+/// How long after a fork that couldn't start it's tried again. `claude` writes its session file
+/// some 50 ms behind its output, so the point of an answer that just ended may not be there yet.
+const FORK_RETRY: Duration = Duration::from_millis(200);
 
 pub struct Sessions {
     /// Where every run starts. Claude Code files its sessions by working directory, so it must
@@ -48,6 +56,27 @@ pub struct Sessions {
     workdir: PathBuf,
     bridge: Arc<Bridge>,
     conversations: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Conversation>>>>,
+    /// Where the callers' conversations can be branched. Apart from the conversations, whose locks
+    /// are held for whole answers.
+    trunks: Mutex<HashMap<String, Trunk>>,
+}
+
+/// A conversation as others can branch from it.
+struct Trunk {
+    claude_session: String,
+    transcript: Arc<Vec<Fingerprint>>,
+    /// After each answer: how many messages of the transcript the session held, and the uuid of the
+    /// last one.
+    points: Vec<(usize, String)>,
+}
+
+/// Where a branch leaves its original.
+#[derive(Clone)]
+struct Fork {
+    claude_session: String,
+    at: String,
+    /// How many of the branch's messages the original's session holds up to there.
+    messages: usize,
 }
 
 /// A caller's conversation as Claude Code has it.
@@ -55,7 +84,7 @@ pub struct Sessions {
 struct Conversation {
     /// Its session, and the messages the session holds.
     claude_session: Option<String>,
-    transcript: Vec<Fingerprint>,
+    transcript: Arc<Vec<Fingerprint>>,
     waiting: Option<Waiting>,
     /// Counts the waits, so the limit of an old one doesn't end a newer one.
     waits: u64,
@@ -102,12 +131,61 @@ impl Sessions {
             workdir,
             bridge,
             conversations: Mutex::default(),
+            trunks: Mutex::default(),
         })
     }
 
     fn conversation(&self, session: &str) -> Arc<tokio::sync::Mutex<Conversation>> {
         let mut conversations = self.conversations.lock().unwrap();
         Arc::clone(conversations.entry(session.to_owned()).or_default())
+    }
+
+    /// Notes that the session's Claude Code session holds the transcript, up to the message `at`.
+    fn add_point(
+        &self,
+        session: &str,
+        claude_session: &str,
+        transcript: Arc<Vec<Fingerprint>>,
+        at: String,
+    ) {
+        let mut trunks = self.trunks.lock().unwrap();
+        let point = (transcript.len(), at);
+        match trunks.get_mut(session) {
+            Some(trunk) if trunk.claude_session == claude_session => {
+                trunk.transcript = transcript;
+                trunk.points.push(point);
+            }
+            _ => {
+                let trunk = Trunk {
+                    claude_session: claude_session.to_owned(),
+                    transcript,
+                    points: vec![point],
+                };
+                trunks.insert(session.to_owned(), trunk);
+            }
+        }
+    }
+
+    /// The last point of the original that the messages go on from.
+    fn fork(&self, original: &str, earlier: &[Message]) -> Option<Fork> {
+        let trunks = self.trunks.lock().unwrap();
+        let trunk = trunks.get(original)?;
+        let common = trunk
+            .transcript
+            .iter()
+            .zip(earlier)
+            .take_while(|(held, message)| **held == Fingerprint::of(message))
+            .count();
+        let (messages, at) = trunk
+            .points
+            .iter()
+            .rev()
+            .find(|(messages, _)| *messages <= common)?;
+        Some(Fork {
+            claude_session: trunk.claude_session.clone(),
+            at: at.clone(),
+            messages: *messages,
+        })
     }
 }
 
@@ -140,7 +218,23 @@ pub async fn answer(
     };
     let goes_on = held
         .as_deref()
-        .is_some_and(|held| held.transcript == fingerprints(earlier));
+        .is_some_and(|held| *held.transcript == fingerprints(earlier));
+
+    let start = |session: &str, origin: Origin| {
+        let input = not_a_command(match &origin {
+            Origin::Fresh => render(earlier, last),
+            Origin::Resumed => prompt(last),
+            Origin::Forked(fork) => render_branch(earlier, last, fork.messages),
+        });
+        let start = Start {
+            claude: account.claude().into(),
+            workdir: sessions.workdir.clone(),
+            token: token.clone(),
+            session: session.to_owned(),
+            origin,
+        };
+        start.spawn(&request, &input, &sessions.bridge)
+    };
 
     // The results for a waiting `claude`: they answer its calls.
     let waiting = held.as_deref_mut().and_then(|held| held.waiting.take());
@@ -159,7 +253,9 @@ pub async fn answer(
         _ => None,
     };
 
-    let claude_session = match process {
+    // What to try next when a fork can't start.
+    let mut fallbacks = Vec::new();
+    let mut claude_session = match process {
         Some(_) => held
             .as_deref()
             .and_then(|held| held.claude_session.clone())
@@ -169,27 +265,28 @@ pub async fn answer(
                 .as_deref()
                 .and_then(|held| held.claude_session.clone())
                 .filter(|_| goes_on && last.tool_results().next().is_none());
-            let claude_session = resume
-                .clone()
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            let input = not_a_command(match resume {
-                Some(_) => prompt(last),
-                None => render(earlier, last),
-            });
+            // A branch leaves its original only once: with an answer, it's on its own.
+            let fork = request
+                .branch_of
+                .as_deref()
+                .filter(|_| held.as_deref().is_none_or(|held| held.transcript.is_empty()))
+                .and_then(|original| sessions.fork(original, earlier));
             tracing::debug!(
                 session = request.session.as_deref(),
                 resume = resume.is_some(),
+                fork = fork.is_some(),
                 messages = request.messages.len(),
                 "answering"
             );
-            let start = Start {
-                claude: account.claude().into(),
-                workdir: sessions.workdir.clone(),
-                token,
-                session: claude_session.clone(),
-                resume: resume.is_some(),
+            let (claude_session, origin) = match (resume, fork) {
+                (Some(session), _) => (session, Origin::Resumed),
+                (None, Some(fork)) => {
+                    fallbacks = vec![Origin::Forked(fork.clone()), Origin::Fresh];
+                    (new_session(), Origin::Forked(fork))
+                }
+                (None, None) => (new_session(), Origin::Fresh),
             };
-            match start.spawn(&request, &input, &sessions.bridge) {
+            match start(&claude_session, origin) {
                 Ok(started) => process = Some(started),
                 Err(message) => {
                     let _ = tx
@@ -209,7 +306,26 @@ pub async fn answer(
     };
 
     let mut reply = Vec::new();
-    let outcome = process.stream(&tx, &mut reply).await;
+    let mut outcome = process.stream(&tx, &mut reply).await;
+    for origin in fallbacks {
+        if process.parser.started || !matches!(outcome, Outcome::Failed { .. }) {
+            break;
+        }
+        if let Origin::Forked(_) = origin {
+            tokio::time::sleep(FORK_RETRY).await;
+        } else {
+            // E.g. the original's session file is gone.
+            tracing::info!("couldn't fork the original's session: starting fresh");
+        }
+        claude_session = new_session();
+        outcome = match start(&claude_session, origin) {
+            Ok(started) => {
+                process = started;
+                process.stream(&tx, &mut reply).await
+            }
+            Err(message) => failed(message),
+        };
+    }
     let reply = Message {
         role: Role::Assistant,
         content: reply,
@@ -219,7 +335,13 @@ pub async fn answer(
             if let (Some(held), Some(conversation)) = (held.as_deref_mut(), &conversation) {
                 let mut transcript = fingerprints(&request.messages);
                 transcript.push(Fingerprint::of(&reply));
-                held.transcript = transcript;
+                held.transcript = Arc::new(transcript);
+                if let (Some(session), Some(at)) =
+                    (request.session.as_deref(), process.parser.last.take())
+                {
+                    let transcript = Arc::clone(&held.transcript);
+                    sessions.add_point(session, &claude_session, transcript, at);
+                }
                 held.claude_session = Some(claude_session);
                 if let Outcome::Paused = outcome {
                     held.waits += 1;
@@ -244,6 +366,10 @@ pub async fn answer(
         }
         Outcome::CallerLeft => {}
     }
+}
+
+fn new_session() -> String {
+    uuid::Uuid::new_v4().to_string()
 }
 
 /// Whether the message is exactly the results of the calls.
@@ -297,12 +423,21 @@ fn failed(message: String) -> Outcome {
     }
 }
 
+/// What a `claude`'s session starts from.
+enum Origin {
+    Fresh,
+    /// The session itself, as it was left.
+    Resumed,
+    /// Another conversation's session, which stays as it is.
+    Forked(Fork),
+}
+
 struct Start {
     claude: PathBuf,
     workdir: PathBuf,
     token: String,
     session: String,
-    resume: bool,
+    origin: Origin,
 }
 
 impl Start {
@@ -321,10 +456,9 @@ impl Start {
             .args(["--setting-sources", ""])
             .args(["--model", &request.model])
             .args([
-                if self.resume {
-                    "--resume"
-                } else {
-                    "--session-id"
+                match self.origin {
+                    Origin::Resumed => "--resume",
+                    Origin::Fresh | Origin::Forked(_) => "--session-id",
                 },
                 &self.session,
             ])
@@ -345,6 +479,11 @@ impl Start {
             None => {
                 command.arg("--strict-mcp-config");
             }
+        }
+        if let Origin::Forked(fork) = &self.origin {
+            command
+                .args(["--resume", &fork.claude_session, "--fork-session"])
+                .args(["--resume-session-at", &fork.at]);
         }
         if let Some(effort) = request.effort {
             command.args(["--effort", effort.as_str()]);
@@ -481,6 +620,10 @@ struct Parser {
     usage: Usage,
     /// This answer's `rate_limit_event` that said a limit refused it: its `rate_limit_info`.
     rejected: Option<Value>,
+    /// Whether the session was opened: without that, the model wasn't asked.
+    started: bool,
+    /// The uuid of the last assistant message, as the session file has it too.
+    last: Option<String>,
 }
 
 /// Words of Claude Code's usage-limit messages, for a failed result that doesn't name its kind.
@@ -496,7 +639,16 @@ impl Parser {
     fn feed(&mut self, message: &Value) -> (Vec<Event>, Option<Outcome>) {
         match message["type"].as_str() {
             Some("stream_event") => self.stream_event(&message["event"]),
-            Some("assistant") => (self.assistant(&message["message"], &message["error"]), None),
+            Some("system") => {
+                self.started |= message["subtype"] == "init";
+                (Vec::new(), None)
+            }
+            Some("assistant") => {
+                if let Some(uuid) = message["uuid"].as_str() {
+                    self.last = Some(uuid.to_owned());
+                }
+                (self.assistant(&message["message"], &message["error"]), None)
+            }
             Some("rate_limit_event") => {
                 let info = &message["rate_limit_info"];
                 if info["status"] == "rejected" {
@@ -676,7 +828,6 @@ fn unix_seconds(at: f64) -> u64 {
     }
 }
 
-/// A conversation Claude Code hasn't seen, as one prompt: the earlier messages, then the last.
 /// The prompt, so `claude -p` doesn't take it for one of its own commands: it runs a prompt that
 /// starts with a built-in's name (e.g. `/compact`) as that command, `--disable-slash-commands`
 /// notwithstanding, and the model never sees it. A space in front keeps it a prompt.
@@ -688,15 +839,44 @@ fn not_a_command(prompt: String) -> String {
     }
 }
 
+/// A conversation Claude Code hasn't seen, as one prompt: the earlier messages, then the last.
 fn render(earlier: &[Message], last: &Message) -> String {
+    let intro = "This conversation started elsewhere. Here it is so far, with earlier tool calls \
+                 and their results written out as text; call tools only as tools, never by writing \
+                 them out. Continue it by answering the last message.";
+    write_out(intro, earlier, last)
+}
+
+/// What a branch adds to the first `held` messages, which the original's session holds, as one
+/// prompt. When those end with tool calls, the fork has no results for them, and Claude Code drops
+/// them from the fork's session after its first answer: they're written out again, for the results
+/// to belong to something.
+fn render_branch(earlier: &[Message], last: &Message, held: usize) -> String {
+    let (held, new) = earlier.split_at(held);
+    let calls: Vec<_> = held
+        .last()
+        .into_iter()
+        .flat_map(|message| &message.content)
+        .filter(|block| matches!(block, ContentBlock::ToolUse { .. }))
+        .cloned()
+        .collect();
+    let calls = (!calls.is_empty()).then_some(Message {
+        role: Role::Assistant,
+        content: calls,
+    });
+    let new: Vec<_> = calls.into_iter().chain(new.iter().cloned()).collect();
+    let intro = "This is a branch of the conversation above, which goes on elsewhere. Here is what \
+                 the branch adds, starting with any tool calls that weren't finished above, with \
+                 calls and results written out as text; call tools only as tools, never by writing \
+                 them out. Continue it by answering the last message.";
+    write_out(intro, &new, last)
+}
+
+fn write_out(intro: &str, earlier: &[Message], last: &Message) -> String {
     if earlier.is_empty() && last.tool_results().next().is_none() {
         return prompt(last);
     }
-    let mut text = String::from(
-        "This conversation started elsewhere. Here it is so far, with earlier tool calls and their \
-         results written out as text; call tools only as tools, never by writing them out. \
-         Continue it by answering the last message.\n\n<conversation>\n",
-    );
+    let mut text = format!("{intro}\n\n<conversation>\n");
     for message in earlier {
         let tag = match message.role {
             Role::User => "user",
