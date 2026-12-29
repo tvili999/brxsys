@@ -968,11 +968,12 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
             onFail={fail}
           />
         )}
-        {voiceOpen && choice && (
+        {voiceOpen && choice && providers && (
           <VoicePanel
             key={activeSession.id}
             session={activeSession.id}
             model={choice}
+            providers={providers}
             onSent={(sent) => voiceSent(activeSession.id, sent)}
             onClose={() => closePanel()}
           />

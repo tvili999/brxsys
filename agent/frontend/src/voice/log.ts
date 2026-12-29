@@ -1,0 +1,318 @@
+/** What the debug view shows, made from the voice conversation's events: an entry for each phrase,
+ * turn, call and action, with its bars on the timeline, and the timeline's axis. All times are by the
+ * clock of the events, in ms. */
+
+import type { VoiceEvent, VoicePurpose, VoiceTiming } from '../api'
+import type { Phrase } from './conversation'
+import { timingOf, type Hearing } from './hearing'
+
+export const LANES = ['voice', 'text', 'reply', 'draft', 'actions'] as const
+export type Lane = (typeof LANES)[number]
+
+/** From when to when; null while it still goes on. */
+type Span = { from: number; to: number | null }
+
+export type Bar = Span & {
+  lane: Lane
+  /** `about`: its start or end is only when text came, as the recognizer didn't tell better. */
+  look: 'voice' | 'about' | 'text' | 'call' | 'cancelled' | 'failed' | 'action'
+  /** A part that's only waiting: for a call's first text, or for the text of what was said. */
+  waiting?: Span
+}
+
+export type Entry = {
+  /** Stays the same while it goes on: a phrase's is by its key, the others' by their event. */
+  id: string
+  kind: 'phrase' | 'turn' | VoicePurpose | 'edit' | 'send'
+  label: string
+  at: number
+  status: 'running' | 'done' | 'cancelled' | 'failed'
+  timing: string
+  text: string
+  bars: Bar[]
+  /** For a phrase: what it was understood as on the way, `before` its time (see `VoiceTiming`). */
+  interims?: VoiceTiming['interims']
+  leftOut?: number
+  /** For a call: its events. */
+  call?: Call
+  /** What the details show as JSON. */
+  source: unknown
+}
+
+export type CallEnd = Extract<VoiceEvent, { kind: 'call_finished' | 'call_cancelled' | 'call_failed' }>
+export type Call = { started: Extract<VoiceEvent, { kind: 'call_started' }>; end: CallEnd | null }
+
+/** No call takes longer (see `CALL_TIMEOUT` in the backend). One that seems to was cut off by a restart
+ * of the backend, which only marked it once it was up again. */
+const MAX_CALL_MS = 125_000
+
+export const seconds = (ms: number) => `${(Math.max(0, ms) / 1000).toFixed(1)} s`
+
+/** How a phrase's voice became text, with only what's known of it. */
+function phraseTiming({ speech_start, speech_end, interims }: VoiceTiming): string {
+  if (speech_start !== null && speech_end !== null) {
+    return `${seconds(speech_start - speech_end)} of voice, text after ${seconds(speech_end)}`
+  }
+  if (speech_end !== null) return `text ${seconds(speech_end)} after the voice`
+  if (speech_start !== null) return `text ${seconds(speech_start)} after the voice began`
+  return interims.length > 0 ? `${seconds(interims[0].before)} from first to final text` : ''
+}
+
+/** A phrase's bars, by its final text's time (or by now, for one that's still being said). */
+function phraseBars(final: number, { speech_start, speech_end, interims }: VoiceTiming, over: boolean): Bar[] {
+  const bars: Bar[] = []
+  const end = over ? final : null
+  const first = interims.at(0)?.before
+  const start = speech_start ?? first ?? speech_end
+  if (start !== null && start !== undefined) {
+    // Without its end from the recognizer, the voice went on at least until the last text changed.
+    const to = speech_end !== null ? final - speech_end : over ? final - (interims.at(-1)?.before ?? 0) : null
+    const known = speech_start !== null && (speech_end !== null || !over)
+    bars.push({ lane: 'voice', look: known ? 'voice' : 'about', from: final - start, to })
+  }
+  const text = first ?? speech_end ?? (over ? 0 : null)
+  if (text !== null) {
+    const from = final - text
+    const waiting = speech_end === null ? undefined : { from: Math.max(from, final - speech_end), to: end }
+    bars.push({ lane: 'text', look: 'text', from, to: end, waiting })
+  }
+  return bars
+}
+
+const NO_TIMING: VoiceTiming = { waited: 0, speech_start: null, speech_end: null, interims: [], left_out: 0 }
+
+function phraseEntry(number: number, key: string, text: string, final: number, timing: VoiceTiming, source: unknown): Entry {
+  return {
+    id: `phrase-${key}`,
+    kind: 'phrase',
+    label: `Phrase ${number}`,
+    at: final,
+    status: 'done',
+    timing: phraseTiming(timing),
+    text,
+    bars: phraseBars(final, timing, true),
+    interims: timing.interims,
+    leftOut: timing.left_out,
+    source,
+  }
+}
+
+const LABELS: Record<VoicePurpose, string> = { reply: 'Reply', draft: 'Draft' }
+
+function callEntry({ started, end }: Call, first: number | null): Entry {
+  const from = Date.parse(started.at)
+  const ended = end && Date.parse(end.at)
+  const lost = ended !== null && ended - from > MAX_CALL_MS
+  const to = lost ? (first ?? from) : ended
+  const status = !end ? 'running' : end.kind === 'call_finished' ? 'done' : end.kind === 'call_failed' ? 'failed' : 'cancelled'
+  const timing = [
+    first !== null ? `first text after ${seconds(first - from)}` : status === 'running' ? 'waiting for text' : '',
+    to === null || lost ? '' : `${status === 'done' ? 'done' : status} after ${seconds(to - from)}`,
+  ]
+  return {
+    id: `event-${started.id}`,
+    kind: started.purpose,
+    label: LABELS[started.purpose],
+    at: from,
+    status,
+    timing: timing.filter(Boolean).join(', '),
+    text: !end ? '' : end.kind === 'call_failed' ? [end.error, end.text].filter(Boolean).join(': ') : end.text,
+    bars: [
+      {
+        lane: started.purpose,
+        look: status === 'cancelled' || status === 'failed' ? status : 'call',
+        from,
+        to,
+        waiting: { from, to: first ?? to },
+      },
+    ],
+    call: { started, end },
+    source: started,
+  }
+}
+
+/** Which phrases a turn has: the ones said since the last. */
+function turnText(from: number, to: number): string {
+  if (from > to) return 'Asks the model again'
+  if (from === to) return `Phrase ${to} goes to the model`
+  return `Phrases ${from} ${to - from === 1 ? 'and' : 'to'} ${to} go to the model`
+}
+
+/** The entries of the events from the first on, in their order. */
+export function entriesOf(events: readonly VoiceEvent[]): Entry[] {
+  const entries: Entry[] = []
+  /** Where each call's entry is, with what's known of it. */
+  const calls = new Map<number, { index: number; call: Call; first: number | null }>()
+  let phrases = 0
+  let turned = 0
+  let lastFinal = 0
+  for (const event of events) {
+    const at = Date.parse(event.at)
+    const base = { id: `event-${event.id}`, at, status: 'done' as const, bars: [], source: event }
+    switch (event.kind) {
+      case 'heard': {
+        const timing = event.timing ?? NO_TIMING
+        lastFinal = at - timing.waited
+        phrases += 1
+        entries.push(phraseEntry(phrases, event.key, event.text, lastFinal, timing, event))
+        break
+      }
+      case 'turn_ended':
+        entries.push({
+          ...base,
+          kind: 'turn',
+          label: 'Turn ends',
+          timing: phrases > turned ? `${seconds(at - lastFinal)} after the last text` : '',
+          text: turnText(turned + 1, phrases),
+        })
+        turned = phrases
+        break
+      case 'call_started': {
+        const call = { started: event, end: null }
+        calls.set(event.id, { index: entries.length, call, first: null })
+        entries.push(callEntry(call, null))
+        break
+      }
+      case 'first_text':
+      case 'call_finished':
+      case 'call_cancelled':
+      case 'call_failed': {
+        const known = calls.get(event.call)
+        if (!known) break
+        if (event.kind === 'first_text') known.first = at
+        else known.call = { ...known.call, end: event }
+        entries[known.index] = callEntry(known.call, known.first)
+        break
+      }
+      case 'edited':
+      case 'sent': {
+        const sent = event.kind === 'sent'
+        entries.push({
+          ...base,
+          kind: sent ? 'send' : 'edit',
+          label: sent ? 'Sent' : 'Edited',
+          timing: sent ? 'to the session' : 'by hand',
+          text: event.text,
+          bars: [{ lane: 'actions', look: 'action', from: at, to: at }],
+        })
+        break
+      }
+    }
+  }
+  return entries
+}
+
+/** The entries of what the page has and the events don't yet: phrases on their way to the backend, and
+ * the one being said. `skew` is how far the events' clock is ahead of the page's. */
+export function liveEntries(stored: readonly Entry[], unsent: readonly Phrase[], hearing: Hearing | null, skew: number): Entry[] {
+  const known = new Set(stored.filter(({ kind }) => kind === 'phrase').map(({ id }) => id))
+  let number = known.size
+  const entries: Entry[] = []
+  for (const { key, text, language, hearing, at } of unsent) {
+    if (known.has(`phrase-${key}`)) continue
+    const timing = timingOf(hearing, at, at)
+    number += 1
+    entries.push(phraseEntry(number, key, text, at + skew, timing, { key, text, language, timing, stored: false }))
+  }
+  if (hearing) {
+    const { key, speechStart, speechEnd, interims } = hearing
+    const last = Math.max(speechStart ?? 0, speechEnd ?? 0, interims.at(-1)?.at ?? 0)
+    const timing = timingOf(hearing, last, last)
+    entries.push({
+      ...phraseEntry(number + 1, key, interims.at(-1)?.text ?? '', last + skew, timing, { key, timing, stored: false }),
+      status: 'running',
+      timing: speechEnd !== null ? 'turning voice into text' : 'being said',
+      bars: phraseBars(last + skew, timing, false),
+    })
+  }
+  return entries
+}
+
+/** The axis: how many px a ms is; quiet times longer than this are cut out, and how wide the cut is. */
+const PX_PER_MS = 0.07
+const QUIET_MS = 5_000
+const CUT_PX = 64
+/** The room after the last thing before a cut, or at the end. */
+const AFTER_MS = 800
+const TICK_MS = 2_000
+
+type Segment = { from: number; to: number; x: number }
+export type Axis = { segments: Segment[]; width: number }
+
+/** The end of a bar, for one that still goes on: now, as far as it can be. */
+export const endOf = ({ from, to }: Span, now: number) => to ?? Math.min(Math.max(from, now), from + MAX_CALL_MS)
+
+/** One axis for all the bars, without the long quiet times between them: conversations go on over
+ * days. */
+export function axisOf(bars: readonly Bar[], now: number): Axis {
+  const spans = bars.map((bar) => ({ from: bar.from, to: endOf(bar, now) })).sort((a, b) => a.from - b.from)
+  const segments: Segment[] = []
+  for (const { from, to } of spans) {
+    const last = segments.at(-1)
+    if (last && from - last.to <= QUIET_MS) last.to = Math.max(last.to, to)
+    else segments.push({ from, to, x: last ? segmentEnd(last) + CUT_PX : 0 })
+  }
+  const last = segments.at(-1)
+  return { segments, width: last ? segmentEnd(last) : 0 }
+}
+
+const segmentEnd = ({ from, to, x }: Segment) => x + (to - from + AFTER_MS) * PX_PER_MS
+
+/** Where a time is on the axis, in px. */
+export function xOf({ segments }: Axis, time: number): number {
+  let low = 0
+  let high = segments.length - 1
+  while (low < high) {
+    const middle = (low + high + 1) >> 1
+    if (segments[middle].from <= time) low = middle
+    else high = middle - 1
+  }
+  const segment = segments[low]
+  if (!segment) return 0
+  return Math.min(segment.x + Math.max(0, time - segment.from) * PX_PER_MS, segmentEnd(segment))
+}
+
+/** The axis' marks between two places on it: the times, from `start` on, and the cuts. */
+export function marksOf({ segments }: Axis, start: number, left: number, right: number) {
+  const ticks: { x: number; time: number }[] = []
+  const cuts: { x: number; width: number; quiet: number }[] = []
+  for (const [index, segment] of segments.entries()) {
+    const end = segmentEnd(segment)
+    if (segment.x > right) break
+    const next = segments.at(index + 1)
+    if (next && next.x >= left) cuts.push({ x: end, width: CUT_PX, quiet: next.from - segment.to })
+    if (end < left) continue
+    const shown = segment.from + Math.max(0, left - segment.x) / PX_PER_MS
+    for (let time = Math.ceil((shown - start) / TICK_MS) * TICK_MS; ; time += TICK_MS) {
+      const x = segment.x + (start + time - segment.from) * PX_PER_MS
+      if (x > Math.min(end, right)) break
+      ticks.push({ x, time })
+    }
+  }
+  return { ticks, cuts }
+}
+
+/** When the conversation started: the times shown count from it. */
+export function startOf(entries: readonly Entry[]): number {
+  let start = Infinity
+  for (const { at, bars } of entries) start = Math.min(start, at, ...bars.map(({ from }) => from))
+  return start === Infinity ? 0 : start
+}
+
+/** A time since the start: `0:43`, with `tenths` `0:43.6`, and with hours once there are. */
+export function clock(ms: number, tenths = false): string {
+  const all = Math.max(0, Math.floor(ms / 100))
+  const [s, m, h] = [Math.floor(all / 10) % 60, Math.floor(all / 600) % 60, Math.floor(all / 36_000)]
+  const two = (value: number) => String(value).padStart(2, '0')
+  return `${h > 0 ? `${h}:${two(m)}` : m}:${two(s)}${tenths ? `.${all % 10}` : ''}`
+}
+
+/** About how long a quiet time was. */
+export function roughly(ms: number): string {
+  const s = Math.round(ms / 1000)
+  if (s < 60) return `${s} s`
+  if (s < 3_600) return `${Math.round(s / 60)} min`
+  if (s < 86_400) return `${Math.round(s / 3_600)} h`
+  const days = Math.round(s / 86_400)
+  return days === 1 ? '1 day' : `${days} days`
+}

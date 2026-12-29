@@ -294,7 +294,7 @@ export type VoicePurpose = 'reply' | 'draft'
 /** Something that happened in a session's voice conversation (see `voice.rs`), with its place in the
  * order and its time. */
 export type VoiceEvent = { id: number; at: string } & (
-  | { kind: 'heard'; key: string; text: string; language: string }
+  | { kind: 'heard'; key: string; text: string; language: string; timing?: VoiceTiming }
   | { kind: 'turn_ended' }
   /** `through` is the last phrase it reads, by its event. */
   | {
@@ -321,12 +321,33 @@ export type VoiceEvent = { id: number; at: string } & (
   | { kind: 'sent'; text: string; through: number }
 )
 
+/** How a phrase was heard, for the debug view. Its times are in ms back from when the phrase's final
+ * text came, which was `waited` before the event's own time. */
+export type VoiceTiming = {
+  waited: number
+  /** When the user started and stopped speaking, where the recognizer told. */
+  speech_start: number | null
+  speech_end: number | null
+  /** What it was understood as on the way, and how many more of those there were. */
+  interims: { before: number; text: string }[]
+  left_out: number
+}
+
+/** What a call of the voice model was sent. */
+export type VoiceRequest = {
+  model: string
+  effort?: Effort | null
+  system?: string | null
+  messages: { role: 'user' | 'assistant'; content: ContentBlock[] }[]
+}
+
 /** What the stream of a voice conversation sends: its events, and between them the text the calls
- * write (`whole`: all of it so far). `ready` comes once everything stored did. */
+ * write (`whole`: all of it so far). `ready` comes once everything stored did, with the time by the
+ * clock the events have theirs from. */
 export type VoiceStreamEvent =
   | ({ type: 'event' } & VoiceEvent)
   | { type: 'text'; call: number; text: string; whole: boolean }
-  | { type: 'ready' }
+  | { type: 'ready'; now: string }
 
 /** What the user chose in the voice panel, on all their devices. */
 export type VoicePreferences = { language: 'hu' | 'en' | null; audio_notice_seen: boolean }
@@ -584,8 +605,13 @@ export const api = {
         await call(`sessions/${sessionId}/voice/events${after === undefined ? '' : `?after=${after}`}`, { signal }),
         onActivity,
       ),
+    /** All its events, from the first on. */
+    history: (sessionId: number) => request<VoiceEvent[]>(`sessions/${sessionId}/voice/history`),
+    /** What a call was sent. */
+    request: (sessionId: number, callId: number, signal?: AbortSignal) =>
+      request<VoiceRequest>(`sessions/${sessionId}/voice/calls/${callId}`, { signal }),
     /** A phrase the user said; sent again with the same key, it's kept once. */
-    heard: (sessionId: number, phrase: { key: string; text: string; language: string }) =>
+    heard: (sessionId: number, phrase: { key: string; text: string; language: string; timing: VoiceTiming }) =>
       sendKept(`sessions/${sessionId}/voice/heard`, 'POST', phrase),
     /** The user goes on speaking: cancels the calls that run. */
     cancel: (sessionId: number) => request<void>(`sessions/${sessionId}/voice/cancel`, { method: 'POST' }),

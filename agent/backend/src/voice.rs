@@ -4,7 +4,8 @@
 //!
 //! Everything that happens is an event, stored in order with its time (`voice_events`): the page
 //! builds what it shows from them alone, and gets them as a stream ([`events`]). The kinds:
-//! - `heard`: a phrase the user said (`text`, `language`, and the page's `key` for it);
+//! - `heard`: a phrase the user said (`text`, `language`, the page's `key` for it, and its
+//!   `timing`, see [`Timing`]);
 //! - `turn_ended`: the user stopped speaking, and calls start;
 //! - `call_started`: a call of the model, for its `purpose` (see [`Purpose`]), which reads the
 //!   phrases up to the event `through`. What it was sent is kept beside it;
@@ -16,6 +17,9 @@
 //!
 //! The text a call writes goes to the pages as it comes, between the events, and is stored when the
 //! call is over.
+//!
+//! The debug view shows all of it from the start ([`history`]), and what a call was sent
+//! ([`request`]).
 //!
 //! After a turn two calls start together, one to answer and one to rewrite the draft. Whatever the
 //! user says next cancels those still running; as each reads the whole conversation since the last
@@ -65,6 +69,8 @@ const MAX_TITLE_CHARS: usize = 60;
 /// The languages the panel offers.
 const LANGUAGES: [(&str, &str); 2] = [("hu", "Hungarian"), ("en", "English")];
 const MAX_KEY_LEN: usize = 100;
+/// How many interim texts are kept of a phrase.
+const MAX_INTERIMS: usize = 200;
 /// How long a call may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 /// How long the small model found for a session is used before its provider is asked again: asking
@@ -176,8 +182,9 @@ enum Live {
     Event(Arc<Event>),
     /// More of a call's text, or, for a page that just came, all of it so far.
     Text { call: i64, text: String, whole: bool },
-    /// The page has everything that was stored, and what comes is new.
-    Ready,
+    /// The page has everything that was stored, and what comes is new. With the time now, by the
+    /// clock the events have theirs from: the page's own may be off.
+    Ready { now: String },
 }
 
 impl Live {
@@ -187,7 +194,7 @@ impl Live {
             Self::Text { call, text, whole } => {
                 ("text", json!({ "call": call, "text": text, "whole": whole }))
             }
-            Self::Ready => ("ready", json!({})),
+            Self::Ready { now } => ("ready", json!({ "now": now })),
         };
         SseEvent::default().event(name).data(data.to_string())
     }
@@ -894,6 +901,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/voice/preferences", get(preferences).patch(prefer))
         .route("/sessions/{id}/voice/events", get(events))
+        .route("/sessions/{id}/voice/history", get(history))
+        .route("/sessions/{id}/voice/calls/{call}", get(request))
         .route("/sessions/{id}/voice/heard", post(heard))
         .route("/sessions/{id}/voice/cancel", post(cancel))
         .route("/sessions/{id}/voice/turn", post(turn))
@@ -946,7 +955,10 @@ async fn events(
             text: call.text.clone(),
             whole: true,
         }));
-        first.push(Live::Ready);
+        let now = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+            .fetch_one(&state.db)
+            .await?;
+        first.push(Live::Ready { now });
         (first, voice.live.subscribe())
     };
     let rest = stream::unfold(receiver, |mut receiver| async move {
@@ -957,12 +969,66 @@ async fn events(
     Ok(runs::sse(all.map(|live| Ok::<_, Infallible>(live.sse()))))
 }
 
+/// All the events of the conversation, also those from before the last draft was sent.
+async fn history(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    sessions::ensure_owned(&state.db, user, id).await?;
+    let events = load_after(&state.db, id, 0).await?;
+    Ok(Json(events.iter().map(Event::json).collect()))
+}
+
+/// What a call (by its `call_started` event) was sent.
+async fn request(
+    user: User,
+    State(state): State<AppState>,
+    Path((id, call)): Path<(i64, i64)>,
+) -> Result<Json<Value>, ApiError> {
+    sessions::ensure_owned(&state.db, user, id).await?;
+    let request: Option<String> = sqlx::query_scalar(
+        "SELECT request FROM voice_events
+         WHERE session_id = ? AND id = ? AND request IS NOT NULL",
+    )
+    .bind(id)
+    .bind(call)
+    .fetch_optional(&state.db)
+    .await?;
+    let request = request.ok_or(ApiError::NotFound)?;
+    Ok(Json(serde_json::from_str(&request).map_err(ApiError::internal)?))
+}
+
 #[derive(Deserialize)]
 struct Heard {
     /// The page's own id for the phrase: sent again after a lost answer, it's kept once.
     key: String,
     text: String,
     language: String,
+    #[serde(default)]
+    timing: Option<Timing>,
+}
+
+/// How a phrase was heard, for the debug view. The page's clock may be off, so its times are in ms
+/// back from when the phrase's final text came, and `waited` ties that to the event's own time.
+#[derive(Serialize, Deserialize)]
+struct Timing {
+    /// How long before it was sent here the final text came.
+    waited: u32,
+    /// When the user started and stopped speaking, where the recognizer told.
+    speech_start: Option<u32>,
+    speech_end: Option<u32>,
+    /// What it was understood as on the way.
+    interims: Vec<Interim>,
+    /// How many more of those there were than the page kept.
+    #[serde(default)]
+    left_out: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Interim {
+    before: u32,
+    text: String,
 }
 
 /// Keeps a phrase the user said, and cancels the calls that run: they haven't read it.
@@ -982,6 +1048,14 @@ async fn heard(
         return Err(ApiError::BadRequest(format!("a key must be 1-{MAX_KEY_LEN} bytes")));
     }
     check_language(&body.language)?;
+    let interims = body.timing.iter().flat_map(|timing| &timing.interims);
+    if interims.clone().count() > MAX_INTERIMS
+        || interims.map(|interim| interim.text.len()).sum::<usize>() > MAX_MESSAGE_LEN
+    {
+        return Err(ApiError::BadRequest(format!(
+            "a phrase has at most {MAX_INTERIMS} interim texts, of {MAX_MESSAGE_LEN} bytes together"
+        )));
+    }
     let voice = voice_of(&state, user, id).await?;
     let mut calls = voice.calls.lock().await;
     let known: bool = sqlx::query_scalar(
@@ -995,7 +1069,10 @@ async fn heard(
         return Ok(StatusCode::NO_CONTENT);
     }
     voice.cancel(&state.db, &mut calls, None).await?;
-    let data = json!({ "text": text, "language": body.language, "key": body.key });
+    let mut data = json!({ "text": text, "language": body.language, "key": body.key });
+    if let Some(timing) = &body.timing {
+        data["timing"] = json!(timing);
+    }
     let new = Entry {
         key: Some(&body.key),
         ..Entry::new("heard", data)
