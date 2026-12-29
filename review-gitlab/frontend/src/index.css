@@ -1,0 +1,43 @@
+/* The package's two pages. Tokens, base styles and components come from @brxsys/ui-kit. */
+
+.address {
+  overflow-wrap: anywhere;
+}
+
+/* Inside the system's settings column, which already sets the margins. A little room is kept for
+   the cards' shadows, which the frame would cut off. */
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 2px 2px 16px;
+  overflow-wrap: anywhere;
+}
+
+.settings-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.settings-top p {
+  margin: 0;
+  color: var(--bx-text-2);
+}
+
+.settings-top .bx-button {
+  flex: none;
+}
+
+.settings > .bx-spinner {
+  align-self: center;
+  margin: 40px;
+}
+
+@media (width < 640px) {
+  .settings-top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
