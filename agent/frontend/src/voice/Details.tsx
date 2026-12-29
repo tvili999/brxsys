@@ -101,6 +101,7 @@ function CallDetails({
       {finished?.agenda && (
         <Part title="Agenda">{finished.agenda.map(({ state, text }) => `${state}: ${text}`).join('\n')}</Part>
       )}
+      {finished?.message !== undefined && <Part title="For the session">{finished.message || 'Nothing any more'}</Part>}
       {finished?.looked_up && (
         <Part title="Tools it called">
           {finished.looked_up.map(({ name, refused }) => (refused ? `${name}: refused` : name)).join('\n')}

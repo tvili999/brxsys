@@ -84,7 +84,7 @@ it('loads what was said before the draft that was sent last, a page at a time', 
   const heard = (id: number): VoiceEvent => ({ id, at, kind: 'heard', key: `k${id}`, text: `phrase ${id}` })
   const conversation = await talk(null)
   tell({ type: 'event', id: 50, at, kind: 'sent', text: 'Do it', through: 48 })
-  tell({ type: 'ready', now: at })
+  tell({ type: 'ready', now: at, talk_with: 'model' })
   await vi.advanceTimersByTimeAsync(0)
   const older = () => conversation.getView().older
   expect(conversation.hasOlder(conversation.getView())).toBe(true)
