@@ -1,0 +1,425 @@
+/* What's said about the changes: discussions, drafts and where they're written. */
+
+/* Between the lines. Its left edge is where their text starts. */
+.line-talk {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 16px 14px 92px;
+  border: solid var(--bx-line);
+  border-width: 1px 0;
+  background: color-mix(in srgb, var(--bx-surface-2) 35%, var(--bx-surface));
+}
+
+.line-talk:has(> .thread--folded:only-child) {
+  padding-block: 2px;
+}
+
+.line-talk:last-child {
+  border-bottom: 0;
+}
+
+.split ~ .line-talk {
+  padding-left: 46px;
+}
+
+.apart .line-talk {
+  padding-left: 16px;
+}
+
+/* A draft without text has nothing to show here on a phone. */
+.line-talk:empty {
+  display: none;
+}
+
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 860px;
+  padding: 10px 15px 14px;
+  border: 1px solid var(--bx-line);
+  border-radius: 14px;
+  background: var(--bx-surface);
+  font-size: var(--bx-text-small);
+}
+
+.thread:focus {
+  outline: none;
+}
+
+.thread:focus-visible {
+  outline: 2px solid var(--bx-accent);
+  outline-offset: 2px;
+}
+
+.thread--folded {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.thread--folded .thread-head {
+  min-width: 0;
+  min-height: 0;
+}
+
+.thread-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.thread-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+button.thread-fold {
+  cursor: pointer;
+}
+
+.thread-fold > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.thread-fold > .lucide {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  color: var(--bx-accent-text);
+}
+
+.thread-fold > .thread-chevron {
+  color: var(--bx-text-3);
+}
+
+.thread-sum {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--bx-accent-text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-about {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--bx-text-2);
+}
+
+.few-lines {
+  border: 1px solid var(--bx-line);
+  border-radius: 10px;
+}
+
+.few-lines .line {
+  width: max-content;
+  min-width: 100%;
+}
+
+.comment-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.comment-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.comment-when {
+  flex-shrink: 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-caption);
+}
+
+.comment-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.comment-body {
+  margin-left: 32px;
+}
+
+.comment--sending .comment-body {
+  opacity: 0.7;
+}
+
+.sent-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0 32px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-caption);
+}
+
+.sent-note .bx-spinner {
+  width: 14px;
+  height: 14px;
+}
+
+.sent-note--failed {
+  padding: 8px 12px;
+  border-radius: var(--bx-radius-control);
+  background: var(--bx-rose-soft);
+  color: var(--bx-text);
+}
+
+.sent-note--failed > .lucide {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  color: var(--bx-rose);
+}
+
+.sent-note-said {
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
+}
+
+.sent-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reply {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--bx-surface-2);
+  color: var(--bx-text-2);
+  text-align: left;
+  cursor: text;
+}
+
+.reply-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Writing. */
+
+.writer {
+  position: relative;
+}
+
+.writer--titled {
+  max-width: 860px;
+  padding: 14px;
+  border: 2px solid var(--bx-accent);
+  border-radius: 14px;
+  background: var(--bx-surface);
+}
+
+.writer-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 22px;
+  margin-bottom: 12px;
+  font-size: var(--bx-text-small);
+  overflow-wrap: anywhere;
+}
+
+.writer-title .lucide {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  color: var(--bx-accent-text);
+}
+
+.writer-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--bx-line);
+  border-radius: var(--bx-radius-control);
+}
+
+.writer-field,
+.writer-preview {
+  width: 100%;
+  min-height: 66px;
+  max-height: min(320px, 40dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: var(--bx-text-small);
+  line-height: 1.5;
+}
+
+.writer-field {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--bx-text);
+  font-family: inherit;
+  resize: none;
+}
+
+/* The box around it shows that. */
+.writer-field:focus {
+  outline: none;
+}
+
+.writer-box:has(.writer-field:focus) {
+  border-color: var(--bx-accent);
+}
+
+.writer-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.writer-unkept {
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.writer-as {
+  flex: 1;
+  min-width: 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-caption);
+  overflow-wrap: anywhere;
+}
+
+.write-sheet {
+  position: fixed;
+  right: 0;
+  left: 0;
+  z-index: 4;
+  padding: 0 0 max(8px, env(safe-area-inset-bottom));
+  border-radius: 20px 20px 0 0;
+  background: var(--bx-surface);
+  box-shadow: var(--bx-shadow-overlay), 0 -1px 0 var(--bx-line);
+}
+
+.write-sheet-grip {
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 8px auto 0;
+  border-radius: 2px;
+  background: var(--bx-surface-3);
+}
+
+.write-sheet-news {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+/* With less room, writing and its preview are switched beside the title. */
+@media (width < 960px) {
+  .line-talk,
+  .split ~ .line-talk {
+    padding: 11px 12px 12px 36px;
+  }
+
+  .writer--titled .writer-title {
+    min-height: 38px;
+    margin-bottom: 8px;
+    padding-right: 160px;
+  }
+
+  .writer--titled .writer-box {
+    padding: 0;
+    border: 0;
+  }
+
+  .writer--titled .switch {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+  }
+}
+
+/* 16px, as phones zoom in on a field with less. */
+@media (width < 960px), (pointer: coarse) {
+  .writer-field {
+    font-size: 16px;
+  }
+
+  .reply {
+    min-height: 40px;
+  }
+
+  .thread-fold {
+    min-height: 40px;
+  }
+}
+
+@media (width < 640px) {
+  .line-talk,
+  .apart .line-talk,
+  .split ~ .line-talk {
+    padding: 11px 12px 12px;
+  }
+
+  .thread-people {
+    display: none;
+  }
+
+  .write-sheet .writer--titled {
+    max-width: none;
+    padding: 8px 16px;
+    border: 0;
+  }
+
+  .write-sheet .writer--titled .switch {
+    top: 6px;
+  }
+
+  .write-sheet .writer-field,
+  .write-sheet .writer-preview {
+    max-height: 26dvh;
+    padding: 8px 12px;
+    border: 2px solid var(--bx-line);
+    border-radius: 14px;
+  }
+
+  .write-sheet .writer-field:focus {
+    border-color: var(--bx-accent);
+  }
+}

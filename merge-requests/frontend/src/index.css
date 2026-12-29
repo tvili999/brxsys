@@ -1,6 +1,11 @@
 /* The pages, and what's in the viewer's place while it has nothing to show. Tokens, base styles and
    components come from @brxsys/ui-kit. */
 
+/* What comes in above what's being read is made up for in keepPlace.ts, in every browser alike. */
+html {
+  overflow-anchor: none;
+}
+
 /* A little room for the shadows and focus rings, which the frame would cut off. */
 .in-task #root {
   padding: 2px;
