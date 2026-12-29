@@ -808,7 +808,7 @@ body,
   color: var(--bx-text-3);
 }
 
-/* Segmented control: Write/Preview, All/Comments/History. */
+/* Segmented control: Write/Preview. */
 .segmented {
   display: inline-flex;
   gap: 2px;
@@ -1032,7 +1032,126 @@ body,
   top: 4px;
 }
 
-/* Activity */
+/* The tabs: Comments, Activity, Execution. How they're laid out follows the width they have, as the
+   page's column is also narrow next to the sidebar and the rail. */
+
+.task-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  container-type: inline-size;
+}
+
+.task-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.task-tablist {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--bx-surface-2);
+}
+
+.task-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  height: 38px;
+  padding: 0 14px 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--bx-text-2);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.task-tab:hover,
+.task-tab[aria-selected='true'] {
+  color: var(--bx-text);
+}
+
+.task-tab[aria-selected='true'] {
+  background: var(--bx-surface);
+  box-shadow: var(--bx-shadow);
+}
+
+.task-tab-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--bx-surface-3);
+}
+
+.task-tab-icon .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.task-tab[aria-selected='true'] .task-tab-icon {
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+}
+
+.task-tab-count {
+  color: var(--bx-text-3);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.task-tab-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bx-tone);
+}
+
+.task-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.task-tabpanel[hidden] {
+  display: none;
+}
+
+@container (width < 540px) {
+  .task-tablist {
+    flex: 1 1 100%;
+  }
+
+  .task-tab {
+    flex: 1 1 auto;
+    gap: 5px;
+    padding: 0 6px;
+    font-size: 13px;
+  }
+
+  .task-tab-icon {
+    display: none;
+  }
+
+  .task-tabs-order {
+    margin-left: auto;
+  }
+}
 
 .timeline {
   display: flex;
@@ -2458,7 +2577,7 @@ body,
   color: var(--bx-blue);
 }
 
-/* Automation runs on the task's page, newest first. */
+/* The automation runs in the task's Execution tab, newest first. */
 .runs {
   display: flex;
   flex-direction: column;
@@ -2807,8 +2926,8 @@ body,
 
 /*
  * The task page under the tablet breakpoint: one column. Its details come first as a compact block
- * (the flags above them), then the description and subtasks, dependencies and files, and the runs and
- * activity last. The rail's parts take their places in the page's column.
+ * (the flags above them), then the description and subtasks, dependencies and files, and the tabs
+ * last. The rail's parts take their places in the page's column.
  */
 @media (width < 960px) {
   /* One track that can't grow past the page: a wide code line or table scrolls in itself. */
@@ -2843,8 +2962,7 @@ body,
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .task-section--runs,
-  .task-section--activity {
+  .task-tabs {
     order: 2;
   }
 

@@ -9,52 +9,11 @@ import { BoardSettings, type Section } from './BoardSettings'
 import { BoardView } from './BoardView'
 import { KanbanSettings } from './KanbanSettings'
 import { Menu, MenuItem } from './Menu'
+import { parseRoute, useRoute } from './route'
 import { session } from './session'
 import { Sidebar, type Item } from './Sidebar'
+import { reloadsTask } from './task/reloads'
 import { TaskPage } from './task/TaskPage'
-
-/**
- * Where the page is: `#/board/<id>`, `#/board/<id>/task/<id>`, or a board's automations,
- * `#/board/<id>/automations[/<column id>]`. The shell keeps it in its URL.
- */
-type Route = { board: number | null; task: number | null; automations?: boolean; column?: number | null }
-
-const parseRoute = (): Route => {
-  const match = /^#\/board\/(\d+)(?:\/task\/(\d+)|\/(automations)(?:\/(\d+))?)?/.exec(window.location.hash)
-  return {
-    board: match ? Number(match[1]) : null,
-    task: match?.[2] ? Number(match[2]) : null,
-    automations: Boolean(match?.[3]),
-    column: match?.[4] ? Number(match[4]) : null,
-  }
-}
-
-const routeHash = (route: Route) => {
-  if (route.board === null) return ''
-  const board = `#/board/${route.board}`
-  if (route.automations) return `${board}/automations${route.column ? `/${route.column}` : ''}`
-  return route.task === null ? board : `${board}/task/${route.task}`
-}
-
-function useRoute() {
-  const [route, setRoute] = useState(parseRoute)
-  useEffect(() => {
-    const onChange = () => setRoute(parseRoute())
-    window.addEventListener('hashchange', onChange)
-    return () => window.removeEventListener('hashchange', onChange)
-  }, [])
-  /** Goes to a board or task; `replace` doesn't add a history entry. */
-  const navigate = useCallback((next: Route, replace = false) => {
-    const hash = routeHash(next)
-    if (hash !== window.location.hash) {
-      const url = hash || window.location.pathname + window.location.search
-      if (replace) history.replaceState(null, '', url)
-      else history.pushState(null, '', url)
-      setRoute(next)
-    }
-  }, [])
-  return [route, navigate] as const
-}
 
 /** The board open last on the full page in this browser, opened again when the page opens without one. */
 const LAST_BOARD_KEY = 'kanban.last-board'
@@ -200,6 +159,8 @@ export default function App() {
   const loads = useRef(0)
   const boardRef = useRef(route.board)
   boardRef.current = route.board
+  const taskRef = useRef(route.task)
+  taskRef.current = route.task
   // For loads to leave a board that's gone; navigate is stable, the ref just saves an argument.
   const navigateRef = useRef(navigate)
   navigateRef.current = navigate
@@ -277,7 +238,7 @@ export default function App() {
           if (kind === 'board.deleted') navigateRef.current({ board: null, task: null }, true)
           else void loadBoard()
         }
-        if (/^(task|comment|attachment|column|type)\./.test(kind)) setTaskVersion((v) => v + 1)
+        if (reloadsTask(message.event, taskRef.current)) setTaskVersion((v) => v + 1)
         if (kind.startsWith('settings.')) setSettingsVersion((v) => v + 1)
         // Columns come and go with their pipelines.
         if (/^(pipeline|column)\./.test(kind) && board_id === boardRef.current) setPipelineVersion((v) => v + 1)
@@ -414,8 +375,14 @@ export default function App() {
             live={live}
             version={taskVersion}
             onBack={(boardId) => navigate({ board: boardId, task: null })}
-            onOpen={(task) => navigate({ board: route.board, task })}
-            onBoard={(boardId, task) => boardId !== route.board && navigate({ board: boardId, task }, true)}
+            tab={route.tab ?? 'comments'}
+            onTab={(tab) => navigate({ board: route.board, task: route.task, tab }, true)}
+            onOpen={(task) => navigate({ board: route.board, task, tab: route.tab })}
+            onBoard={(boardId, task) => {
+              // From the address: the tab may have been switched while the task was loading.
+              const now = parseRoute(window.location.hash)
+              if (now.task === task && now.board !== boardId) navigate({ ...now, board: boardId }, true)
+            }}
             onDeleted={(boardId) => navigate({ board: boardId, task: null })}
           />
         ) : board ? (

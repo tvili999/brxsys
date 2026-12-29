@@ -1,21 +1,18 @@
 import { Button, cx, formatTimeAgo, Pill } from '@brxsys/ui-kit'
 import { SquareArrowOutUpRight, Terminal } from '@brxsys/ui-kit/icons'
 import type { Run, RunStep } from '../api'
-import { Section } from './parts'
 
-/** The task's automation runs; nothing when it never had one. */
+/** The task's automation runs, newest first. */
 export function Runs({ runs, onStop }: { runs: Run[]; onStop: (run: number) => void }) {
-  if (!runs.length) return null
+  if (!runs.length) return <p className="muted">Nothing has run for this task yet.</p>
   return (
-    <Section className="task-section--runs" title="Automation runs" count={`${runs.length}`}>
-      <ul className="runs">
-        {runs.map((run) => (
-          <li key={run.id}>
-            <RunItem run={run} onStop={() => onStop(run.id)} />
-          </li>
-        ))}
-      </ul>
-    </Section>
+    <ul className="runs">
+      {runs.map((run) => (
+        <li key={run.id}>
+          <RunItem run={run} onStop={() => onStop(run.id)} />
+        </li>
+      ))}
+    </ul>
   )
 }
 

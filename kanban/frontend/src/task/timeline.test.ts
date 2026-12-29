@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { BoardEvent, Comment } from '../api'
-import { timeline } from './timeline'
+import { historyOf, orderComments } from './timeline'
 
 const at = (minute: number) => `2026-01-01T10:0${minute}:00.000Z`
 const comment = (id: number, minute: number): Comment => ({
@@ -22,30 +22,24 @@ const event = (id: number, minute: number, kind = 'task.updated'): BoardEvent =>
   at: at(minute),
 })
 
-const comments = [comment(1, 2), comment(2, 4)]
+const comments = [comment(1, 2), comment(2, 4), comment(3, 4)]
 // Newest first, as the backend lists them.
 const events = [event(9, 5), event(8, 4, 'comment.created'), event(7, 3), event(1, 1, 'task.created')]
-const keys = (...args: Parameters<typeof timeline>) => timeline(...args).map((item) => item.key)
+const ids = (items: { id: number }[]) => items.map((item) => item.id)
 
-it('merges comments and events, oldest first', () => {
-  expect(keys(comments, events, 'All')).toEqual(['e1', 'c1', 'e7', 'c2', 'e9'])
+it('orders comments from the oldest or the newest', () => {
+  expect(ids(orderComments(comments, 'oldest'))).toEqual([1, 2, 3])
+  expect(ids(orderComments(comments, 'newest'))).toEqual([3, 2, 1])
 })
 
-it('leaves out the events of comments, which are shown themselves', () => {
-  expect(keys([], [event(8, 4, 'comment.created'), event(9, 5, 'comment.deleted')], 'All')).toEqual([])
-})
-
-it('shows only what the filter says', () => {
-  expect(keys(comments, events, 'Comments')).toEqual(['c1', 'c2'])
-  expect(keys(comments, events, 'History')).toEqual(['e1', 'e7', 'e9'])
-})
-
-it('puts a comment before an event of the same time', () => {
-  expect(keys([comment(1, 1)], [event(1, 1)], 'All')).toEqual(['c1', 'e1'])
+it('lists the history oldest first, without the events of comments', () => {
+  expect(ids(historyOf(events))).toEqual([1, 7, 9])
 })
 
 it('keeps the lists it was given as they are', () => {
-  const given = [...events]
-  timeline(comments, given, 'All')
-  expect(given).toEqual(events)
+  const [givenComments, givenEvents] = [[...comments], [...events]]
+  orderComments(givenComments, 'newest')
+  historyOf(givenEvents)
+  expect(givenComments).toEqual(comments)
+  expect(givenEvents).toEqual(events)
 })

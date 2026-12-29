@@ -1,22 +1,15 @@
 import type { BoardEvent, Comment } from '../api'
 
-export type TimelineItem =
-  | { kind: 'comment'; key: string; at: string; comment: Comment }
-  | { kind: 'event'; key: string; at: string; event: BoardEvent }
+/** Which comments come first. */
+export type CommentOrder = 'oldest' | 'newest'
 
-export const FILTERS = ['All', 'Comments', 'History'] as const
-export type Filter = (typeof FILTERS)[number]
+/** The conversation in the order it's read in. */
+export function orderComments(comments: Comment[], order: CommentOrder): Comment[] {
+  const oldest = [...comments].sort((a, b) => a.created_at.localeCompare(b.created_at))
+  return order === 'oldest' ? oldest : oldest.reverse()
+}
 
-/** Comments and history in one timeline, oldest first. */
-export function timeline(comments: Comment[], events: BoardEvent[], filter: Filter): TimelineItem[] {
-  const items: TimelineItem[] = []
-  if (filter !== 'History') {
-    items.push(...comments.map((comment) => ({ kind: 'comment' as const, key: `c${comment.id}`, at: comment.created_at, comment })))
-  }
-  if (filter !== 'Comments') {
-    // Comments are shown themselves; their events would only repeat them.
-    const history = events.filter((event) => !event.kind.startsWith('comment.'))
-    items.push(...history.map((event) => ({ kind: 'event' as const, key: `e${event.id}`, at: event.at, event })))
-  }
-  return items.sort((a, b) => a.at.localeCompare(b.at))
+/** What happened to the task, oldest first, without the comments: they have a tab of their own. */
+export function historyOf(events: BoardEvent[]): BoardEvent[] {
+  return events.filter((event) => !event.kind.startsWith('comment.')).sort((a, b) => a.at.localeCompare(b.at))
 }
