@@ -6,6 +6,7 @@ mod crypto;
 mod discussions;
 mod error;
 mod gitlab;
+mod keys;
 mod positions;
 mod reviews;
 mod servers;
@@ -36,6 +37,7 @@ use tracing_subscriber::EnvFilter;
 pub struct AppState {
     pub store: Arc<store::Store>,
     pub gitlab: Arc<gitlab::Gitlab>,
+    pub keys: Arc<keys::Keys>,
     /// Whether servers in private networks can be without TLS, for development.
     pub allow_http: bool,
 }
@@ -109,6 +111,7 @@ async fn main() {
     let state = AppState {
         store: Arc::new(store),
         gitlab: Arc::new(gitlab::Gitlab::new(gitlab::Limits::default())),
+        keys: Arc::default(),
         allow_http: env::var("ALLOW_HTTP").is_ok_and(|value| value == "1"),
     };
 

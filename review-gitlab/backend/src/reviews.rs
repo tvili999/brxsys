@@ -38,6 +38,8 @@ pub struct Asked {
     pub url: String,
     #[serde(default)]
     version: String,
+    /// Of a new comment.
+    pub key: Option<String>,
 }
 
 async fn review(
@@ -148,6 +150,7 @@ impl Opened<'_> {
                     self.at.project
                 ),
             ),
+            Failure::Unsure(failure) => self.refusal(*failure).unsure(),
             _ => Refusal::new(failure.status(), failure.says(address)),
         }
     }

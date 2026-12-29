@@ -1,13 +1,23 @@
 //! The discussions of the provider API: what was said about a merge request, and what the user may
-//! do. It's asked for with the user's own token.
+//! do. Everything is asked for and written with the user's own token.
 
-use axum::{Json, Router, extract::State, routing::get};
-use brxsys_review_provider_api::{Comment, DISCUSSIONS_PATH, Discussion, Discussions, May};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{Method, StatusCode},
+    routing::{get, post, put},
+};
+use brxsys_review_provider_api::{
+    COMMENT_PATH, COMMENTS_PATH, Comment, DISCUSSION_PATH, DISCUSSIONS_PATH, Discussion,
+    Discussions, May, Resolve, Text,
+};
+use reqwest::Url;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::{
     AppState, address,
-    error::{Query, Refusal},
+    error::{Body, Path, Query, Refusal},
     gitlab::Failure,
     positions::Position,
     reviews::{Asked, Commits, Opened, open},
@@ -16,9 +26,15 @@ use crate::{
 
 /// The access level from which users resolve everyone's discussions.
 const DEVELOPER: u32 = 30;
+/// The most characters that GitLab takes in a comment.
+const MAX_TEXT: usize = 1_000_000;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route(DISCUSSIONS_PATH, get(list))
+    Router::new()
+        .route(DISCUSSIONS_PATH, get(list))
+        .route(DISCUSSION_PATH, put(resolve))
+        .route(COMMENTS_PATH, post(reply))
+        .route(COMMENT_PATH, put(edit).delete(delete))
 }
 
 async fn list(
@@ -29,6 +45,199 @@ async fn list(
     let opened = open(user, &state, &asked.url).await?;
     let found = opened.discussions().await;
     found.map(Json).map_err(|failure| opened.refusal(failure))
+}
+
+async fn resolve(
+    user: User,
+    State(state): State<AppState>,
+    Path(discussion): Path<String>,
+    Query(asked): Query<Asked>,
+    Body(Resolve { resolved }): Body<Resolve>,
+) -> Result<Json<Discussion>, Refusal> {
+    let opened = open(user, &state, &asked.url).await?;
+    let writing = Writing::new(&opened).await?;
+    let url = writing.url(&["discussions", id(&discussion)?]);
+    let body = json!({ "resolved": resolved });
+    let changed: Thread = writing.write(Method::PUT, url, body).await?;
+    Ok(Json(writing.read(changed)?))
+}
+
+async fn reply(
+    user: User,
+    State(state): State<AppState>,
+    Path(discussion): Path<String>,
+    Query(asked): Query<Asked>,
+    Body(new): Body<Text>,
+) -> Result<(StatusCode, Json<Comment>), Refusal> {
+    let key = key(asked.key)?;
+    let body = json!({ "body": text(new.body)? });
+    let opened = open(user, &state, &asked.url).await?;
+    let writing = Writing::new(&opened).await?;
+    let url = writing.url(&["discussions", id(&discussion)?, "notes"]);
+    writing.once(&state, &key)?;
+    let note = writing.post(&state, &key, url, body).await;
+    let note: Note = note.map_err(|failure| writing.refusal(failure))?;
+    Ok((StatusCode::CREATED, Json(note.comment(writing.me))))
+}
+
+async fn edit(
+    user: User,
+    State(state): State<AppState>,
+    Path((discussion, comment)): Path<(String, String)>,
+    Query(asked): Query<Asked>,
+    Body(new): Body<Text>,
+) -> Result<Json<Comment>, Refusal> {
+    let body = json!({ "body": text(new.body)? });
+    let opened = open(user, &state, &asked.url).await?;
+    let writing = Writing::new(&opened).await?;
+    let url = writing.url(&["discussions", id(&discussion)?, "notes", &note(&comment)?]);
+    let note: Note = writing.write(Method::PUT, url, body).await?;
+    Ok(Json(note.comment(writing.me)))
+}
+
+async fn delete(
+    user: User,
+    State(state): State<AppState>,
+    Path((discussion, comment)): Path<(String, String)>,
+    Query(asked): Query<Asked>,
+) -> Result<StatusCode, Refusal> {
+    let opened = open(user, &state, &asked.url).await?;
+    let writing = Writing::new(&opened).await?;
+    let comment = note(&comment)?;
+    let url = writing.url(&["discussions", id(&discussion)?, "notes", &comment]);
+    match opened.session.delete(url).await {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Err(Failure::NotFound) => match writing.has(&comment).await {
+            // It was gone already.
+            Ok(false) => Ok(StatusCode::NO_CONTENT),
+            Ok(true) => Err(gone()),
+            Err(failure) => Err(writing.refusal(Failure::Unsure(failure.into()))),
+        },
+        Err(failure) => Err(writing.refusal(failure)),
+    }
+}
+
+/// GitLab's ids are numbers and hashes. Anything else could name something else in its API.
+fn id(id: &str) -> Result<&str, Refusal> {
+    let possible = !id.is_empty() && id.bytes().all(|letter| letter.is_ascii_alphanumeric());
+    possible.then_some(id).ok_or_else(gone)
+}
+
+/// The id of a comment, which is a number.
+fn note(id: &str) -> Result<String, Refusal> {
+    let id: u64 = id.parse().map_err(|_| Refusal::bad_form())?;
+    Ok(id.to_string())
+}
+
+fn gone() -> Refusal {
+    let error = "This comment isn’t there any more, or your account can’t see it.";
+    Refusal::new(StatusCode::NOT_FOUND, error)
+}
+
+/// The key of a new comment. Without one, a repeated request couldn't be told from another comment.
+fn key(key: Option<String>) -> Result<String, Refusal> {
+    let key = key.filter(|key| (1..=100).contains(&key.len()));
+    key.ok_or_else(Refusal::bad_form)
+}
+
+fn text(body: String) -> Result<String, Refusal> {
+    let refuse = |error: &str| Err(Refusal::new(StatusCode::BAD_REQUEST, error));
+    if body.trim().is_empty() {
+        return refuse("A comment needs a text.");
+    }
+    if body.chars().count() > MAX_TEXT {
+        return refuse("This comment is too long: GitLab takes up to a million characters.");
+    }
+    Ok(body)
+}
+
+/// A merge request that's about to be changed.
+struct Writing<'a> {
+    opened: &'a Opened<'a>,
+    /// The user's id at the server.
+    me: u64,
+    merge_request: MergeRequest,
+}
+
+impl<'a> Writing<'a> {
+    /// Nothing is written yet when this fails.
+    async fn new(opened: &'a Opened<'a>) -> Result<Self, Refusal> {
+        let merge_request = opened.url(&[]);
+        let (me, merge_request) =
+            tokio::try_join!(opened.session.user(), opened.session.get(&merge_request))
+                .map_err(|failure| opened.refusal(failure))?;
+        Ok(Self {
+            opened,
+            me: me.id,
+            merge_request,
+        })
+    }
+
+    /// By the project's id: GitLab takes no changes at the address a project had before it moved.
+    fn url(&self, rest: &[&str]) -> Url {
+        let project = self.merge_request.project_id.to_string();
+        let iid = self.opened.at.iid.to_string();
+        let parts = ["projects", &project, "merge_requests", &iid];
+        self.opened.session.url(&[&parts, rest].concat())
+    }
+
+    /// Refuses a request that the browser repeated. The first one may have been carried out.
+    fn once(&self, state: &AppState, key: &str) -> Result<(), Refusal> {
+        match state.keys.take(self.me, key) {
+            true => Ok(()),
+            false => Err(Refusal::new(StatusCode::CONFLICT, "This was sent already.").unsure()),
+        }
+    }
+
+    /// Writes a comment, whose key was taken. It's free again when the comment surely wasn't written.
+    async fn post<T: serde::de::DeserializeOwned>(
+        &self,
+        state: &AppState,
+        key: &str,
+        url: Url,
+        body: Value,
+    ) -> Result<T, Failure> {
+        let written = self.opened.session.write(Method::POST, url, body).await;
+        if written
+            .as_ref()
+            .is_err_and(|failure| !matches!(failure, Failure::Unsure(_)))
+        {
+            state.keys.free(self.me, key);
+        }
+        written
+    }
+
+    /// Whether the comment is somewhere in the merge request, in any of its discussions.
+    async fn has(&self, comment: &str) -> Result<bool, Failure> {
+        let url = self.url(&["discussions"]);
+        let threads: Vec<Thread> = self.opened.session.list(&url).await?;
+        let mut notes = threads.iter().flat_map(|thread| &thread.notes);
+        Ok(notes.any(|note| note.id.to_string() == comment))
+    }
+
+    async fn write<T: serde::de::DeserializeOwned>(
+        &self,
+        method: Method,
+        url: Url,
+        body: Value,
+    ) -> Result<T, Refusal> {
+        let written = self.opened.session.write(method, url, body).await;
+        written.map_err(|failure| self.refusal(failure))
+    }
+
+    fn refusal(&self, failure: Failure) -> Refusal {
+        match failure {
+            // The merge request itself was there just now.
+            Failure::NotFound => gone(),
+            failure => self.opened.refusal(failure),
+        }
+    }
+
+    fn read(&self, thread: Thread) -> Result<Discussion, Refusal> {
+        let version = self.merge_request.version();
+        let read = thread.discussion(self.me, &version);
+        read.ok_or_else(|| self.refusal(Failure::Unsure(Failure::Nonsense.into())))
+    }
 }
 
 impl Opened<'_> {
@@ -83,6 +292,7 @@ fn why_not(merge_request: &MergeRequest, project: &Project, server: &str) -> Opt
 
 #[derive(Deserialize)]
 struct MergeRequest {
+    project_id: u64,
     web_url: String,
     author: Option<Author>,
     diff_refs: Option<Commits>,
@@ -191,8 +401,6 @@ impl Thread {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value, json};
-
     use super::*;
 
     #[test]
@@ -220,7 +428,7 @@ mod tests {
     fn says_why_a_user_can_only_read() {
         let merge_request = |locked: Value| -> MergeRequest {
             serde_json::from_value(json!({
-                "web_url": "", "discussion_locked": locked,
+                "project_id": 1, "web_url": "", "discussion_locked": locked,
             }))
             .unwrap()
         };

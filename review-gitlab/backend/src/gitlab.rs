@@ -3,9 +3,10 @@
 
 use std::{error::Error as _, time::Duration};
 
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use reqwest::{Client, Url, redirect::Policy};
 use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::Value;
 use tokio::time::Instant;
 
 use crate::{address, store::Token};
@@ -53,6 +54,8 @@ pub enum Failure {
     /// Too many calls, with how long to wait, if it says.
     Limited(Option<Duration>),
     Unreachable,
+    /// The connection ended before there was an answer.
+    Lost,
     /// The server's certificate isn't trusted.
     Certificate,
     Slow,
@@ -65,6 +68,8 @@ pub enum Failure {
     /// More than is read.
     TooLarge,
     Other(u16),
+    /// Of a change that may have been made anyway, with why that isn't known.
+    Unsure(Box<Failure>),
 }
 
 /// What's wrong with a token.
@@ -84,6 +89,7 @@ impl Failure {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Limited(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Slow => StatusCode::GATEWAY_TIMEOUT,
+            Self::Unsure(failure) => failure.status(),
             _ => StatusCode::BAD_GATEWAY,
         }
     }
@@ -115,6 +121,7 @@ impl Failure {
                 "{server} can’t be reached from brxsys. See whether it’s running, and whether \
                  brxsys’s machine can reach it."
             ),
+            Self::Lost => format!("{server} ended the connection without an answer."),
             Self::Certificate => format!(
                 "The certificate of {server} isn’t trusted, so nothing was sent to it. Its \
                  administrators have to fix that."
@@ -131,6 +138,7 @@ impl Failure {
             ),
             Self::TooLarge => format!("This is more than can be shown here. Open it at {server}."),
             Self::Other(status) => format!("{server} refused the call (error {status})."),
+            Self::Unsure(failure) => failure.says(address),
         }
     }
 }
@@ -181,7 +189,7 @@ impl Gitlab {
             _version: String,
         }
         let session = self.session(address, None)?;
-        match session.once(&session.url(&["version"])).await {
+        match session.once(&Call::read(session.url(&["version"]))).await {
             Ok(answer) => read::<Version>(&answer.body).map(|_| ()),
             Err(Failure::Token(_)) => Ok(()),
             // GitLab has this for sure.
@@ -197,6 +205,22 @@ pub struct Session<'a> {
     api: Url,
     token: Option<Token>,
     until: Instant,
+}
+
+struct Call {
+    method: Method,
+    url: Url,
+    body: Option<Value>,
+}
+
+impl Call {
+    fn read(url: Url) -> Self {
+        Self {
+            method: Method::GET,
+            url,
+            body: None,
+        }
+    }
 }
 
 struct Answer {
@@ -246,7 +270,24 @@ impl Session<'_> {
     }
 
     pub async fn get<T: DeserializeOwned>(&self, url: &Url) -> Result<T, Failure> {
-        read(&self.send(url).await?.body)
+        read(&self.send(Call::read(url.clone())).await?.body)
+    }
+
+    /// Changes something. An answer that isn't what it should be comes after the change was made.
+    pub async fn write<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        url: Url,
+        body: Value,
+    ) -> Result<T, Failure> {
+        let body = Some(body);
+        let answer = self.send(Call { method, url, body }).await?;
+        read(&answer.body).map_err(|failure| Failure::Unsure(failure.into()))
+    }
+
+    pub async fn delete(&self, url: Url) -> Result<(), Failure> {
+        let (method, body) = (Method::DELETE, None);
+        self.send(Call { method, url, body }).await.map(|_| ())
     }
 
     /// A list, with all its pages. One that doesn't end is too large.
@@ -259,7 +300,7 @@ impl Session<'_> {
             url.query_pairs_mut()
                 .append_pair("per_page", &PER_PAGE.to_string())
                 .append_pair("page", &page.to_string());
-            let answer = self.send(&url).await?;
+            let answer = self.send(Call::read(url)).await?;
             size += answer.body.len();
             if size > MAX_ANSWER {
                 return Err(Failure::TooLarge);
@@ -279,42 +320,60 @@ impl Session<'_> {
         Err(Failure::TooLarge)
     }
 
-    /// Reads, and tries again what can pass by itself.
-    async fn send(&self, url: &Url) -> Result<Answer, Failure> {
+    /// Tries again what can pass by itself. A change is tried again only when the server surely
+    /// didn't make it, so that nothing is done twice.
+    async fn send(&self, call: Call) -> Result<Answer, Failure> {
         let mut pause = self.gitlab.limits.pause;
         let mut tries = 0;
+        // A change isn't begun when there's hardly time for its answer: it wouldn't be known.
+        let needed = match call.method {
+            Method::GET => Duration::ZERO,
+            _ => self.gitlab.limits.request / 2,
+        };
+        if Instant::now() + needed > self.until {
+            return Err(Failure::Slow);
+        }
         loop {
-            let failure = match self.once(url).await {
+            let failure = match self.once(&call).await {
                 Ok(answer) => return Ok(answer),
                 Err(failure) => failure,
             };
             tries += 1;
             let (most, wait) = match &failure {
-                Failure::Slow => (SLOW_TRIES, pause),
-                Failure::Unreachable | Failure::Down(_) => (TRIES, pause),
+                Failure::Unreachable => (TRIES, pause),
                 Failure::Limited(after) => (TRIES, after.unwrap_or_default().max(pause)),
+                Failure::Token(_) | Failure::Forbidden | Failure::NotFound => return Err(failure),
+                Failure::Certificate | Failure::Elsewhere(_) | Failure::Other(_) => {
+                    return Err(failure);
+                }
+                _ if call.method != Method::GET => return Err(Failure::Unsure(failure.into())),
+                Failure::Slow => (SLOW_TRIES, pause),
+                Failure::Lost | Failure::Down(_) => (TRIES, pause),
                 _ => return Err(failure),
             };
-            if tries >= most || Instant::now() + wait >= self.until {
+            if tries >= most || Instant::now() + wait + needed >= self.until {
                 return Err(failure);
             }
-            tracing::debug!(path = url.path(), ?failure, ?wait, "trying again");
+            tracing::debug!(path = call.url.path(), ?failure, ?wait, "trying again");
             tokio::time::sleep(wait).await;
             pause *= 2;
         }
     }
 
-    async fn once(&self, url: &Url) -> Result<Answer, Failure> {
+    async fn once(&self, call: &Call) -> Result<Answer, Failure> {
         let left = self.until.saturating_duration_since(Instant::now());
-        tokio::time::timeout(left.min(self.gitlab.limits.request), self.follow(url))
+        tokio::time::timeout(left.min(self.gitlab.limits.request), self.follow(call))
             .await
             .unwrap_or(Err(Failure::Slow))
     }
 
-    async fn follow(&self, url: &Url) -> Result<Answer, Failure> {
-        let mut url = url.clone();
+    async fn follow(&self, call: &Call) -> Result<Answer, Failure> {
+        let mut url = call.url.clone();
         for _ in 0..=MAX_REDIRECTS {
-            let mut request = self.gitlab.http.get(url.clone());
+            let mut request = self.gitlab.http.request(call.method.clone(), url.clone());
+            if let Some(body) = &call.body {
+                request = request.json(body);
+            }
             if let Some(token) = &self.token {
                 let token = token.header().ok_or(Failure::Token(Refused::Unknown))?;
                 request = request.header("PRIVATE-TOKEN", token);
@@ -322,6 +381,9 @@ impl Session<'_> {
             let mut response = request.send().await.map_err(|err| failure_of(&err))?;
             let status = response.status();
             if status.is_redirection() {
+                if call.method != Method::GET {
+                    return Err(Failure::Other(status.as_u16()));
+                }
                 let to = response.headers().get(header::LOCATION);
                 let to = to.and_then(|to| url.join(to.to_str().ok()?).ok());
                 let to = to.ok_or(Failure::Nonsense)?;
@@ -368,7 +430,10 @@ fn failure_of(err: &reqwest::Error) -> Failure {
         }
         cause = err.source();
     }
-    Failure::Unreachable
+    match err.is_connect() {
+        true => Failure::Unreachable,
+        false => Failure::Lost,
+    }
 }
 
 /// GitLab's errors are JSON, except the one for too many calls. Others are of something else, such

@@ -28,6 +28,13 @@ They're read with the user, the merge request and the project, whose `permission
 do. A project that's archived, or a locked merge request for those who aren't members, can only be read.
 GitLab's own notes are left out.
 
+**A comment is never written twice.** A call that writes is tried again only when GitLab surely didn't
+carry it out: it couldn't be reached, or it refused it for its rate limit. When the answer is late, lost
+or an error of the server, the viewer is told that it isn't known (`unsure`), and looks. So it is for a
+request that comes twice with the same `key` (`keys.rs`), and one without a `key` is refused. After a clear
+refusal by GitLab the `key` can be used again. A write isn't begun when there's hardly time left for its
+answer.
+
 ## Where a token goes
 
 - **Only to the address it was connected for.** It's sealed for its user, its server and that address
