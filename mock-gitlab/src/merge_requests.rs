@@ -3,6 +3,7 @@
 use axum::{
     Json, Router,
     extract::{Path, State},
+    response::Response,
     routing::get,
 };
 use serde_json::{Value, json};
@@ -13,6 +14,9 @@ use crate::{
     discussions::Kind,
     error::{ApiError, ApiResult},
     model::{DEVELOPER, Gitlab, MergeRequest, Project, sha, time},
+    paging::Paging,
+    params::Params,
+    projects::{find_project, visible_project},
 };
 
 pub const PATH: &str = "/projects/{project}/merge_requests/{iid}";
@@ -20,39 +24,13 @@ pub const PATH: &str = "/projects/{project}/merge_requests/{iid}";
 pub fn router() -> Router<Shared> {
     Router::new()
         .route(PATH, get(merge_request))
-        .route("/projects/{project}", get(project))
-}
-
-impl Project {
-    pub fn level(&self, user: Option<u64>) -> u8 {
-        self.members
-            .iter()
-            .find(|(member, _)| Some(*member) == user)
-            .map_or(0, |(_, level)| *level)
-    }
-
-    fn visible_to(&self, user: Option<u64>) -> bool {
-        self.public || self.level(user) > 0
-    }
+        .route("/projects/{project}/merge_requests", get(merge_requests))
 }
 
 /// Finds a merge request the way a path names it: the project by its id or its path. One the user
 /// can't see is answered as if it weren't there.
 pub fn find(gitlab: &Gitlab, user: Option<u64>, project: &str, iid: &str) -> ApiResult<usize> {
     locate(gitlab, project, iid, |project| project.visible_to(user))
-}
-
-fn find_project<'a>(
-    gitlab: &'a Gitlab,
-    project: &str,
-    visible: impl Fn(&Project) -> bool,
-) -> ApiResult<&'a Project> {
-    gitlab
-        .projects
-        .iter()
-        .find(|it| it.path.eq_ignore_ascii_case(project) || it.id.to_string() == project)
-        .filter(|it| visible(it))
-        .ok_or_else(|| ApiError::not_found("Project"))
 }
 
 pub fn locate(
@@ -72,30 +50,62 @@ pub fn locate(
         .ok_or_else(ApiError::no_record)
 }
 
-/// What a client needs to know what the user may do.
-async fn project(
+const LEFT_OUT_OF_LISTS: &[&str] = &[
+    "changes_count",
+    "diff_refs",
+    "first_contribution",
+    "head_pipeline",
+    "merge_error",
+    "subscribed",
+    "user",
+];
+
+async fn merge_requests(
     State(mock): State<Shared>,
     caller: Caller,
     Path(project): Path<String>,
-) -> ApiResult<Json<Value>> {
+    paging: Paging,
+    params: Params,
+) -> ApiResult<Response> {
     let user = caller.reader()?;
+    let state = params.choice("state", &["all", "opened", "closed", "locked", "merged"])?;
+    let order = params.choice("order_by", &["created_at", "updated_at", "title"])?;
+    let ascending = params.choice("sort", &["desc", "asc"])? == "asc";
+    let words = params.words("search")?;
+    let branch = params
+        .text("source_branch")?
+        .filter(|name| !name.is_empty());
+
     let gitlab = mock.gitlab();
-    let project = find_project(&gitlab, &project, |project| project.visible_to(user))?;
-    let level = project.level(user);
-    let name = project.path.rsplit('/').next();
-    Ok(Json(json!({
-        "id": project.id,
-        "name": name,
-        "path": name,
-        "path_with_namespace": project.path,
-        "web_url": format!("{}/{}", mock.url.base, project.path),
-        "visibility": if project.public { "public" } else { "private" },
-        "archived": false,
-        "permissions": {
-            "project_access": (level > 0).then(|| json!({ "access_level": level })),
-            "group_access": null,
-        },
-    })))
+    let project = visible_project(&gitlab, user, &project)?;
+    let matches = |text: &str| {
+        let text = text.to_lowercase();
+        words.iter().all(|word| text.contains(word))
+    };
+    let mut found: Vec<&MergeRequest> = gitlab
+        .merge_requests
+        .iter()
+        .filter(|it| it.project == project.id)
+        .filter(|it| state == "all" || it.state == state)
+        .filter(|it| branch.as_ref().is_none_or(|name| it.source_branch == *name))
+        .filter(|it| matches(it.title) || matches(it.description))
+        .collect();
+    found.sort_by_key(|it| it.id);
+    match order {
+        "updated_at" => found.sort_by_key(|it| it.updated_at),
+        "title" => found.sort_by_key(|it| it.title.to_lowercase()),
+        _ => found.sort_by_key(|it| it.created_at),
+    }
+    if !ascending {
+        found.reverse();
+    }
+    Ok(paging.answer(&found, |it| {
+        let mut body = merge_request_json(&gitlab, it, user, &mock.url.base);
+        if let Value::Object(body) = &mut body {
+            body.retain(|key, _| !LEFT_OUT_OF_LISTS.contains(&key.as_str()));
+        }
+        body
+    }))
 }
 
 async fn merge_request(

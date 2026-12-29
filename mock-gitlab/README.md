@@ -63,7 +63,9 @@ exists, and the rest is a 404.
 |---|---|
 | `GET /version`, `GET /user` | |
 | `GET /personal_access_tokens/self` | The token of the request: its scopes and when it expires |
+| `GET /projects` | In pages, only what the user may see. `membership`, `search` (in the name and the description), `simple`, `sort`, and `order_by` with `created_at`, `id`, `name`, `path`, `updated_at` or `last_activity_at`. Without a token always `simple`. |
 | `GET /projects/:id` | With the user's `permissions` |
+| `GET /projects/:id/merge_requests` | In pages. `state`, `search` (in the title and the description), `source_branch`, `sort`, and `order_by` with `created_at`, `updated_at` or `title`. |
 | `GET /projects/:id/merge_requests/:iid` | |
 | `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |
 | `GET …/diffs` | In pages, with `unidiff` |
@@ -73,6 +75,10 @@ exists, and the rest is a 404.
 | `PUT …/discussions/:id` | `resolved`, by a developer or who opened the merge request |
 | `PUT …/discussions/:id/notes/:note_id` | `body` of one's own note, or `resolved` |
 | `DELETE …/discussions/:id/notes/:note_id` | One's own note. Maintainers can change everyone's. |
+
+What a client may not expect, and GitLab does too:
+
+- A merge request in a list lacks some fields that it has by itself, such as `diff_refs`.
 
 Parameters can be JSON, a form (also multipart) or in the address, e.g. `position[new_line]=3`.
 

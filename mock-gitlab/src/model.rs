@@ -56,6 +56,9 @@ pub struct Project {
     pub public: bool,
     /// Users with their access level.
     pub members: Vec<(u64, u8)>,
+    pub description: &'static str,
+    pub created_at: Time,
+    pub last_activity_at: Time,
 }
 
 pub struct MergeRequest {

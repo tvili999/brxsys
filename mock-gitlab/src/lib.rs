@@ -17,6 +17,7 @@ mod page;
 mod paging;
 mod params;
 mod positions;
+mod projects;
 mod push;
 mod sample;
 #[cfg(test)]

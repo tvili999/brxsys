@@ -2,6 +2,7 @@
 
 mod discussions;
 mod failures;
+mod lists;
 mod merge_requests;
 mod page;
 mod positions;

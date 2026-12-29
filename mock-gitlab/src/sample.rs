@@ -48,16 +48,40 @@ pub fn gitlab() -> Gitlab {
 }
 
 fn projects() -> Vec<Project> {
-    let project = |id, path, public, members: &[(u64, u8)]| Project {
+    let project = |id, path, public, members: &[(u64, u8)], description, age| Project {
         id,
         path,
         public,
         members: members.to_vec(),
+        description,
+        created_at: days_ago(age),
+        last_activity_at: days_ago(1),
     };
     vec![
-        project(101, SHOP, false, &[(ANNA, MAINTAINER), (BEN, DEVELOPER)]),
-        project(102, "example/platform/api", false, &[(BEN, DEVELOPER)]),
-        project(103, "example/handbook", true, &[(ANNA, DEVELOPER)]),
+        project(
+            101,
+            SHOP,
+            false,
+            &[(ANNA, MAINTAINER), (BEN, DEVELOPER)],
+            "The web shop",
+            300,
+        ),
+        project(
+            102,
+            "example/platform/api",
+            false,
+            &[(BEN, DEVELOPER)],
+            "What the shop talks to",
+            200,
+        ),
+        project(
+            103,
+            "example/handbook",
+            true,
+            &[(ANNA, DEVELOPER)],
+            "How we write",
+            250,
+        ),
     ]
 }
 
