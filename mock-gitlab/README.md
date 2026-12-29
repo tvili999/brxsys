@@ -52,7 +52,7 @@ A token is taken from the `PRIVATE-TOKEN` header, from `Authorization: Bearer`, 
 |---|---|---|
 | `example/platform/web/shop` (101) | anna (maintainer), ben (developer) | `!1` has every kind of change, in two versions, and every kind of discussion. `!2` is empty. `!3` is very large: 320 files, one `too_large` and the last ones `collapsed`, with 130 discussions. `!4` is merged. |
 | `example/platform/api` (102) | ben | `!1` is a draft |
-| `example/handbook` (103) | Everyone, also without a token | `!1` has texts that are easy to show wrong |
+| `example/handbook` (103) | Everyone, also without a token | `!1` has texts that are easy to show wrong. `!2` is locked: only anna can comment. |
 
 ## The API
 
@@ -63,6 +63,7 @@ exists, and the rest is a 404.
 |---|---|
 | `GET /version`, `GET /user` | |
 | `GET /personal_access_tokens/self` | The token of the request: its scopes and when it expires |
+| `GET /projects/:id` | With the user's `permissions` |
 | `GET /projects/:id/merge_requests/:iid` | |
 | `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |
 | `GET …/diffs` | In pages, with `unidiff` |

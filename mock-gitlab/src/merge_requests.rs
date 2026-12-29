@@ -18,7 +18,9 @@ use crate::{
 pub const PATH: &str = "/projects/{project}/merge_requests/{iid}";
 
 pub fn router() -> Router<Shared> {
-    Router::new().route(PATH, get(merge_request))
+    Router::new()
+        .route(PATH, get(merge_request))
+        .route("/projects/{project}", get(project))
 }
 
 impl Project {
@@ -40,6 +42,19 @@ pub fn find(gitlab: &Gitlab, user: Option<u64>, project: &str, iid: &str) -> Api
     locate(gitlab, project, iid, |project| project.visible_to(user))
 }
 
+fn find_project<'a>(
+    gitlab: &'a Gitlab,
+    project: &str,
+    visible: impl Fn(&Project) -> bool,
+) -> ApiResult<&'a Project> {
+    gitlab
+        .projects
+        .iter()
+        .find(|it| it.path.eq_ignore_ascii_case(project) || it.id.to_string() == project)
+        .filter(|it| visible(it))
+        .ok_or_else(|| ApiError::not_found("Project"))
+}
+
 pub fn locate(
     gitlab: &Gitlab,
     project: &str,
@@ -49,17 +64,38 @@ pub fn locate(
     let iid: u64 = iid
         .parse()
         .map_err(|_| ApiError::invalid("merge_request_iid is invalid"))?;
-    let project = gitlab
-        .projects
-        .iter()
-        .find(|it| it.path.eq_ignore_ascii_case(project) || it.id.to_string() == project)
-        .filter(|it| visible(it))
-        .ok_or_else(|| ApiError::not_found("Project"))?;
+    let project = find_project(gitlab, project, visible)?;
     gitlab
         .merge_requests
         .iter()
         .position(|it| it.project == project.id && it.iid == iid)
         .ok_or_else(ApiError::no_record)
+}
+
+/// What a client needs to know what the user may do.
+async fn project(
+    State(mock): State<Shared>,
+    caller: Caller,
+    Path(project): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let user = caller.reader()?;
+    let gitlab = mock.gitlab();
+    let project = find_project(&gitlab, &project, |project| project.visible_to(user))?;
+    let level = project.level(user);
+    let name = project.path.rsplit('/').next();
+    Ok(Json(json!({
+        "id": project.id,
+        "name": name,
+        "path": name,
+        "path_with_namespace": project.path,
+        "web_url": format!("{}/{}", mock.url.base, project.path),
+        "visibility": if project.public { "public" } else { "private" },
+        "archived": false,
+        "permissions": {
+            "project_access": (level > 0).then(|| json!({ "access_level": level })),
+            "group_access": null,
+        },
+    })))
 }
 
 async fn merge_request(
@@ -135,7 +171,7 @@ fn merge_request_json(
         "merge_commit_sha": merged.then(|| sha(&format!("merge of {}", merge_request.id))),
         "squash_commit_sha": null,
         "squash": false,
-        "discussion_locked": null,
+        "discussion_locked": merge_request.locked.then_some(true),
         "should_remove_source_branch": null,
         "force_remove_source_branch": true,
         "reference": format!("!{iid}"),
