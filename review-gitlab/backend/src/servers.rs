@@ -1,17 +1,18 @@
-//! The API of the package's own pages: the servers.
+//! The API of the package's own pages: the servers, and the user's accounts at them.
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, post, put},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     AppState, address,
-    error::{Body, Refusal},
-    store::{Saved, Server},
+    error::{Body, Path, Refusal},
+    gitlab::{Failure, Refused},
+    store::{Account, Saved, Server, Token},
     user::User,
 };
 
@@ -22,10 +23,36 @@ pub fn router() -> Router<AppState> {
         .route("/servers", get(list).post(add))
         .route("/servers/test", post(test))
         .route("/servers/{id}", put(change).delete(remove))
+        .route("/servers/{id}/account", put(connect).delete(disconnect))
 }
 
-async fn list(_user: User, State(state): State<AppState>) -> Result<Json<Vec<Server>>, Refusal> {
-    Ok(Json(state.store.servers().await?))
+#[derive(Serialize)]
+struct Listed {
+    #[serde(flatten)]
+    server: Server,
+    /// The user's own.
+    account: Option<Account>,
+}
+
+async fn list(
+    User(user): User,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Listed>>, Refusal> {
+    let mut accounts = state.store.accounts(user).await?;
+    let listed = |server: Server| {
+        let at = accounts.iter().position(|it| it.server_id == server.id);
+        let account = at.map(|at| accounts.swap_remove(at));
+        Listed { server, account }
+    };
+    Ok(Json(
+        state
+            .store
+            .servers()
+            .await?
+            .into_iter()
+            .map(listed)
+            .collect(),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -123,4 +150,82 @@ async fn test(
         Ok(()) => Ok(StatusCode::NO_CONTENT),
         Err(failure) => Err(Refusal::new(failure.status(), failure.says(&address))),
     }
+}
+
+#[derive(Deserialize)]
+struct Connecting {
+    /// The one the user saw. The token goes there or nowhere.
+    address: String,
+    token: Token,
+}
+
+async fn connect(
+    User(user): User,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Body(Connecting { address, token }): Body<Connecting>,
+) -> Result<StatusCode, Refusal> {
+    let moved = || {
+        Refusal::new(
+            StatusCode::CONFLICT,
+            "The server’s address was just changed. See whether you trust the new one with your token.",
+        )
+    };
+    let server = state
+        .store
+        .server(id)
+        .await?
+        .ok_or_else(Refusal::no_server)?;
+    if server.address != address {
+        return Err(moved());
+    }
+    if token.header().is_none() {
+        let error = "This isn’t a token. Paste the whole of it, and nothing else.";
+        return Err(Refusal::new(StatusCode::BAD_REQUEST, error));
+    }
+    let account = ask(&state, &server, &token).await.map_err(|failure| {
+        // It's the token that's wrong here, not the user's right to connect.
+        let status = match failure {
+            Failure::Token(_) => StatusCode::BAD_REQUEST,
+            _ => failure.status(),
+        };
+        Refusal::new(status, failure.says(&address))
+    })?;
+    let store = &state.store;
+    if store.connect(user, &address, &token, &account).await? {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    // It was changed or removed while the token was checked.
+    Err(match store.server(id).await? {
+        Some(_) => moved(),
+        None => Refusal::no_server(),
+    })
+}
+
+/// Whose token it is. One that can't comment is refused.
+async fn ask(state: &AppState, server: &Server, token: &Token) -> Result<Account, Failure> {
+    let session = state.gitlab.session(&server.address, Some(token.clone()))?;
+    let user = session.user().await?;
+    let about = session.about_token().await?;
+    if about
+        .as_ref()
+        .is_some_and(|it| !it.scopes.iter().any(|scope| scope == "api"))
+    {
+        return Err(Failure::Token(Refused::Scope));
+    }
+    Ok(Account {
+        server_id: server.id,
+        username: user.username,
+        name: user.name,
+        expires_at: about.and_then(|about| about.expires_at),
+    })
+}
+
+async fn disconnect(
+    User(user): User,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, Refusal> {
+    state.store.disconnect(id, user).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

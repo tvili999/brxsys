@@ -28,7 +28,7 @@ async fn everyone_can_change_the_servers() {
     let (_, servers) = world.get(ANNA, "/api/servers").await;
     assert_eq!(
         servers[1],
-        json!({ "id": 1, "name": "Work", "address": "https://git.example.org/", "accounts": 0 })
+        json!({ "id": 1, "name": "Work", "address": "https://git.example.org/", "accounts": 0, "account": null })
     );
     let (status, _) = world
         .call(BEN, Method::POST, "/api/servers", form.clone())
@@ -50,6 +50,11 @@ async fn everyone_can_change_the_servers() {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(answer["error"].is_string());
     }
+    let (status, answer) = world
+        .call(ANNA, Method::DELETE, "/api/servers/x", Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(answer["error"].is_string());
 }
 
 #[tokio::test]

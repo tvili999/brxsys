@@ -196,7 +196,37 @@ struct Answer {
     body: Vec<u8>,
 }
 
+#[derive(Deserialize)]
+pub struct User {
+    pub username: String,
+    pub name: String,
+}
+
+/// What a token is, asked with itself.
+#[derive(Deserialize)]
+pub struct About {
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    pub expires_at: Option<String>,
+}
+
 impl Session<'_> {
+    pub async fn user(&self) -> Result<User, Failure> {
+        self.get(&self.url(&["user"])).await
+    }
+
+    /// None when the server is too old to say.
+    pub async fn about_token(&self) -> Result<Option<About>, Failure> {
+        match self
+            .get(&self.url(&["personal_access_tokens", "self"]))
+            .await
+        {
+            Ok(about) => Ok(Some(about)),
+            Err(Failure::NotFound) => Ok(None),
+            Err(failure) => Err(failure),
+        }
+    }
+
     /// Of the API, with each part escaped: also the slashes in a project's path.
     pub fn url(&self, parts: &[&str]) -> Url {
         let mut url = self.api.clone();

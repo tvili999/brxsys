@@ -1,5 +1,6 @@
 //! Tests of the package through its APIs, with the mock GitLab as the server.
 
+mod accounts;
 mod servers;
 
 use std::{sync::Arc, time::Duration};
@@ -117,5 +118,12 @@ impl World {
         let form = json!({ "name": "Example", "address": address });
         let (status, answer) = self.call(ANNA, Method::POST, "/api/servers", form).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    }
+
+    /// Connects at the first server, as one who saw it at the address.
+    async fn connect(&self, user: &str, address: &str, token: &str) -> (StatusCode, Value) {
+        let body = json!({ "address": address, "token": token });
+        self.call(user, Method::PUT, "/api/servers/1/account", body)
+            .await
     }
 }
