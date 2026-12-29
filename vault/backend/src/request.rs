@@ -463,7 +463,7 @@ mod tests {
     const AGENT: Headers = &[("x-brxsys-source-pkg", "agent")];
     const FOR_USER: Headers = &[
         ("x-brxsys-user", "1"),
-        ("x-brxsys-source-pkg", "sandbox"),
+        ("x-brxsys-source-pkg", "environment-incus"),
         ("x-brxsys-for-user", "1"),
     ];
     const KEY: &str = "-----BEGIN KEY-----\nabc\n-----END KEY-----\n";

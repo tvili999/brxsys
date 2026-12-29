@@ -1,7 +1,7 @@
 # What Incus is set up with on its first start: environments get a directory on the data dir's
 # filesystem as their disk (no special filesystem needed), and a NAT bridge for their network.
-# The bridge has its own name and a fixed subnet, not the sandbox's incusbr0 with "auto": both
-# packages may run on the same host, and their environments' addresses then don't overlap.
+# The bridge has its own name and a fixed subnet, not Incus' usual incusbr0 with "auto": another
+# Incus may run on the same host, and their environments' addresses then don't overlap.
 config: {}
 networks:
   - name: envbr0

@@ -679,8 +679,8 @@ const BOB_VIA_AGENT: [(&str, &str); 4] = [
     ("x-brxsys-session", "7"),
 ];
 
-/// A VM's `curl`, with the sandbox's package key: no user.
-const SANDBOX: [(&str, &str); 1] = [("x-brxsys-source-pkg", "sandbox")];
+/// A VM's `curl`, with its environment provider's package key: no user.
+const VM: [(&str, &str); 1] = [("x-brxsys-source-pkg", "environment-incus")];
 
 impl Kanban {
     /// The users of the task's runs, oldest first.
@@ -787,10 +787,10 @@ async fn a_package_create_without_a_user_flags_the_task() {
     let k = Kanban::new().await;
     let (b, c) = k.board("X").await;
     let body = json!({ "board_id": b, "column_id": c.todo, "title": "A" });
-    let created = k.call_as(&SANDBOX, Method::POST, "/tasks", body).await;
+    let created = k.call_as(&VM, Method::POST, "/tasks", body).await;
     let task = created["id"].as_i64().unwrap();
-    let flag = "Automation didn't start: the move had no user (moved by sandbox). Start it in the \
-                task's Execution tab.";
+    let flag = "Automation didn't start: the move had no user (moved by environment-incus). \
+        Start it in the task's Execution tab.";
     // The caller learns it at once, from the answer.
     assert_eq!(created["flag"], flag);
     k.automate().await;
@@ -799,7 +799,7 @@ async fn a_package_create_without_a_user_flags_the_task() {
     assert_eq!(k.flag(task).await.as_deref(), Some(flag));
     let flagged = k.events_of(task, "task.flagged").await;
     assert_eq!(flagged.len(), 1);
-    assert_eq!(flagged[0].0, "sandbox");
+    assert_eq!(flagged[0].0, "environment-incus");
 }
 
 #[tokio::test]
@@ -809,7 +809,7 @@ async fn a_package_move_without_a_user_flags_the_task_even_after_a_run() {
     // Alice's run went through before: no falling back to her.
     let task = k.put(b, c.review, "A").await;
     k.done("Push", "A").await;
-    let moved = k.move_as(&SANDBOX, task, c.todo).await;
+    let moved = k.move_as(&VM, task, c.todo).await;
     assert!(
         moved["flag"]
             .as_str()
@@ -853,7 +853,7 @@ async fn a_hand_move_out_and_back_before_the_automation_reads_a_package_move_sta
     let task = k.put(b, c.parked, "A").await;
     // All three moves happen before the automation reads any of them.
     let alice = [("x-brxsys-user", "1"), ("x-brxsys-username", "alice")];
-    for (who, column) in [(&SANDBOX[..], c.todo), (&alice, c.parked), (&alice, c.todo)] {
+    for (who, column) in [(&VM[..], c.todo), (&alice, c.parked), (&alice, c.todo)] {
         let body = json!({ "column_id": column, "index": 0 });
         k.call_as(who, Method::POST, &format!("/tasks/{task}/move"), body)
             .await;
@@ -869,7 +869,7 @@ async fn a_package_reorder_in_a_pipelines_column_doesnt_flag() {
     let (b, c) = k.board("X").await;
     let task = k.put(b, c.todo, "A").await;
     k.put(b, c.todo, "B").await;
-    let moved = k.move_as(&SANDBOX, task, c.todo).await;
+    let moved = k.move_as(&VM, task, c.todo).await;
     assert!(moved["flag"].is_null(), "{moved}");
     assert!(k.events_of(task, "task.flagged").await.is_empty());
 }
@@ -993,7 +993,7 @@ async fn running_again_is_refused_with_the_reason() {
 
     k.report("Work", "A", "failure").await;
     let why = "only a user can start an automation: its steps run as that user";
-    k.assert_refused(&SANDBOX, a, 400, why).await;
+    k.assert_refused(&VM, a, 400, why).await;
     assert!(k.flag(a).await.is_some(), "a refusal leaves the flag");
 
     k.drag(a, c.parked, 0).await;
@@ -1054,7 +1054,7 @@ async fn running_again_waits_in_the_line() {
 
     // The limit in total holds too: E was never started, and waits for A's session.
     k.limits(Some(1), NONE, NONE).await;
-    let e = k.create_as(&SANDBOX, b, c.doing, "E").await;
+    let e = k.create_as(&VM, b, c.doing, "E").await;
     k.run_again(&ALICE, e).await;
     k.assert_running(&["Work A"]).await;
     k.report("Work", "A", "failure").await;
@@ -1065,7 +1065,7 @@ async fn running_again_waits_in_the_line() {
 async fn a_task_whose_automation_never_started_is_started_by_hand() {
     let k = Kanban::new().await;
     let (b, c) = k.board("X").await;
-    let a = k.create_as(&SANDBOX, b, c.doing, "A").await;
+    let a = k.create_as(&VM, b, c.doing, "A").await;
     assert!(k.flag(a).await.is_some());
     let (status, _) = k.run_again(&ALICE, a).await;
     assert_eq!(status, StatusCode::CREATED);

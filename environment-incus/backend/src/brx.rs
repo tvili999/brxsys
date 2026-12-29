@@ -1,6 +1,6 @@
-//! Lets the environments reach the brxsys system, exactly as the sandbox's VMs do. Each gets
-//! `BRX_URL` and `BRX_API_KEY`: this package's own address for the system and its package token.
-//! Anything in it can then call the system and its packages, e.g. the vault, as this package.
+//! Lets the environments reach the brxsys system. Each gets `BRX_URL` and `BRX_API_KEY`: this
+//! package's own address for the system and its package token. Anything in it can then call the
+//! system and its packages, e.g. the vault, as this package.
 //!
 //! - Docker's names don't resolve in a VM, and the system's container IP changes when it restarts,
 //!   so this package relays TCP from the bridge's gateway to the system. `BRX_URL` is the relay,
@@ -26,7 +26,7 @@ use crate::{
     system::non_empty,
 };
 
-/// The bridge the VMs are on (the preseed makes it): not the sandbox's `incusbr0`.
+/// The bridge the VMs are on (the preseed makes it): not Incus' usual `incusbr0`.
 const BRIDGE: &str = "envbr0";
 /// Where the relay listens on the bridge's gateway. Not 8080, where the app may listen on every
 /// address, and above 1024, as the app doesn't run as root in dev.

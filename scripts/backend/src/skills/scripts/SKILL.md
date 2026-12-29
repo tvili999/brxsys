@@ -10,9 +10,10 @@ through the package's HTTP API, at `/pkg/{{package}}/api/...`:
   as the user you're working for: runs and schedules are theirs, with their name.
 - **From a VM or a script:** `curl -H "Authorization: Bearer $BRX_API_KEY"
   "$BRX_URL/pkg/{{package}}/api/..."` (`-H 'Content-Type: application/json' -d '{...}'` for a
-  body). This acts as the calling package (e.g. `sandbox`), not as the user: its runs have no
-  `BRX_USER_ID`, so they can't act for the user (see "Acting as the user"), and its schedules
-  run as that package. Use `brx_request` when the run should be the user's.
+  body). This acts as the calling package (for a VM the one that provides it, e.g.
+  `environment-incus`), not as the user: its runs have no `BRX_USER_ID`, so they
+  can't act for the user (see "Acting as the user"), and its schedules run as that package.
+  Use `brx_request` when the run should be the user's.
 
 ## The API
 
@@ -163,10 +164,10 @@ user's in the target package, as if they had done it, e.g. so a task the script 
 kanban starts that column's automation (a move without a user starts none and flags the task).
 Use it whenever the script does something on the user's behalf.
 
-**What isn't reachable.** The vault's private entries and the sandbox's VMs refuse calls made
-for a user and calls of packages, so a script can't read the user's private secrets or run
-commands in VMs. Give it what it needs another way (e.g. a file in `/shared` the user put
-there).
+**What isn't reachable.** The vault's private entries and the pages that manage environments refuse
+calls made for a user and calls of packages, so a script can't read the user's private secrets or
+create, change or delete environments. Give it what it needs another way (e.g. a file in
+`/shared` the user put there).
 
 ### Example: comment on the kanban's tasks
 

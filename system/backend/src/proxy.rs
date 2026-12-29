@@ -300,7 +300,7 @@ struct ForUser {
 /// (see [`FOR_USER`]) is that user's in the package, marked with [`MADE_FOR_USER`]. Any package may
 /// do this for now, as the system has one owner; a real check can come with more users. Until then
 /// the targets keep what only the user should do in person (the agent's sessions, the vault's
-/// private entries, the sandbox's VMs, the provider's account) from calls marked so. An unknown
+/// private entries, managing environments, the provider's account) from calls marked so. An unknown
 /// user is refused rather than sent on without one. Other callers' requests already carry their
 /// user, so they can't name one or a session. Both headers are taken out of the request, and so is
 /// the package's token when it names a user: the target knows the caller from the identity headers,

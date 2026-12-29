@@ -180,7 +180,7 @@ mod tests {
     const AGENT: Headers = &[("x-brxsys-source-pkg", "agent")];
     const FOR_USER: Headers = &[
         ("x-brxsys-user", "1"),
-        ("x-brxsys-source-pkg", "sandbox"),
+        ("x-brxsys-source-pkg", "environment-incus"),
         ("x-brxsys-for-user", "1"),
     ];
 
@@ -336,7 +336,7 @@ mod tests {
             ("x-brxsys-for-user", "1"),
         ];
         for caller in [
-            &[("x-brxsys-source-pkg", "sandbox")],
+            &[("x-brxsys-source-pkg", "environment-incus")],
             FOR_USER,
             for_user,
             OTHER,
