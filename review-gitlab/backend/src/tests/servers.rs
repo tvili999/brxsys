@@ -17,8 +17,18 @@ async fn test(world: &World, address: &str) -> (StatusCode, String) {
 #[tokio::test]
 async fn everyone_can_change_the_servers() {
     let world = World::new().await;
+    assert_eq!(
+        world.get(ANNA, "/review/v1/provider").await.1["addresses"],
+        json!([])
+    );
     world.add("https://GitLab.example.com").await;
     world.add("https://example.com/gitlab").await;
+    let (_, provider) = world.get(BEN, "/review/v1/provider").await;
+    let addresses = json!(["https://gitlab.example.com/", "https://example.com/gitlab/"]);
+    assert_eq!(
+        provider,
+        json!({ "name": "GitLab", "addresses": addresses })
+    );
 
     let form = json!({ "name": " Work ", "address": "https://git.example.org" });
     let (status, _) = world

@@ -5,6 +5,7 @@ mod address;
 mod crypto;
 mod error;
 mod gitlab;
+mod reviews;
 mod servers;
 mod spa;
 mod store;
@@ -54,9 +55,10 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
         .merge(servers::router());
-    // The package's own API, under /api.
+    // The package's own API under /api. The provider API is at its own paths.
     let router = Router::new()
         .nest("/api", api)
+        .merge(reviews::router())
         // The answers are one user's, so the browser doesn't keep them for the next one.
         .layer(SetResponseHeaderLayer::overriding(
             CACHE_CONTROL,
@@ -64,7 +66,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
         ))
         .with_state(state);
 
-    // In dev, Vite serves the frontend and proxies the API here.
+    // In dev, Vite serves the frontend and proxies the APIs here.
     let router = match static_dir {
         Some(dir) => router.fallback_service(spa::router(&dir)),
         None => router,

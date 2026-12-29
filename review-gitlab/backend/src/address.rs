@@ -1,4 +1,4 @@
-//! Servers' addresses, as they're typed in the settings.
+//! Addresses: a server's, as it's typed in the settings, and a merge request's, as people copy it.
 
 use std::net::IpAddr;
 
@@ -49,6 +49,64 @@ pub fn short(address: &str) -> &str {
     rest.trim_end_matches('/')
 }
 
+/// A merge request on a server.
+#[derive(Debug, PartialEq)]
+pub struct MergeRequest {
+    /// The project's path with its groups, e.g. `group/project`.
+    pub project: String,
+    pub iid: u64,
+}
+
+impl MergeRequest {
+    /// Its page on the server, for people.
+    pub fn page(&self, server: &str) -> String {
+        format!("{server}{}/-/merge_requests/{}", self.project, self.iid)
+    }
+}
+
+/// Which of the servers' addresses the merge request's address belongs to: the longest one, as a
+/// server can be under a path of another.
+pub fn server_of<'a>(url: &str, servers: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let url = Url::parse(url.trim()).ok()?;
+    servers
+        .into_iter()
+        .filter(|server| path_on(&url, server).is_some())
+        .max_by_key(|server| server.len())
+}
+
+/// The path of the address on the server, without a slash in front.
+fn path_on<'a>(url: &'a Url, server: &str) -> Option<&'a str> {
+    let server = Url::parse(server).ok()?;
+    if url.origin() != server.origin() {
+        return None;
+    }
+    url.path().strip_prefix(server.path())
+}
+
+/// The merge request at an address on the server. The address can go on after it.
+pub fn merge_request(url: &str, server: &str) -> Option<MergeRequest> {
+    let url = Url::parse(url.trim()).ok()?;
+    let path: Vec<&str> = path_on(&url, server)?.split('/').collect();
+    let at = path.iter().position(|part| *part == "merge_requests")?;
+    let iid = path.get(at + 1)?;
+    if !iid.bytes().all(|letter| letter.is_ascii_digit()) {
+        return None;
+    }
+    // Addresses from before GitLab 16 can be without the `-`.
+    let project = &path[..at];
+    let project = project.strip_suffix(&["-"]).unwrap_or(project);
+    (project.len() >= 2 && project.iter().all(|part| is_name(part))).then_some(MergeRequest {
+        project: project.join("/"),
+        iid: iid.parse().ok()?,
+    })
+}
+
+/// Whether it can be a group's or a project's name in an address, which have only these letters.
+fn is_name(part: &str) -> bool {
+    let allowed = |letter: char| letter.is_ascii_alphanumeric() || "_-.".contains(letter);
+    !part.is_empty() && part != "-" && part.chars().all(allowed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,5 +153,64 @@ mod tests {
         for public in ["http://gitlab.example.com", "http://192.0.2.1"] {
             assert!(server(public, true).is_err(), "{public}");
         }
+    }
+
+    #[test]
+    fn finds_the_project_and_the_number() {
+        let found = |path: &str| {
+            let found = merge_request(&format!("{SERVER}{path}"), SERVER)?;
+            Some((found.project, found.iid))
+        };
+        let is = |project: &str, iid| Some((project.to_owned(), iid));
+        assert_eq!(found("a/b/-/merge_requests/41"), is("a/b", 41));
+        assert_eq!(
+            found("a/b/c.d/e_f/-/merge_requests/1"),
+            is("a/b/c.d/e_f", 1)
+        );
+        assert_eq!(found("a/b/merge_requests/2"), is("a/b", 2));
+        for rest in ["/", "/diffs?view=inline#note_7", "?x=1", "#note_7"] {
+            assert_eq!(
+                found(&format!("a/b/-/merge_requests/41{rest}")),
+                is("a/b", 41)
+            );
+        }
+        for wrong in [
+            "",
+            "a/b",
+            "a/b/-/issues/1",
+            "a/b/-/merge_requests",
+            "a/b/-/merge_requests/new",
+            "a/b/-/merge_requests/41x",
+            "a/b/-/merge_requests/99999999999999999999",
+            "a/-/merge_requests/1",
+            "a/b%2Fc/-/merge_requests/1",
+            "a/b/../-/merge_requests/1",
+            "a//-/merge_requests/1",
+        ] {
+            assert_eq!(found(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_server_can_be_under_a_path() {
+        let servers = [SERVER, "https://gitlab.example.com/inner/"];
+        let of = |url| server_of(url, servers);
+        assert_eq!(of("https://gitlab.example.com/a/b"), Some(servers[0]));
+        assert_eq!(of("https://gitlab.example.com/inner/a/b"), Some(servers[1]));
+        assert_eq!(
+            of("https://gitlab.example.com/innermost/b"),
+            Some(servers[0])
+        );
+        for elsewhere in [
+            "http://gitlab.example.com/a/b",
+            "https://gitlab.example.com:8443/a/b",
+            "https://gitlab.example.com.example.org/a/b",
+            "https://gitlab.example.com@example.org/a/b",
+            "nonsense",
+        ] {
+            assert_eq!(of(elsewhere), None, "{elsewhere}");
+        }
+        let url = "https://gitlab.example.com/inner/a/b/-/merge_requests/3";
+        assert_eq!(merge_request(url, servers[1]).unwrap().project, "a/b");
     }
 }

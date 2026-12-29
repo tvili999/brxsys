@@ -1,6 +1,7 @@
 //! Tests of the package through its APIs, with the mock GitLab as the server.
 
 mod accounts;
+mod failures;
 mod servers;
 
 use std::{sync::Arc, time::Duration};
@@ -53,6 +54,12 @@ async fn fail(address: &str, failure: Value) {
     control(address, Method::POST, "failures", failure).await;
 }
 
+/// The requests that arrived at the mock, newest first.
+async fn arrived(address: &str) -> Vec<Value> {
+    let answer = control(address, Method::GET, "requests", Value::Null).await;
+    answer["requests"].as_array().unwrap().clone()
+}
+
 struct World {
     app: Router,
     _dir: TempDir,
@@ -60,6 +67,9 @@ struct World {
 
 const ANNA: &str = "1";
 const BEN: &str = "2";
+
+/// The merge request with every kind of change.
+const SHOP: &str = "example/platform/web/shop/-/merge_requests/1";
 
 impl World {
     async fn new() -> Self {
@@ -73,6 +83,17 @@ impl World {
             app: app(state, None),
             _dir: dir,
         }
+    }
+
+    /// With the server set up, and Anna and Ben connected to it.
+    async fn connected(address: &str) -> Self {
+        let world = Self::new().await;
+        world.add(address).await;
+        for (user, token) in [(ANNA, "mock-anna"), (BEN, "mock-ben")] {
+            let (status, answer) = world.connect(user, address, token).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+        }
+        world
     }
 
     async fn send(
@@ -124,6 +145,11 @@ impl World {
     async fn connect(&self, user: &str, address: &str, token: &str) -> (StatusCode, Value) {
         let body = json!({ "address": address, "token": token });
         self.call(user, Method::PUT, "/api/servers/1/account", body)
+            .await
+    }
+
+    async fn review(&self, user: &str, url: &str) -> (StatusCode, Value) {
+        self.get(user, &format!("/review/v1/review?url={url}"))
             .await
     }
 }
