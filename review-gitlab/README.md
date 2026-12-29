@@ -1,7 +1,7 @@
 # Review GitLab
 
-Merge requests from GitLab, for the [`merge-requests`](../merge-requests/README.md) viewer. It's a review
-provider: the contract is in [`merge-requests/provider-api`](../merge-requests/provider-api/README.md).
+Merge requests from GitLab, for the [`repos`](../repos/README.md) viewer. It's a review
+provider: the contract is in [`repos/provider-api`](../repos/provider-api/README.md).
 
 - **The servers** are on the package's settings page, with a name and an address each. The system
   has no admin role, so every signed-in user can change them.

@@ -24,7 +24,7 @@ describe('parseRoute', () => {
   })
 
   it('reads a tab of another package', () => {
-    expect(parseRoute('#/board/3/task/7/view/merge-requests/review')).toMatchObject({ task: 7, tab: 'view/merge-requests/review' })
+    expect(parseRoute('#/board/3/task/7/view/repos/review')).toMatchObject({ task: 7, tab: 'view/repos/review' })
     expect(parseRoute('#/board/3/task/7/view/dev_a.b/x_1/more')).toMatchObject({ tab: 'view/dev_a.b/x_1' })
     for (const part of ['view', 'view/', 'view/a', 'view/a/', 'view//b', 'view/a%2Fb/c', 'views/a/b']) {
       expect(parseRoute(`#/board/3/task/7/${part}`)).toMatchObject({ tab: 'comments' })

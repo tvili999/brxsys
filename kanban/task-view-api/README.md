@@ -25,7 +25,7 @@ its views, so a tab comes and goes on open pages without restarting anything.
 `GET /task-view/v1/views` answers the package's views:
 
 ```json
-[{ "name": "review", "title": "MR", "icon": "git-pull-request",
+[{ "name": "review", "title": "Changes", "icon": "git-pull-request",
    "path": "/task", "needs": ["mr"], "wide": true }]
 ```
 

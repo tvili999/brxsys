@@ -22,7 +22,7 @@ RUN case "${TARGETARCH}" in \
  && echo "${arch}-unknown-linux-musl" > /rust-target \
  && rustup target add "$(cat /rust-target)"
 # The backend uses the provider API by path, so each keeps its place in the repo.
-COPY merge-requests/provider-api/ /src/merge-requests/provider-api/
+COPY repos/provider-api/ /src/repos/provider-api/
 COPY review-test/backend/ /src/review-test/backend/
 WORKDIR /src/review-test/backend
 # The caches are per arch, as both platforms may build at once. Cargo's own lock is outside the

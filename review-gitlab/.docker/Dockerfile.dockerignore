@@ -5,7 +5,7 @@
 !pnpm-workspace.yaml
 !ui-kit
 !client
-!merge-requests/provider-api
+!repos/provider-api
 !mock-gitlab/Cargo.toml
 !mock-gitlab/src
 !review-gitlab/backend
