@@ -207,7 +207,7 @@ fn calls_tools(message: &Message) -> bool {
 }
 
 /// Whether someone wrote it: text or attached files, no tool results, and not a note of folded work.
-fn is_written(message: &Message) -> bool {
+pub(super) fn is_written(message: &Message) -> bool {
     let blocks = message
         .content
         .as_array()

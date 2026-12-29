@@ -11,6 +11,8 @@
 //!   Either way the note is used up: the work goes on, and the next one is about all of it.
 //!
 //! Small open work isn't folded, so nothing is asked about it either, and ordinary chats cost no calls.
+//! When it has grown large over several requests, the model says first which of them the present work
+//! began with: what's before that was about something else, and joins what came before as it is.
 //!
 //! All these calls go on from the conversation beside it, as the model has it, so the provider's cache
 //! has all but their end. They're kept in `fold_calls`. When one fails, nothing is folded.
@@ -78,6 +80,16 @@ could answer it without the details.
 Call no tools, and answer with only that one word.]";
 const MOVED_ON: &str = "MOVED_ON";
 
+/// Asks which request the present work began with, with their numbered list for `{requests}`.
+const START_PROMPT: &str = "[This isn't from the user, but a question on the side: nothing of it stays in \
+the conversation. These are the user's latest messages:
+
+{requests}
+
+Which one did the work that the last of them belongs to begin with? One that goes on with what was before \
+it, e.g. asks to fix, change, check or explain something of it, doesn't begin anything. When you can't \
+tell, take the earlier one. Call no tools, and answer with only its number.]";
+
 /// How large open work must be to be folded, in tokens, for a model with this window.
 fn threshold(window: Option<u64>) -> usize {
     let tokens = window.map_or(MAX_THRESHOLD, |window| MAX_THRESHOLD.min(window / WINDOW_SHARE));
@@ -110,6 +122,25 @@ pub async fn forget(conn: &mut sqlx::SqliteConnection, session: i64) -> Result<(
 /// The conversation from the open work's first message on, as (before it, the work).
 fn split(messages: &[Message], first: i64) -> (&[Message], &[Message]) {
     messages.split_at(messages.partition_point(|message| message.id < first))
+}
+
+/// The places in the work of the messages that asked for something: those that started a run, but for
+/// the answers of UIs, which go on with the work that showed them.
+fn requests(work: &[Message]) -> Vec<usize> {
+    let declined = |at: usize| {
+        let before = at.checked_sub(1).map(|before| &work[before].content);
+        before.is_some_and(|content| content.to_string().contains(super::DECLINED_WITH_MESSAGE))
+    };
+    let marked = |message: &Message| {
+        let mut blocks = message.content.as_array().into_iter().flatten();
+        blocks.any(|block| [sessions::NOTE, sessions::UI_ANSWER].iter().any(|mark| block.get(mark).is_some()))
+    };
+    (0..work.len())
+        .filter(|&at| {
+            let message = &work[at];
+            message.role == "user" && compact::is_written(message) && !marked(message) && !declined(at)
+        })
+        .collect()
 }
 
 /// A message's words, cut to `max` characters.
@@ -424,19 +455,56 @@ async fn prepare(
     effort: Option<Effort>,
 ) -> Result<(), ApiError> {
     let session = sessions::get_owned(&context.app(), user, id).await?;
-    let Some(first) = session.open_from.filter(|_| session.work_in_branches) else {
+    let Some(mut first) = session.open_from.filter(|_| session.work_in_branches) else {
         return Ok(());
     };
     let mut conn = context.db.acquire().await?;
     let stored = sessions::load_conversation(&mut conn, id).await?;
     drop(conn);
-    let (_, work) = split(&stored, first);
+    let threshold = threshold(setup.window);
+    let is_large = |work: &[Message]| folds::work_tokens(work) > threshold;
+    let (_, mut work) = split(&stored, first);
     // An unanswered UI keeps the work open.
-    if folds::work_tokens(work) <= threshold(setup.window)
-        || uis::is_open(&context.db, id, &calls(work)).await? {
+    if !is_large(work) || uis::is_open(&context.db, id, &calls(work)).await? {
         return Ok(());
     }
     let question = Question { context, session: &session, setup, stored: &stored };
+
+    // It became large with the last request, over several.
+    let requests = requests(work);
+    if let [.., last] = requests[..]
+        && requests.len() > 1
+        && !is_large(&work[..last])
+    {
+        let lines: Vec<_> = requests
+            .iter()
+            .enumerate()
+            .map(|(at, &request)| format!("{}. {}", at + 1, quote_line(&work[request])))
+            .collect();
+        let prompt = START_PROMPT.replace("{requests}", &lines.join("\n"));
+        let effort = lowest(question.setup.efforts.as_deref());
+        let answer = question.ask("start", prompt, effort, BACKGROUND_TIMEOUT).await;
+        let began = answer.and_then(|answer| number(&answer)).and_then(|number| number.checked_sub(1));
+        // The first one is where it starts already.
+        if let Some(&at) = began.filter(|&at| at > 0).and_then(|at| requests.get(at)) {
+            let start = work[at].id;
+            let moved = sqlx::query("UPDATE sessions SET open_from = ? WHERE id = ? AND open_from = ?")
+                .bind(start)
+                .bind(id)
+                .bind(first)
+                .execute(&context.db)
+                .await?
+                .rows_affected();
+            if moved == 0 {
+                return Ok(());
+            }
+            first = start;
+            work = &work[at..];
+            if !is_large(work) {
+                return Ok(());
+            }
+        }
+    }
 
     let (Some(request), Some(last)) = (work.first(), work.last()) else {
         return Ok(());
@@ -461,6 +529,13 @@ async fn prepare(
     .execute(&context.db)
     .await?;
     Ok(())
+}
+
+/// The first number in an answer.
+fn number(answer: &str) -> Option<usize> {
+    let from = answer.find(|c: char| c.is_ascii_digit())?;
+    let digits = answer[from..].split(|c: char| !c.is_ascii_digit()).next()?;
+    digits.parse().ok()
 }
 
 impl Context {
