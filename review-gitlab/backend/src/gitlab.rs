@@ -206,6 +206,7 @@ struct Answer {
 
 #[derive(Deserialize)]
 pub struct User {
+    pub id: u64,
     pub username: String,
     pub name: String,
 }

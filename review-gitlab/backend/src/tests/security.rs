@@ -21,6 +21,7 @@ async fn answers_only_people() {
         (Method::GET, "/review/v1/provider"),
         (Method::GET, "/review/v1/review?url=x"),
         (Method::GET, "/review/v1/files?url=x&version=1"),
+        (Method::GET, "/review/v1/discussions?url=x"),
         (Method::GET, "/api/servers"),
         (Method::POST, "/api/servers"),
         (Method::POST, "/api/servers/test"),
@@ -76,7 +77,7 @@ async fn leading_to(to: impl Fn(&str, &Uri) -> String + Clone + Send + Sync + 's
         let address = address.to_owned();
         Router::new().fallback(async move |uri: Uri| match uri.path() {
             "/api/v4/user" => {
-                axum::Json(json!({ "username": "anna", "name": "Anna" })).into_response()
+                axum::Json(json!({ "id": 11, "username": "anna", "name": "Anna" })).into_response()
             }
             "/api/v4/personal_access_tokens/self" => {
                 axum::Json(json!({ "scopes": ["api"] })).into_response()
@@ -150,7 +151,7 @@ async fn links_only_to_the_server() {
             Router::new().fallback(async move || {
                 // Enough for the user, the token and the merge request.
                 axum::Json(json!({
-                    "username": "anna", "name": "Anna", "scopes": ["api"],
+                    "id": 11, "username": "anna", "name": "Anna", "scopes": ["api"],
                     "iid": 1, "title": "Example", "state": "opened", "web_url": said,
                     "source_branch": "a", "target_branch": "main",
                 }))

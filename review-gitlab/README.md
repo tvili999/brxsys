@@ -22,6 +22,12 @@ Every request has a time limit, and everything for one answer has 45 seconds, as
 minute. A list is read up to 100 pages and 64 MB, and is too large beyond that. Within the time, what
 can pass by itself is tried again: no connection, errors of the server, and rate limits.
 
+## The discussions
+
+They're read with the user, the merge request and the project, whose `permissions` say what the user may
+do. A project that's archived, or a locked merge request for those who aren't members, can only be read.
+GitLab's own notes are left out.
+
 ## Where a token goes
 
 - **Only to the address it was connected for.** It's sealed for its user, its server and that address

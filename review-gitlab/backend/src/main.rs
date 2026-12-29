@@ -3,8 +3,10 @@
 
 mod address;
 mod crypto;
+mod discussions;
 mod error;
 mod gitlab;
+mod positions;
 mod reviews;
 mod servers;
 mod spa;
@@ -59,6 +61,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let router = Router::new()
         .nest("/api", api)
         .merge(reviews::router())
+        .merge(discussions::router())
         // The answers are one user's, so the browser doesn't keep them for the next one.
         .layer(SetResponseHeaderLayer::overriding(
             CACHE_CONTROL,

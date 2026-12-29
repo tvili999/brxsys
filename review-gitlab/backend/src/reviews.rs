@@ -29,13 +29,13 @@ async fn provider(_user: User, State(state): State<AppState>) -> Result<Json<Pro
     Ok(Json(Provider {
         name: "GitLab".into(),
         addresses: servers.into_iter().map(|server| server.address).collect(),
-        discussions: false,
+        discussions: true,
     }))
 }
 
 #[derive(Deserialize)]
-struct Asked {
-    url: String,
+pub struct Asked {
+    pub url: String,
     #[serde(default)]
     version: String,
 }
@@ -67,13 +67,17 @@ async fn files(
 }
 
 /// A merge request, ready to be asked for with the user's token.
-struct Opened<'a> {
-    server: Server,
-    session: Session<'a>,
-    at: address::MergeRequest,
+pub struct Opened<'a> {
+    pub server: Server,
+    pub session: Session<'a>,
+    pub at: address::MergeRequest,
 }
 
-async fn open<'a>(User(user): User, state: &'a AppState, url: &str) -> Result<Opened<'a>, Refusal> {
+pub async fn open<'a>(
+    User(user): User,
+    state: &'a AppState,
+    url: &str,
+) -> Result<Opened<'a>, Refusal> {
     let wrong = |error: String| Refusal::new(StatusCode::BAD_REQUEST, error);
     let mut servers = state.store.servers().await?;
     let address = address::server_of(url, servers.iter().map(|it| it.address.as_str()));
@@ -122,13 +126,13 @@ fn connect_page(server: &Server, refused: Option<Refused>) -> String {
 
 impl Opened<'_> {
     /// Of the merge request in the API, or of something in it.
-    fn url(&self, rest: &[&str]) -> Url {
+    pub fn url(&self, rest: &[&str]) -> Url {
         let iid = self.at.iid.to_string();
         let parts = ["projects", &self.at.project, "merge_requests", &iid];
         self.session.url(&[&parts, rest].concat())
     }
 
-    fn refusal(&self, failure: Failure) -> Refusal {
+    pub fn refusal(&self, failure: Failure) -> Refusal {
         let address = &self.server.address;
         match failure {
             Failure::Token(refused) => Refusal::connect(
@@ -148,9 +152,20 @@ impl Opened<'_> {
         }
     }
 
+    /// Newest first.
+    pub async fn versions(&self) -> Result<Vec<Version>, Failure> {
+        self.session.list(&self.url(&["versions"])).await
+    }
+
+    pub async fn diffs(&self, version: &Version) -> Result<Vec<Diff>, Failure> {
+        let url = self.url(&["versions", &version.id.to_string()]);
+        let whole: Whole = self.session.get(&with_names(url)).await?;
+        Ok(whole.diffs)
+    }
+
     /// The files of the version, or of the newest one when that isn't there any more.
     async fn files(&self, asked: &str) -> Result<Files, Failure> {
-        let versions: Vec<Version> = self.session.list(&self.url(&["versions"])).await?;
+        let versions = self.versions().await?;
         let at = versions
             .iter()
             .position(|it| it.commits.name() == asked)
@@ -175,11 +190,7 @@ impl Opened<'_> {
         }
         let diffs: Vec<Diff> = match diffs {
             Some(diffs) => diffs,
-            None => {
-                let url = self.url(&["versions", &version.id.to_string()]);
-                let whole: Whole = self.session.get(&with_names(url)).await?;
-                whole.diffs
-            }
+            None => self.diffs(version).await?,
         };
         Ok(Files {
             version: version.commits.name(),
@@ -196,20 +207,20 @@ fn with_names(mut url: Url) -> Url {
 }
 
 /// The commits that a version is between. GitLab has none yet for a new merge request.
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default)]
-struct Commits {
+pub struct Commits {
     #[serde(alias = "base_commit_sha")]
-    base_sha: Option<String>,
+    pub base_sha: Option<String>,
     #[serde(alias = "start_commit_sha")]
-    start_sha: Option<String>,
+    pub start_sha: Option<String>,
     #[serde(alias = "head_commit_sha")]
-    head_sha: Option<String>,
+    pub head_sha: Option<String>,
 }
 
 impl Commits {
     /// The version's name for the viewer.
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         match (&self.base_sha, &self.start_sha, &self.head_sha) {
             (Some(base), Some(start), Some(head)) => format!("{base}-{start}-{head}"),
             _ => String::new(),
@@ -261,10 +272,10 @@ impl MergeRequest {
 }
 
 #[derive(Deserialize)]
-struct Version {
+pub struct Version {
     id: u64,
     #[serde(flatten)]
-    commits: Commits,
+    pub commits: Commits,
     /// `collected`, `empty`, or why it doesn't have all the files, e.g. `overflow`.
     state: Option<String>,
 }
@@ -276,7 +287,7 @@ struct Whole {
 }
 
 #[derive(Deserialize)]
-struct Diff {
+pub struct Diff {
     old_path: String,
     new_path: String,
     new_file: bool,
@@ -290,7 +301,7 @@ struct Diff {
 }
 
 impl Diff {
-    fn file(self) -> File {
+    pub fn file(self) -> File {
         let change = match (self.new_file, self.deleted_file, self.renamed_file) {
             (true, ..) => Change::Added,
             (_, true, _) => Change::Deleted,
