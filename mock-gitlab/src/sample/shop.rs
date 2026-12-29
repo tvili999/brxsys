@@ -3,6 +3,7 @@ use chrono::Duration;
 use super::{
     ANNA, BEN, SHOP, days_ago, files,
     history::{History, Opened, Step, step, texts_before},
+    messages,
     people::{anna, ben, dependency_bot, dora_without_an_account},
 };
 use crate::{
@@ -103,6 +104,20 @@ fn open_merge_requests(history: &mut History) -> Vec<MergeRequest> {
         files::banner(),
     )]];
     let mut banner = open(4, 4, ANNA, "Remove the old banner", without_banner);
+    let guide = open(8, 5, ANNA, "Write about the shop", guide());
+    let discount = File::new("src/discount.ts", None, Some("export const discount = 5\n"));
+    let discount = step(days_ago(6), ben(), "Add a discount", vec![discount]);
+    let discount = open(9, 6, BEN, "Give everyone a discount", vec![vec![discount]]);
+
+    history.start("feature-5-examples", "feature-5");
+    let examples = File::new("docs/examples.md", None, Some("# Examples\n"));
+    let examples = step(
+        days_ago(2),
+        ben(),
+        "Add examples to the text",
+        vec![examples],
+    );
+    history.commit_step("feature-5-examples", examples);
     history.accept(&mut banner, SHOP, anna(), days_ago(1));
     vec![
         MergeRequest {
@@ -112,6 +127,11 @@ fn open_merge_requests(history: &mut History) -> Vec<MergeRequest> {
         checkout,
         catalog,
         banner,
+        guide,
+        MergeRequest {
+            state: "closed",
+            ..discount
+        },
     ]
 }
 
@@ -177,4 +197,23 @@ fn catalog() -> Vec<Vec<Step>> {
             up_to(files.len()),
         ),
     ]]
+}
+
+fn guide() -> Vec<Vec<Step>> {
+    let mut text = String::new();
+    let messages = (1i64..).zip(messages::of_every_kind());
+    let mut steps: Vec<Step> = messages
+        .map(|(number, message)| {
+            text += &format!("Paragraph {number}.\n\n");
+            let author = match number % 3 {
+                0 => ben(),
+                1 => anna(),
+                _ => dora_without_an_account(),
+            };
+            let file = File::new("docs/shop.md", None, Some(&text));
+            step(days_ago(11 - number), author, &message, vec![file])
+        })
+        .collect();
+    let second = steps.split_off(6);
+    vec![steps, second]
 }

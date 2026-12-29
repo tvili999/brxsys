@@ -1,6 +1,7 @@
 # Mock GitLab
 
-A stand-in for GitLab, for developing and testing what talks to its merge request API. Nothing in
+A stand-in for GitLab, for developing and testing what talks to its API for projects, merge requests
+and commits. Nothing in
 this repo is ever tested against a real GitLab. It's not a package and isn't installed anywhere. All
 its data is made up and in memory: a restart brings back the sample data.
 
@@ -50,9 +51,13 @@ A token is taken from the `PRIVATE-TOKEN` header, from `Authorization: Bearer`, 
 
 | Project | Who sees it | Merge requests |
 |---|---|---|
-| `example/platform/web/shop` (101) | anna (maintainer), ben (developer) | `!1` has every kind of change, in two versions, and every kind of discussion. `!2` is empty. `!3` is very large: 320 files, one `too_large` and the last ones `collapsed`, with 130 discussions. `!4` is merged. |
+| `example/platform/web/shop` (101) | anna (maintainer), ben (developer) | `!1` has every kind of change, in two versions, and every kind of discussion. `!2` is empty. `!3` is very large: 320 files, one `too_large` and the last ones `collapsed`, with 130 discussions. `!4` is merged. `!5` has every kind of commit message. `!6` is closed. |
 | `example/platform/api` (102) | ben | `!1` is a draft |
 | `example/handbook` (103) | Everyone, also without a token | `!1` has texts that are easy to show wrong. `!2` is locked: only anna can comment. |
+| `example/platform/monorepo` (104) | anna, ben | 345 of them, opened, closed and merged |
+| `example/platform/empty` (105) | anna (maintainer), ben | None: its repository is empty |
+| `example/notes` (106) | cara | None |
+| `example/libraries/…` (201 to 224) | anna (maintainer), ben | None. They're there for a second page of projects. |
 
 ### Commits
 
@@ -62,8 +67,11 @@ the changes of these together are the merge request's. The default branch is alw
 | Where | What |
 |---|---|
 | shop, `main` | Merge commits, one of a branch that's deleted (`search`), a commit whose author isn't its committer, and authors without an account |
+| shop, `feature-5` | Every kind of message: only a title, Markdown, lines wrapped by hand, trailers, HTML, none at all, one without a title, and a very long one. By three people, on several days. |
+| shop, `feature-5-examples` | Starts from `feature-5` and not from `main` |
 | shop, `clock-that-is-behind` | A commit that's older than its parent, so with `all=true` only `order=topo` has them the right way round |
 | shop, `v0.1.0` and `v1.0.0` | Tags without and with a message of their own |
+| monorepo | Over 1,000 commits on `main`, and over 100 branches |
 
 Every open merge request that changes something also has a trial merge into `main`, as GitLab makes
 them. **These commits are on no branch and no tag**, and only `all=true` lists them.
@@ -102,6 +110,7 @@ What a client may not expect, and GitLab does too:
 - The commits of a merge request and of its versions have empty `parent_ids`, and no commit in a list
   has `stats`.
 - A merge request in a list lacks some fields that it has by itself, such as `diff_refs`.
+- A commit without a message has the title `No commit message`.
 - `generated_file` is always `null` in the diff of a commit.
 
 Parameters can be JSON, a form (also multipart) or in the address, e.g. `position[new_line]=3`.

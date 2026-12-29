@@ -1,12 +1,41 @@
 use super::{
-    ANNA, BEN, days_ago, files,
+    ANNA, BEN, CARA, days_ago, files,
     history::{History, Opened, step, texts_before},
     people::{anna, ben},
 };
 use crate::{
-    model::{DEVELOPER, MergeRequest, Project},
+    diff::File,
+    model::{DEVELOPER, MAINTAINER, MergeRequest, Project},
     repository::{Person, Signature},
 };
+
+const LIBRARIES: [&str; 24] = [
+    "example/libraries/addresses",
+    "example/libraries/audio",
+    "example/libraries/barcodes",
+    "example/libraries/cache",
+    "example/libraries/calendar",
+    "example/libraries/charts",
+    "example/libraries/colors",
+    "example/libraries/currencies",
+    "example/libraries/dates",
+    "example/libraries/email",
+    "example/libraries/events",
+    "example/libraries/files",
+    "example/libraries/forms",
+    "example/libraries/icons",
+    "example/libraries/images",
+    "example/libraries/labels",
+    "example/libraries/logging",
+    "example/libraries/maps",
+    "example/libraries/numbers",
+    "example/libraries/printing",
+    "example/libraries/queues",
+    "example/libraries/routing",
+    "example/libraries/units",
+    "example/libraries/weather",
+];
+const FIRST_LIBRARY: u64 = 201;
 
 fn started(id: u64, by: Person, texts: Vec<(String, String)>) -> History {
     let mut history = History::new(id);
@@ -88,4 +117,51 @@ pub fn handbook() -> (Project, Vec<MergeRequest>) {
         repository: history.repository,
     };
     (project, vec![escaped, tone])
+}
+
+pub fn empty() -> Project {
+    Project {
+        id: 105,
+        path: "example/platform/empty",
+        public: false,
+        members: vec![(ANNA, MAINTAINER), (BEN, DEVELOPER)],
+        description: "Nothing was pushed to it yet",
+        created_at: days_ago(20),
+        repository: History::new(105).repository,
+    }
+}
+
+pub fn notes_of_cara() -> Project {
+    let texts = vec![("notes.md".to_owned(), "Buy milk.\n".to_owned())];
+    Project {
+        id: 106,
+        path: "example/notes",
+        public: false,
+        members: vec![(CARA, MAINTAINER)],
+        description: "Only cara sees it",
+        created_at: days_ago(70),
+        repository: started(106, ben(), texts).repository,
+    }
+}
+
+pub fn libraries() -> Vec<Project> {
+    let libraries = (FIRST_LIBRARY..).zip(LIBRARIES);
+    libraries
+        .map(|(id, path)| {
+            let age = id - FIRST_LIBRARY;
+            let file = File::new("src/lib.rs", None, Some("pub fn run() {}\n"));
+            let new = file.new.unwrap_or_default();
+            let mut history = started(id, anna(), vec![(file.new_path, new)]);
+            history.tag("v1.0.0", "", None);
+            Project {
+                id,
+                path,
+                public: false,
+                members: vec![(ANNA, MAINTAINER), (BEN, DEVELOPER)],
+                description: "Used by several projects",
+                created_at: days_ago(190 - age as i64),
+                repository: history.repository,
+            }
+        })
+        .collect()
 }

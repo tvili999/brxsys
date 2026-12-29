@@ -3,6 +3,8 @@
 mod discussions;
 mod files;
 mod history;
+mod messages;
+mod monorepo;
 mod people;
 mod shop;
 mod small;
@@ -31,10 +33,12 @@ pub fn gitlab() -> Gitlab {
     };
     let (shop, mut merge_requests) = shop::shop();
     let mut projects = vec![shop];
-    for (project, opened) in [small::api(), small::handbook()] {
+    for (project, opened) in [small::api(), small::handbook(), monorepo::monorepo()] {
         projects.push(project);
         merge_requests.extend(opened);
     }
+    projects.extend([small::empty(), small::notes_of_cara()]);
+    projects.extend(small::libraries());
     let mut gitlab = Gitlab {
         users: vec![
             user(ANNA, "anna", "Anna Example"),
@@ -48,6 +52,7 @@ pub fn gitlab() -> Gitlab {
         last_id: 1000,
     };
     discussions::add(&mut gitlab);
+    monorepo::discuss(&mut gitlab);
     for merge_request in 0..gitlab.merge_requests.len() {
         gitlab.try_merging(merge_request);
     }

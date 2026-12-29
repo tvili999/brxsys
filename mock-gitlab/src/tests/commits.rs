@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use super::Client;
 
 const SHOP: &str = "/api/v4/projects/101/repository";
+const MONOREPO: &str = "/api/v4/projects/104/repository";
 
 async fn all_pages(client: &Client, path: &str) -> Vec<Value> {
     let mut found = Vec::new();
@@ -38,14 +39,16 @@ fn a_parent_comes_before_its_child(commits: &[Value]) -> bool {
 #[tokio::test]
 async fn topo_has_no_parent_before_its_child() {
     let client = Client::new();
-    for which in ["all=true", "ref_name=main"] {
-        let list = format!("{SHOP}/commits?{which}");
-        let topo = all_pages(&client, &format!("{list}&order=topo")).await;
-        assert!(!a_parent_comes_before_its_child(&topo), "{list}");
-        let by_date = all_pages(&client, &list).await;
-        let same: HashSet<&str> = ids(&by_date).into_iter().collect();
-        assert_eq!(ids(&topo).into_iter().collect::<HashSet<_>>(), same);
-        assert_eq!((topo.len(), by_date.len()), (same.len(), same.len()));
+    for repository in [SHOP, MONOREPO] {
+        for which in ["all=true", "ref_name=main"] {
+            let list = format!("{repository}/commits?{which}");
+            let topo = all_pages(&client, &format!("{list}&order=topo")).await;
+            assert!(!a_parent_comes_before_its_child(&topo), "{list}");
+            let by_date = all_pages(&client, &list).await;
+            let same: HashSet<&str> = ids(&by_date).into_iter().collect();
+            assert_eq!(ids(&topo).into_iter().collect::<HashSet<_>>(), same);
+            assert_eq!((topo.len(), by_date.len()), (same.len(), same.len()));
+        }
     }
     let by_date = all_pages(&client, &format!("{SHOP}/commits?all=true")).await;
     assert!(a_parent_comes_before_its_child(&by_date));
@@ -63,6 +66,10 @@ async fn the_history_of_a_branch_or_tag_ends_at_the_root() {
     let tag = all_pages(&client, &format!("{SHOP}/commits?ref_name=v1.0.0")).await;
     assert_eq!(tag[0]["title"], "Add a banner for the sale");
     assert_ne!(tag[0]["author_name"], tag[0]["committer_name"]);
+    let branch = "ref_name=feature-5-examples&order=topo";
+    let branch = all_pages(&client, &format!("{SHOP}/commits?{branch}")).await;
+    let below = all_pages(&client, &format!("{SHOP}/commits?ref_name=feature-5")).await;
+    assert_eq!(branch[1]["id"], below[0]["id"]);
     let unknown = all_pages(&client, &format!("{SHOP}/commits?ref_name=nothing")).await;
     assert_eq!(unknown, Vec::<Value>::new());
 }
@@ -90,6 +97,7 @@ async fn all_has_trial_merges_that_are_on_no_branch_and_no_tag() {
     assert_eq!(
         titles,
         [
+            "Merge branch 'feature-5' into 'main'",
             "Merge branch 'feature-3' into 'main'",
             "Merge branch 'feature-1' into 'main'",
         ]
@@ -97,7 +105,7 @@ async fn all_has_trial_merges_that_are_on_no_branch_and_no_tag() {
     let basket = client
         .get("/api/v4/projects/101/merge_requests/1", "mock-anna")
         .await;
-    assert_eq!(trials[1]["parent_ids"][1], basket.json["sha"]);
+    assert_eq!(trials[2]["parent_ids"][1], basket.json["sha"]);
 }
 
 #[tokio::test]
@@ -229,4 +237,39 @@ async fn a_push_shows_up_everywhere() {
     let newest = "/api/v4/projects/101/merge_requests?order_by=updated_at";
     let merge_requests = client.get(newest, "mock-anna").await.json;
     assert_eq!(merge_requests[0]["sha"], head);
+}
+
+#[tokio::test]
+async fn messages_are_whole_and_of_every_kind() {
+    let client = Client::new();
+    let path = "/api/v4/projects/101/merge_requests/5/commits";
+    let commits = client.get(path, "mock-anna").await.json;
+    let commits: Vec<&Value> = commits.as_array().unwrap().iter().rev().collect();
+    let message = |at: usize| commits[at]["message"].as_str().unwrap();
+    assert_eq!(commits[0]["title"], message(0));
+    assert!(message(1).contains("\n## What's in it\n\n- The **lines**"));
+    assert!(message(3).contains("\nCo-authored-by: Ben Example <ben@example.com>\n"));
+    assert!(message(4).contains("<script>"));
+    assert_eq!(
+        (&commits[5]["title"], message(5)),
+        (&json!("No commit message"), "")
+    );
+    assert_eq!(commits[6]["title"], "");
+    assert!(message(7).len() > 20_000);
+    let authors: HashSet<&str> = commits
+        .iter()
+        .map(|it| it["author_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(authors.len(), 3);
+}
+
+#[tokio::test]
+async fn one_project_has_a_long_history_with_many_branches() {
+    let client = Client::new();
+    let main = all_pages(&client, &format!("{MONOREPO}/commits?")).await;
+    assert!(main.len() > 1000);
+    let branches = client
+        .get(&format!("{MONOREPO}/branches"), "mock-anna")
+        .await;
+    assert!(branches.header("x-total").parse::<usize>().unwrap() > 100);
 }
