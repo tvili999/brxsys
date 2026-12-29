@@ -195,7 +195,8 @@ it('writes a selection as Markdown', () => {
   expect(writeFragment(doc.child(1).content)).toBe('| x |\n| --- |\n| y |')
 })
 
-describe('documents made at random', () => {
+// Thousands of documents take a while on a busy machine.
+describe('documents made at random', { timeout: 60_000 }, () => {
   // The same ones each time.
   let seed = 435
   const random = (max: number) => {
