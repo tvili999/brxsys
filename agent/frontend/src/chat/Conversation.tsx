@@ -108,6 +108,8 @@ export type ConversationProps = {
   subagents?: SubagentsInfo
   /** The packages' UIs its replies show; their links are just text without it. */
   uis?: UisInfo | null
+  /** For a subagent: the session that started it, which a side job's start links to. */
+  parent?: ParentLink
   /** The providers there are, for the names of the models that answered. */
   providers?: Provider[]
   /** Scrolls to the call that waits for approval when one does (a subagent opened to answer it). */
@@ -122,6 +124,9 @@ export type ConversationProps = {
   /** Loads the older messages; `beforeAdding` is called right before they're shown. */
   onLoadOlder?: (beforeAdding: () => void) => void
 }
+
+/** A subagent's parent: its title, and how to open it. */
+export type ParentLink = { title: string; onOpen: () => void }
 
 export type Approval = { id: string; reason: string }
 
@@ -229,6 +234,7 @@ export function Conversation({
   footer,
   subagents,
   uis = null,
+  parent,
   providers = NO_PROVIDERS,
   revealApproval = false,
   hasMore = false,
@@ -735,6 +741,7 @@ export function Conversation({
         approval={approval}
         onAnswer={onAnswer}
         providers={providers}
+        parent={parent}
       />
     )
 
@@ -929,6 +936,7 @@ function BlockView({
   approval,
   onAnswer,
   providers,
+  parent,
 }: {
   piece: Extract<Piece, { kind: 'block' }>
   results: Map<string, ToolResultBlock>
@@ -936,6 +944,7 @@ function BlockView({
   approval: Approval | null
   onAnswer: (call: string, approve: boolean) => void
   providers: Provider[]
+  parent: ParentLink | undefined
 }) {
   const subagents = useContext(SubagentsContext)
   const { role, block } = piece
@@ -947,6 +956,21 @@ function BlockView({
   }
   if (block.type === 'text' && block.note !== undefined) {
     return <PackageNote from={block.note} text={block.text} />
+  }
+  if (block.type === 'text' && block.side_job) {
+    return (
+      <p className="chat-side-job">
+        Knows the conversation up to here
+        {parent && (
+          <>
+            {': '}
+            <button type="button" onClick={parent.onOpen}>
+              {parent.title}
+            </button>
+          </>
+        )}
+      </p>
+    )
   }
   if (block.type === 'text' && block.approvals) {
     return (

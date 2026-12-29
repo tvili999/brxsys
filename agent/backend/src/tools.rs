@@ -87,6 +87,17 @@ pub struct Caller<'a> {
     pub context: &'a runs::Context,
 }
 
+/// What kind of session the tools are for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kit {
+    /// The user's own; `branches` when it works in branches, so that a subagent can be given the
+    /// conversation (see `runs/side_job.rs`).
+    Session { branches: bool },
+    /// It gets no tools for starting subagents of its own, nor the one for showing UIs, which nobody
+    /// would see.
+    Subagent,
+}
+
 /// The tools a run has, and the skills of packages.
 #[derive(Default)]
 pub struct Toolset {
@@ -171,10 +182,9 @@ impl Tools {
         &self.db
     }
 
-    /// The agent's own tools and those the packages have now, and the packages' skills. A session
-    /// that isn't a `subagent` also gets the tools for starting subagents, which list the models
-    /// they can use, and the one for showing UIs, as nobody would see a subagent's.
-    pub async fn discover(&self, subagent: bool) -> Toolset {
+    /// The agent's own tools and those the packages have now, and the packages' skills. The tools for
+    /// starting subagents list the models they can use.
+    pub async fn discover(&self, kit: Kit) -> Toolset {
         let mut own = vec![
             (Own::Shared, shared::definitions()),
             (Own::Skills, skills::definitions()),
@@ -183,9 +193,9 @@ impl Tools {
             (Own::Files, files::definitions()),
         ];
         let providers = async {
-            match subagent {
-                true => None,
-                false => Some(self.providers.list().await),
+            match kit {
+                Kit::Subagent => None,
+                Kit::Session { branches } => Some((self.providers.list().await, branches)),
             }
         };
         let (tools, package_skills, providers) = tokio::join!(
@@ -193,8 +203,8 @@ impl Tools {
             self.listed::<SkillSummary>(SKILLS_LABEL, SKILLS_PATH),
             providers,
         );
-        if let Some(providers) = providers {
-            own.push((Own::Agents, agents::definitions(&providers)));
+        if let Some((providers, branches)) = providers {
+            own.push((Own::Agents, agents::definitions(&providers, branches)));
             own.push((Own::Uis, uis::definitions()));
         }
         let mut toolset = Toolset::new(own, tools);
@@ -542,6 +552,13 @@ impl Toolset {
         })
     }
 
+    /// Whether subagents don't have the tool (see [`Kit::Subagent`]).
+    pub fn only_for_sessions(&self, name: &str) -> bool {
+        self.tools.iter().any(|entry| {
+            entry.name == name && matches!(entry.source, Source::Own(Own::Agents | Own::Uis))
+        })
+    }
+
     /// Whether a call waits for the user's approval: when its tool always does, or the model
     /// asked for it. `Some` with the model's reason (empty when it gave none).
     pub fn approval(&self, name: &str, input: &Value) -> Option<String> {
@@ -706,7 +723,7 @@ mod tests {
                 (Own::Brx, brx::definitions()),
                 (Own::Files, files::definitions()),
                 (Own::Uis, uis::definitions()),
-                (Own::Agents, agents::definitions(&[])),
+                (Own::Agents, agents::definitions(&[], false)),
             ],
             vec![
                 ("environment".into(), ["list", "read_file", "shell", "write_file"].map(tool).into()),

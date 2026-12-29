@@ -83,19 +83,31 @@ impl Tier {
 /// phase.
 pub struct Routing {
     session: i64,
-    /// A subagent's requests all go to [`Tier::SIDE`], and it keeps no phase.
-    subagent: bool,
+    asks: Asks,
+}
+
+/// Whose requests they are.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asks {
+    /// A session's own, which has a phase.
+    Session,
+    /// A subagent's: they all go to [`Tier::SIDE`], and it keeps no phase.
+    Subagent,
+    /// A side job's (see `runs/side_job.rs`): they all go to the tier its parent was at when it
+    /// started, as that one's model has read the conversation.
+    SideJob,
 }
 
 impl Routing {
-    /// For a run of `session` (a subagent's when it has a `parent`) on the provider's model;
-    /// `None` unless that's an auto model.
+    /// For a run of `session` (a subagent's when it has a `parent`, which may be a side job) on the
+    /// provider's model; `None` unless that's an auto model.
     pub async fn of(
         routes: &Routes,
         provider: &str,
         model: &str,
         session: i64,
         parent: Option<i64>,
+        side_job: bool,
     ) -> Option<Self> {
         if provider != ROUTES {
             return None;
@@ -103,7 +115,11 @@ impl Routing {
         routes.find_auto(model).await?;
         Some(Self {
             session,
-            subagent: parent.is_some(),
+            asks: match parent {
+                Some(_) if side_job => Asks::SideJob,
+                Some(_) => Asks::Subagent,
+                None => Asks::Session,
+            },
         })
     }
 
@@ -111,20 +127,28 @@ impl Routing {
     /// chose for it, if they did, else [`Tier::FIRST`] for the first request of a turn
     /// (`new_turn`), else the phase as it is.
     pub async fn tier(&self, db: &SqlitePool, new_turn: bool) -> Tier {
-        if self.subagent {
-            return Tier::SIDE;
-        }
-        let phase: Result<Option<String>, _> = sqlx::query_scalar(
-            "UPDATE sessions
-             SET phase = COALESCE(next_phase, CASE WHEN ? THEN NULL ELSE phase END, ?),
-                 next_phase = NULL
-             WHERE id = ? RETURNING phase",
-        )
-        .bind(new_turn)
-        .bind(Tier::FIRST.name())
-        .bind(self.session)
-        .fetch_one(db)
-        .await;
+        let phase: Result<Option<String>, _> = match self.asks {
+            Asks::Subagent => return Tier::SIDE,
+            Asks::SideJob => {
+                sqlx::query_scalar("SELECT phase FROM sessions WHERE id = ?")
+                    .bind(self.session)
+                    .fetch_one(db)
+                    .await
+            }
+            Asks::Session => {
+                sqlx::query_scalar(
+                    "UPDATE sessions
+                     SET phase = COALESCE(next_phase, CASE WHEN ? THEN NULL ELSE phase END, ?),
+                         next_phase = NULL
+                     WHERE id = ? RETURNING phase",
+                )
+                .bind(new_turn)
+                .bind(Tier::FIRST.name())
+                .bind(self.session)
+                .fetch_one(db)
+                .await
+            }
+        };
         match phase {
             Ok(phase) => phase
                 .as_deref()
@@ -149,7 +173,7 @@ impl Routing {
         calls: &[(String, String, Value)],
         results: &HashMap<String, (Vec<Block>, bool)>,
     ) {
-        if self.subagent || !edited(calls, results) {
+        if self.asks != Asks::Session || !edited(calls, results) {
             return;
         }
         let set = sqlx::query("UPDATE sessions SET phase = ? WHERE id = ?")
@@ -644,6 +668,7 @@ mod tests {
             "call",
             "sub",
             model.clone(),
+            None,
         )
         .await
         .unwrap()

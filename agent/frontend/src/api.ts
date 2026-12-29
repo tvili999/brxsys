@@ -145,6 +145,9 @@ export type TextBlock = {
    * in the summary's message, with which one it is: the session's first message, one the run was
    * working on, or one newer than the summary. The page shows it where it was said. */
   kept?: 'first' | 'request' | 'new'
+  /** Set on what starts a side job's first message, with the id of the session whose conversation it
+   * knows. The text is for the model. */
+  side_job?: number
   /** Set on a message a package (e.g. the kanban's watchdog) sent in the user's name, with the
    * package's name; empty when the call didn't name one. The model sees it as the user's. */
   watchdog?: string
@@ -800,7 +803,7 @@ export function messageText(message: Pick<Message, 'content'>): string {
   return message.content
     .filter(
       (block): block is TextBlock =>
-        block.type === 'text' && !block.approvals && !block.compaction && !block.kept,
+        block.type === 'text' && !block.approvals && !block.compaction && !block.kept && !block.side_job,
     )
     .map((block) => block.text)
     .join('\n\n')

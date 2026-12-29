@@ -8,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ use crate::{
     folders,
     patch::Patch,
     providers::ServedBy,
-    runs::{self, RunEvent},
+    runs::{self, RunEvent, SideJob, Who},
     uis,
     user::User,
 };
@@ -71,7 +71,7 @@ macro_rules! session_columns {
         concat!(
             "id, folder_id, title, provider, model, effort, approvals, created_at, updated_at, \
              context_used, context_window, parent_id, parent_call, last_end, last_error, \
-             last_end_at, saved_at, phase, next_phase, work_in_branches, \
+             last_end_at, saved_at, phase, next_phase, work_in_branches, branch_at, \
              EXISTS (SELECT 1 FROM uis WHERE uis.session_id = sessions.id AND uis.waiting) \
              AS ui_waiting, \
              CASE WHEN saved_at IS NULL AND parent_id IS NULL THEN strftime('%Y-%m-%dT%H:%M:%fZ', ",
@@ -115,6 +115,8 @@ pub struct Session {
     /// Whether its model may give subagents the whole conversation (see `runs/side_job.rs`). Taken by the
     /// next message's run; always off for a subagent.
     pub work_in_branches: bool,
+    /// For a subagent that knows its parent's conversation: the last message of it that it knows.
+    pub branch_at: Option<i64>,
     parent_call: Option<String>,
     /// How its last run ended (`end_turn`, `stopped`, `error`, `round_limit`; `running` while one
     /// goes on), and with what error: how a subagent's card shows it once it's over.
@@ -362,7 +364,9 @@ pub async fn insert(
 }
 
 /// Makes a subagent of the user's session `parent`, started by its tool call `call`: in the same
-/// folder, with the same approvals, answering with the model given.
+/// folder, with the same approvals, answering with the model given. One that knows the parent's
+/// conversation up to the message `branch_at` keeps the parent's phase, as the same model of an auto
+/// model must answer it.
 pub async fn insert_subagent(
     state: &AppState,
     user: User,
@@ -370,6 +374,7 @@ pub async fn insert_subagent(
     call: &str,
     title: &str,
     model: ModelChoice,
+    branch_at: Option<i64>,
 ) -> Result<Session, ApiError> {
     let title = validate_title(title)?;
     let model = validate_model(model)?;
@@ -377,9 +382,10 @@ pub async fn insert_subagent(
     // another run wrote to meanwhile.
     let session = sqlx::query_as(concat!(
         "INSERT INTO sessions (user_id, folder_id, title, provider, model, effort, approvals,
-             parent_id, parent_call)
-         SELECT user_id, folder_id, ?, ?, ?, ?, approvals, id, ?
-         FROM sessions WHERE id = ? AND user_id = ?
+             parent_id, parent_call, branch_at, phase)
+         SELECT user_id, folder_id, ?1, ?2, ?3, ?4, approvals, id, ?5, ?6,
+             CASE WHEN ?6 IS NOT NULL THEN phase END
+         FROM sessions WHERE id = ?7 AND user_id = ?8
          RETURNING ",
         session_columns!()
     ))
@@ -388,6 +394,7 @@ pub async fn insert_subagent(
     .bind(model.model)
     .bind(model.effort)
     .bind(call)
+    .bind(branch_at)
     .bind(parent)
     .bind(user.0)
     .fetch_optional(&state.db)
@@ -714,6 +721,24 @@ pub async fn load_messages<'e>(db: impl SqliteExecutor<'e>, id: i64) -> Result<V
     rows.into_iter().map(Message::try_from).collect()
 }
 
+/// The conversation the session's model has: its messages, and for a side job (see `runs/side_job.rs`)
+/// its parent's before them, up to the one it branched at.
+pub async fn load_conversation(
+    conn: &mut sqlx::SqliteConnection,
+    id: i64,
+) -> Result<Vec<Message>, ApiError> {
+    let rows: Vec<MessageRow> = sqlx::query_as(
+        "SELECT messages.id, role, content, usage, served_by, messages.created_at
+         FROM messages JOIN sessions AS own ON own.id = ?
+         WHERE session_id = own.id OR (session_id = own.parent_id AND messages.id <= own.branch_at)
+         ORDER BY session_id = own.id, messages.id",
+    )
+    .bind(id)
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter().map(Message::try_from).collect()
+}
+
 /// The session's newest messages, at least `limit` of them if it has that many, oldest first.
 pub async fn recent_messages(
     db: &sqlx::SqlitePool,
@@ -799,6 +824,8 @@ pub enum Sender<'a> {
     Package(&'a str),
     /// The user, by answering the UI with this id and name (see `uis.rs`).
     Ui { id: i64, name: &'a str },
+    /// The session's parent, giving it a side job.
+    Parent(&'a SideJob),
 }
 
 /// Stores a message of the user's in their session and starts the run that answers it, with the
@@ -843,17 +870,14 @@ pub async fn start_turn(
     if state.runs.is_running(id) {
         return Err(already_running());
     }
-    let Session {
-        approvals,
-        parent_id,
-        ..
-    } = fetch(&mut *tx, id).await?;
-    let earlier = load_messages(&mut *tx, id).await?;
+    let session = fetch(&mut *tx, id).await?;
+    let approvals = session.approvals.clone();
+    let earlier = load_conversation(&mut tx, id).await?;
     let mut content = Vec::new();
     if !text.is_empty() {
         let mut block = json!({ "type": "text", "text": text });
         match sender {
-            Sender::User => {}
+            Sender::User | Sender::Parent(_) => {}
             Sender::Package(package) => block[WATCHDOG] = json!(package),
             Sender::Ui { id, name } => block[UI_ANSWER] = json!({ "id": id, "ui": name }),
         }
@@ -862,6 +886,12 @@ pub async fn start_turn(
     content.extend(files);
     if approvals_in_effect(&earlier) != approvals {
         content.insert(0, approvals_note(&approvals));
+    }
+    let mut setup = None;
+    if let Sender::Parent(job) = sender {
+        // The results of the parent's calls have to come first.
+        content = [job.opening(id), content].concat();
+        setup = Some(Arc::clone(&job.setup));
     }
     let sent = insert_message(&mut *tx, id, "user", &Value::Array(content), None, None).await?;
     // The user said something: what they were asked before can still be answered, but isn't waited
@@ -873,12 +903,14 @@ pub async fn start_turn(
 
     let request = runs::Request {
         session: id,
-        parent: parent_id,
+        parent: session.parent_id,
+        side_job: session.branch_at.is_some(),
+        who: Who::of(&session),
+        setup,
         user: user.0,
         provider,
         model: model_id,
         effort,
-        approvals: runs::Approvals::parse(&approvals).unwrap_or_default(),
         messages,
         kind: runs::Kind::Reply,
     };
@@ -1096,8 +1128,8 @@ pub async fn start_compact(
     if state.runs.is_running(id) {
         return Err(already_running());
     }
-    let parent = fetch(&mut *tx, id).await?.parent_id;
-    let messages = load_messages(&mut *tx, id).await?;
+    let session = fetch(&mut *tx, id).await?;
+    let messages = load_conversation(&mut tx, id).await?;
     if !runs::has_news(&messages) {
         return Err(ApiError::BadRequest(
             "there's nothing to compact: nothing was said since the last summary".into(),
@@ -1107,13 +1139,14 @@ pub async fn start_compact(
 
     let request = runs::Request {
         session: id,
-        parent,
+        parent: session.parent_id,
+        side_job: session.branch_at.is_some(),
+        who: Who::of(&session),
+        setup: None,
         user: user.0,
         provider,
         model: model_id,
         effort,
-        // Only replies call tools.
-        approvals: runs::Approvals::default(),
         messages,
         kind: runs::Kind::Compact {
             instructions: instructions.map(str::to_owned),

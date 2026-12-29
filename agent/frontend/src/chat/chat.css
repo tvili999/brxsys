@@ -1703,6 +1703,31 @@ body,
   font-size: 12px;
 }
 
+/* Where a side job starts, after its parent's conversation, which isn't shown. */
+.chat-side-job {
+  align-self: center;
+  max-width: 100%;
+  margin: 0;
+  color: var(--bx-text-3);
+  font-size: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.chat-side-job button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bx-accent-text);
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.chat-side-job button:hover {
+  text-decoration: underline;
+}
+
 /* What answered a reply through a route: under its text, quiet. */
 .chat-served-by {
   align-self: flex-start;

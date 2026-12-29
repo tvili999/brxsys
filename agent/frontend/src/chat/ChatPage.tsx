@@ -968,6 +968,7 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
               context={activeSession?.context ?? null}
               subagents={subagentsInfo}
               uis={uis}
+              parent={parentOfActive && { title: parentOfActive.title, onOpen: () => select(parentOfActive.id) }}
               providers={providers}
               readOnly={activeSession?.parent_id != null}
               footer={
