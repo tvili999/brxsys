@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { askAgain, openReview, type Outcome, type System } from './open'
-
-/** How often to ask whether the merge request changed. */
-const ASK_AGAIN_MS = 60_000
+import { rememberPlace } from './keepPlace'
+import { askAgain, openReview, type Known, type Outcome, type System } from './open'
+import { ASK_AGAIN_MS, useWhileVisible } from './useWhileVisible'
 
 export type ReviewShown = { state: 'loading' } | Outcome
 
@@ -22,7 +21,11 @@ export function useReview(system: System, address: string) {
     const mine = ++opening.current
     const outcome = await openReview(system, address)
     if (mine !== opening.current) return
-    setShown(outcome)
+    setShown((now) => {
+      // The same provider stays the same object: what's being sent to it goes on.
+      const same = now.state === 'ready' && outcome.state === 'ready' && JSON.stringify(now.provider) === JSON.stringify(outcome.provider)
+      return same ? { ...outcome, provider: now.provider } : outcome
+    })
     setOutdated(false)
     setUpdating(false)
   }, [system, address])
@@ -43,22 +46,20 @@ export function useReview(system: System, address: string) {
   }, [shown])
 
   const provider = shown.state === 'ready' ? shown.provider : null
-  useEffect(() => {
+  useWhileVisible(ASK_AGAIN_MS, async () => {
     if (!provider) return
-    const timer = setInterval(async () => {
-      if (document.hidden) return
-      const mine = opening.current
-      const review = await askAgain(system, provider, address)
-      if (!review || mine !== opening.current) return
-      setShown((now) => {
-        if (now.state !== 'ready') return now
-        // The changes shown stay those of their version.
-        return { ...now, review: { ...review, version: now.review.version } }
-      })
-      setOutdated(review.version !== version.current)
-    }, ASK_AGAIN_MS)
-    return () => clearInterval(timer)
-  }, [system, address, provider])
+    const mine = opening.current
+    const review = await askAgain(system, provider, address)
+    if (!review || mine !== opening.current) return
+    // The offer of the new changes comes in above them.
+    rememberPlace()
+    setShown((now) => {
+      if (now.state !== 'ready') return now
+      // The changes shown stay those of their version.
+      return { ...now, review: { ...review, version: now.review.version } }
+    })
+    setOutdated(review.version !== version.current)
+  })
 
   return {
     shown,
@@ -68,6 +69,11 @@ export function useReview(system: System, address: string) {
     retry() {
       setShown({ state: 'loading' })
       void open()
+    },
+    /** Shows the provider's page to connect an account, e.g. when it didn't take a comment without. */
+    connect(provider: Known, page: string) {
+      forget()
+      setShown({ state: 'connect', provider, page })
     },
     /** Shows the newer changes, with the old ones there until they've come. */
     update() {
