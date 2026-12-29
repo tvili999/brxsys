@@ -1,4 +1,4 @@
-//! The review provider API (see `merge-requests/provider-api`): merge requests, read from their
+//! The review provider API (see `repos/provider-api`): merge requests, read from their
 //! server with the user's own token each time. Nothing of them is kept.
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};

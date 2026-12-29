@@ -1,4 +1,4 @@
-//! Merge requests from GitLab, for the `merge-requests` viewer: a review provider with the servers
+//! Merge requests from GitLab, for the `repos` viewer: a review provider with the servers
 //! that were set up, each read with the token of the user who asks.
 
 mod address;

@@ -18,6 +18,6 @@ if [[ ! -f node_modules/.review-gitlab-lock-hash || "$(cat node_modules/.review-
 fi
 
 (cd /app/review-gitlab/frontend && exec pnpm dev) &
-(cd /app/review-gitlab/backend && exec watchexec --restart --watch src --watch migrations --watch Cargo.toml --watch Cargo.lock --watch ../../merge-requests/provider-api/src -- cargo run) &
+(cd /app/review-gitlab/backend && exec watchexec --restart --watch src --watch migrations --watch Cargo.toml --watch Cargo.lock --watch ../../repos/provider-api/src -- cargo run) &
 
 wait -n

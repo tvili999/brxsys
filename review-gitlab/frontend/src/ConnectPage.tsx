@@ -6,7 +6,7 @@ import { onConnectedElsewhere } from './connected'
 import { ConnectForm } from './ConnectForm'
 import { useServers } from './useServers'
 
-/** Tells the viewer around this page to go on (see merge-requests/provider-api). */
+/** Tells the viewer around this page to go on (see repos/provider-api). */
 const goOn = () => window.parent.postMessage({ type: 'brxsys-review:connected' }, window.location.origin)
 
 /** What the viewer shows in its own place while the user has no account at the server. */

@@ -38,7 +38,7 @@ RUN case "${TARGETARCH}" in \
  && rustup target add "$(cat /rust-target)"
 # The backend uses the provider API by path, and its tests the mock GitLab, which cargo wants to see
 # too. So each keeps its place in the repo.
-COPY merge-requests/provider-api/ /src/merge-requests/provider-api/
+COPY repos/provider-api/ /src/repos/provider-api/
 COPY mock-gitlab/ /src/mock-gitlab/
 COPY review-gitlab/backend/ /src/review-gitlab/backend/
 WORKDIR /src/review-gitlab/backend
