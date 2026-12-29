@@ -4,6 +4,7 @@
 mod address;
 mod crypto;
 mod error;
+mod gitlab;
 mod servers;
 mod spa;
 mod store;
@@ -31,6 +32,7 @@ use tracing_subscriber::EnvFilter;
 #[derive(Clone)]
 pub struct AppState {
     pub store: Arc<store::Store>,
+    pub gitlab: Arc<gitlab::Gitlab>,
     /// Whether servers in private networks can be without TLS, for development.
     pub allow_http: bool,
 }
@@ -101,6 +103,7 @@ async fn main() {
         .unwrap_or_else(|err| panic!("{err}"));
     let state = AppState {
         store: Arc::new(store),
+        gitlab: Arc::new(gitlab::Gitlab::new(gitlab::Limits::default())),
         allow_http: env::var("ALLOW_HTTP").is_ok_and(|value| value == "1"),
     };
 

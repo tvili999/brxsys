@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::{get, put},
+    routing::{get, post, put},
 };
 use serde::Deserialize;
 
@@ -20,6 +20,7 @@ const MAX_NAME: usize = 100;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/servers", get(list).post(add))
+        .route("/servers/test", post(test))
         .route("/servers/{id}", put(change).delete(remove))
 }
 
@@ -105,4 +106,21 @@ async fn remove(
 ) -> Result<StatusCode, Refusal> {
     state.store.remove(id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Tested {
+    address: String,
+}
+
+async fn test(
+    _user: User,
+    State(state): State<AppState>,
+    Body(tested): Body<Tested>,
+) -> Result<StatusCode, Refusal> {
+    let address = checked(&tested.address, &state)?;
+    match state.gitlab.test(&address).await {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Err(failure) => Err(Refusal::new(failure.status(), failure.says(&address))),
+    }
 }

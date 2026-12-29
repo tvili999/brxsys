@@ -43,6 +43,12 @@ fn is_private(url: &Url) -> bool {
     }
 }
 
+/// A server's address as it's said in sentences, e.g. `gitlab.example.com`.
+pub fn short(address: &str) -> &str {
+    let (_, rest) = address.split_once("://").unwrap_or(("", address));
+    rest.trim_end_matches('/')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

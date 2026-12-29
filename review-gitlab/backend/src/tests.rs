@@ -1,8 +1,8 @@
-//! Tests of the package through its API.
+//! Tests of the package through its APIs, with the mock GitLab as the server.
 
 mod servers;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -11,9 +11,46 @@ use axum::{
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-use crate::{AppState, app, store::Store};
+use crate::{AppState, app, gitlab, store::Store};
+
+const LIMITS: gitlab::Limits = gitlab::Limits {
+    request: Duration::from_millis(400),
+    total: Duration::from_secs(3),
+    pause: Duration::from_millis(20),
+};
+
+/// Serves a router on this machine. The address has a slash at its end.
+async fn serve(router: impl FnOnce(&str) -> Router) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/", listener.local_addr().unwrap());
+    let router = router(&address);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    address
+}
+
+/// A mock GitLab under a path of its host.
+async fn mock(path: &str) -> String {
+    let host = serve(|address| brxsys_mock_gitlab::router(&format!("{address}{path}"))).await;
+    match path {
+        "" => host,
+        path => format!("{host}{path}/"),
+    }
+}
+
+/// The mock's own API, to change what it does and to see what arrived.
+async fn control(address: &str, method: Method, path: &str, body: Value) -> Value {
+    let url = format!("{address}mock/{path}");
+    let request = reqwest::Client::new().request(method, url).json(&body);
+    let response = request.send().await.unwrap().error_for_status().unwrap();
+    serde_json::from_slice(&response.bytes().await.unwrap()).unwrap_or_default()
+}
+
+async fn fail(address: &str, failure: Value) {
+    control(address, Method::POST, "failures", failure).await;
+}
 
 struct World {
     app: Router,
@@ -28,6 +65,7 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let state = AppState {
             store: Arc::new(Store::open(dir.path()).await.unwrap()),
+            gitlab: Arc::new(gitlab::Gitlab::new(LIMITS)),
             allow_http: true,
         };
         Self {
