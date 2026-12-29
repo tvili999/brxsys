@@ -4,7 +4,7 @@ import { memo, useEffect, useState } from 'react'
 import { ChangePill } from './ChangePill'
 import { elementId, whyNoLines, type Item } from './files'
 import { LineCounts } from './LineCounts'
-import { Lines, SplitLines } from './Lines'
+import { Lines } from './Lines'
 import { splitPath } from './tree'
 import type { Layout } from './useLayout'
 
@@ -19,6 +19,8 @@ type FileCardProps = {
   url: string
   providerName: string
 }
+
+const NOTHING = new Map<number, never>()
 
 /** One file with its changes. There can be hundreds, so it's only drawn again when it's another. */
 export const FileCard = memo(function FileCard({ item, folded, onFold, layout, oneNumber, url, providerName }: FileCardProps) {
@@ -54,7 +56,9 @@ export const FileCard = memo(function FileCard({ item, folded, onFold, layout, o
           )}
         </p>
       )}
-      {!folded && lines.length > 0 && (layout === 'split' ? <SplitLines pairs={pairs} width={width} /> : <Lines lines={lines} width={width.all} oneNumber={oneNumber} />)}
+      {!folded && lines.length > 0 && (
+        <Lines lines={lines} pairs={layout === 'split' ? pairs : null} width={width} oneNumber={oneNumber} under={NOTHING} picked={null} onPick={null} />
+      )}
     </section>
   )
 })
