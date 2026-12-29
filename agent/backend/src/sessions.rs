@@ -71,7 +71,7 @@ macro_rules! session_columns {
         concat!(
             "id, folder_id, title, provider, model, effort, approvals, created_at, updated_at, \
              context_used, context_window, parent_id, parent_call, last_end, last_error, \
-             last_end_at, saved_at, phase, next_phase, work_in_branches, branch_at, \
+             last_end_at, saved_at, phase, next_phase, work_in_branches, branch_at, open_from, \
              EXISTS (SELECT 1 FROM folds WHERE folds.session_id = sessions.id \
              AND folds.unfolded_at IS NULL) AS has_folds, \
              EXISTS (SELECT 1 FROM uis WHERE uis.session_id = sessions.id AND uis.waiting) \
@@ -122,6 +122,9 @@ pub struct Session {
     /// Whether a part of it is folded (see `folds.rs`).
     #[serde(skip)]
     pub has_folds: bool,
+    /// The first message of its open work, which is folded when it's done (see `runs/fold.rs`).
+    #[serde(skip)]
+    pub open_from: Option<i64>,
     parent_call: Option<String>,
     /// How its last run ended (`end_turn`, `stopped`, `error`, `round_limit`; `running` while one
     /// goes on), and with what error: how a subagent's card shows it once it's over.
@@ -502,6 +505,9 @@ async fn update(
             return Err(ApiError::BadRequest(
                 "a subagent can't work in branches: it starts no subagents".into(),
             ));
+        }
+        if !on {
+            runs::forget_open_work(&mut tx, id).await?;
         }
     }
     let ModelChoice {
@@ -925,6 +931,13 @@ pub async fn start_turn(
         setup = Some(Arc::clone(&job.setup));
     }
     let sent = insert_message(&mut *tx, id, "user", &Value::Array(content), None, None).await?;
+    if session.work_in_branches && session.open_from.is_none() {
+        sqlx::query("UPDATE sessions SET open_from = ? WHERE id = ?")
+            .bind(sent.id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     // The user said something: what they were asked before can still be answered, but isn't waited
     // for any more.
     uis::stop_waiting(&mut *tx, id).await?;
@@ -1277,6 +1290,10 @@ pub async fn store_message(
             .bind(session)
             .execute(&mut *tx)
             .await?;
+    }
+    if let ContextChange::Cleared = context {
+        // The model has the summary instead.
+        runs::forget_open_work(&mut tx, session).await?;
     }
     tx.commit().await?;
     Ok(reply)

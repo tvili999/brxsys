@@ -30,9 +30,11 @@
 //! cancelled (see `Tools::give_up`), so that e.g. a command in a shell ends too.
 
 mod compact;
+mod fold;
 mod side_job;
 mod trunk;
 
+pub use fold::forget as forget_open_work;
 pub use side_job::{SideJob, Who};
 pub use trunk::{At, Trunk};
 
