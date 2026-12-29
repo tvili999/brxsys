@@ -3,6 +3,7 @@ import { ArrowRight, ExternalLink, GitBranch } from '@brxsys/ui-kit/icons'
 import type { Files, Review, ReviewState } from './contract'
 import { countLines } from './files'
 import { LineCounts } from './LineCounts'
+import { Switch } from './Switch'
 import type { Layout } from './useLayout'
 
 const STATES = {
@@ -55,7 +56,17 @@ export function Summary({ review, files, providerName, titled, layout, onLayout 
           <ExternalLink aria-hidden />
           <span>Open in {providerName}</span>
         </a>
-        {layout && <LayoutSwitch layout={layout} onChange={onLayout} />}
+        {layout && (
+          <Switch
+            label="How the changes are laid out"
+            value={layout}
+            options={[
+              { value: 'unified', label: 'Unified' },
+              { value: 'split', label: 'Split' },
+            ]}
+            onChange={onLayout}
+          />
+        )}
       </div>
     </header>
   )
@@ -67,19 +78,5 @@ function Branch({ name, label }: { name: string; label: string }) {
       <span className="bx-visually-hidden">{label} </span>
       <code title={name}>{name}</code>
     </>
-  )
-}
-
-function LayoutSwitch({ layout, onChange }: { layout: Layout; onChange: (layout: Layout) => void }) {
-  const option = (value: Layout, label: string) => (
-    <button type="button" className="switch-option" aria-pressed={layout === value} onClick={() => onChange(value)}>
-      {label}
-    </button>
-  )
-  return (
-    <div className="switch" role="group" aria-label="How the changes are laid out">
-      {option('unified', 'Unified')}
-      {option('split', 'Split')}
-    </div>
   )
 }

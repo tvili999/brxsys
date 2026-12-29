@@ -3,8 +3,11 @@
 
 mod address;
 mod crypto;
+mod discussions;
 mod error;
 mod gitlab;
+mod keys;
+mod positions;
 mod reviews;
 mod servers;
 mod spa;
@@ -34,6 +37,7 @@ use tracing_subscriber::EnvFilter;
 pub struct AppState {
     pub store: Arc<store::Store>,
     pub gitlab: Arc<gitlab::Gitlab>,
+    pub keys: Arc<keys::Keys>,
     /// Whether servers in private networks can be without TLS, for development.
     pub allow_http: bool,
 }
@@ -59,6 +63,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let router = Router::new()
         .nest("/api", api)
         .merge(reviews::router())
+        .merge(discussions::router())
         // The answers are one user's, so the browser doesn't keep them for the next one.
         .layer(SetResponseHeaderLayer::overriding(
             CACHE_CONTROL,
@@ -106,6 +111,7 @@ async fn main() {
     let state = AppState {
         store: Arc::new(store),
         gitlab: Arc::new(gitlab::Gitlab::new(gitlab::Limits::default())),
+        keys: Arc::default(),
         allow_http: env::var("ALLOW_HTTP").is_ok_and(|value| value == "1"),
     };
 

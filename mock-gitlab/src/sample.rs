@@ -109,6 +109,17 @@ fn merge_requests() -> Vec<MergeRequest> {
             "Describe <code> & \"quotes\"",
             vec![files::handbook()],
         ),
+        MergeRequest {
+            locked: true,
+            ..merge_request(
+                7,
+                103,
+                2,
+                ANNA,
+                "Agree on the tone of the handbook",
+                vec![files::handbook()],
+            )
+        },
     ]
 }
 
@@ -135,6 +146,7 @@ fn merge_request(
         description: "",
         state: "opened",
         draft: false,
+        locked: false,
         author,
         source_branch: format!("feature-{iid}"),
         created_at: days_ago(5),

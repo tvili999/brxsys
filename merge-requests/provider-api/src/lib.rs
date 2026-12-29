@@ -14,6 +14,16 @@ pub const PROVIDER_PATH: &str = "/review/v1/provider";
 pub const REVIEW_PATH: &str = "/review/v1/review";
 /// `GET ?url=<address>&version=<version>` answers [`Files`].
 pub const FILES_PATH: &str = "/review/v1/files";
+/// `GET ?url=<address>` answers [`Discussions`]. `POST` starts one from a [`NewDiscussion`], and
+/// answers it as a [`Discussion`]. A `POST` must have a `&key=<key>` too: with one that was there already,
+/// it isn't carried out, and the answer is an [`Error`] that's `unsure`.
+pub const DISCUSSIONS_PATH: &str = "/review/v1/discussions";
+/// `PUT` with a [`Resolve`] answers the [`Discussion`].
+pub const DISCUSSION_PATH: &str = "/review/v1/discussions/{discussion}";
+/// `POST` a [`Text`] to reply, with a `key` as for a new one. It answers the [`Comment`].
+pub const COMMENTS_PATH: &str = "/review/v1/discussions/{discussion}/comments";
+/// The user's own: `PUT` a [`Text`] to change it, which answers the [`Comment`], and `DELETE`.
+pub const COMMENT_PATH: &str = "/review/v1/discussions/{discussion}/comments/{comment}";
 
 /// The system sets it to the signed-in user's id.
 pub const USER_HEADER: &str = "x-brxsys-user";
@@ -22,7 +32,7 @@ pub const FOR_USER_HEADER: &str = "x-brxsys-for-user";
 
 /// How long the viewer waits for [`PROVIDER_PATH`], which it asks of every provider.
 pub const PROVIDER_TIMEOUT_SECS: u64 = 10;
-/// How long it waits for the other two.
+/// How long it waits for the others.
 pub const TIMEOUT_SECS: u64 = 60;
 
 /// What a provider is.
@@ -32,6 +42,9 @@ pub struct Provider {
     pub name: String,
     /// What the addresses it can handle start with, e.g. `https://gitlab.example.com/`.
     pub addresses: Vec<String>,
+    /// Whether it has the discussions too. Without them the viewer only shows the changes.
+    #[serde(default)]
+    pub discussions: bool,
 }
 
 /// A merge request, or whatever the provider's service calls it.
@@ -113,6 +126,111 @@ pub enum NoDiff {
     TooLarge,
 }
 
+/// Everything that was said about a review, oldest first.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Discussions {
+    /// The name the user's comments are posted under.
+    pub me: String,
+    pub may: May,
+    /// Why the user may not comment, as a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why_not: Option<String>,
+    /// What a relative address in a comment is under, e.g. `https://gitlab.example.com/group/project`.
+    pub base: String,
+    pub discussions: Vec<Discussion>,
+}
+
+/// What the user may do. The viewer offers only that.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct May {
+    /// Also to change and delete their own comments.
+    pub comment: bool,
+    pub resolve: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Discussion {
+    pub id: String,
+    /// None when it's on the whole review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    /// `place` is in an older version: the service didn't bring it to the newest one, mostly because
+    /// its lines changed since.
+    #[serde(default)]
+    pub outdated: bool,
+    /// Whether it can be resolved at all.
+    pub resolvable: bool,
+    pub resolved: bool,
+    /// Oldest first, and there's always one.
+    pub comments: Vec<Comment>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Comment {
+    pub id: String,
+    /// The name people know them by.
+    pub author: String,
+    /// The user wrote it.
+    pub mine: bool,
+    /// Markdown.
+    pub body: String,
+    /// In RFC 3339.
+    pub created_at: String,
+}
+
+/// Where in the changes a discussion is.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Place {
+    /// The version of the changes that the lines are counted in.
+    pub version: String,
+    pub old_path: String,
+    pub new_path: String,
+    /// None when it's on the whole file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Lines>,
+}
+
+/// From one line to another, or twice the same one.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lines {
+    pub start: Line,
+    pub end: Line,
+}
+
+/// A line that didn't change can be named on either side.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub side: Side,
+    /// Its number on that side, from 1.
+    pub line: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    /// Before the changes.
+    Old,
+    /// After them.
+    New,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct NewDiscussion {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    pub body: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Text {
+    pub body: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Resolve {
+    pub resolved: bool,
+}
+
 /// The body of every answer that isn't a success.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Error {
@@ -122,6 +240,10 @@ pub struct Error {
     /// `/connect?to=gitlab.example.com`. Together with a `403`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connect: Option<String>,
+    /// What was asked for may have been done anyway, as when the service didn't answer. The viewer
+    /// then looks before it does it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
 }
 
 #[cfg(test)]
@@ -144,12 +266,14 @@ mod tests {
             .skip(1)
             .map(|rest| rest.split("```").next().unwrap())
             .collect();
-        let [_label, provider, review, files, error] = examples[..] else {
+        let [_label, provider, review, files, discussions, new, error] = examples[..] else {
             panic!("{} examples", examples.len())
         };
         same::<Provider>(provider);
         same::<Review>(review);
         same::<Files>(files);
+        same::<Discussions>(discussions);
+        same::<NewDiscussion>(new);
         same::<Error>(error);
     }
 

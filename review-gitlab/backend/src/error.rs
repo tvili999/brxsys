@@ -20,6 +20,7 @@ impl Refusal {
             Error {
                 error,
                 connect: None,
+                unsure: false,
             },
         )
     }
@@ -31,7 +32,13 @@ impl Refusal {
         refusal
     }
 
-    fn bad_form() -> Self {
+    /// What was asked for may have been done anyway.
+    pub fn unsure(mut self) -> Self {
+        self.1.unsure = true;
+        self
+    }
+
+    pub fn bad_form() -> Self {
         let error = "The request isn’t in the form it should be.";
         Self::new(StatusCode::BAD_REQUEST, error)
     }

@@ -12,3 +12,5 @@ merge request that isn't there, and stopping the package is a provider that can'
 
 `docker-compose.yml` tunnels it into a running system as `dev_review-test`. `scripts/build-brx.sh
 review-test` builds the package.
+
+It has no discussions: `review-gitlab` is the provider to look at for those.

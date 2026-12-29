@@ -35,15 +35,17 @@ export const system: System = {
     if (!response.ok) throw new Error(`the packages can't be listed: ${response.status}`)
     return ((await response.json()) as { name: string }[]).map(({ name }) => name)
   },
-  async ask(pkg, path, timeoutMs) {
+  async ask(pkg, path, timeoutMs, change) {
     const signal = AbortSignal.timeout(timeoutMs)
     const ask = async () => {
-      const headers = { Authorization: `Bearer ${await tokenFor(pkg)}` }
-      return fetch(`/pkg/${pkg}${path}`, { headers, signal })
+      const headers = new Headers({ Authorization: `Bearer ${await tokenFor(pkg)}` })
+      if (change?.body !== undefined) headers.set('Content-Type', 'application/json')
+      return fetch(`/pkg/${pkg}${path}`, { method: change?.method, headers, signal, body: JSON.stringify(change?.body) })
     }
     const response = await ask()
     if (response.status !== 401) return response
-    // The token ended early, e.g. because the system restarted: once more with a new one.
+    // The token ended early, e.g. because the system restarted: once more with a new one. The
+    // system refused it, so the call didn't get to the provider.
     grants.delete(pkg)
     return ask()
   },

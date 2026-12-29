@@ -22,6 +22,23 @@ Every request has a time limit, and everything for one answer has 45 seconds, as
 minute. A list is read up to 100 pages and 64 MB, and is too large beyond that. Within the time, what
 can pass by itself is tried again: no connection, errors of the server, and rate limits.
 
+## The discussions
+
+They're read with the user, the merge request and the project, whose `permissions` say what the user may
+do. A project that's archived, or a locked merge request for those who aren't members, can only be read.
+GitLab's own notes are left out.
+
+A place in the provider API is a side and a line number. GitLab's `position` needs both numbers of a line
+that didn't change, and a code of them for several lines, so `positions.rs` finds them in the file's diff
+in the version the comment was written on.
+
+**A comment is never written twice.** A call that writes is tried again only when GitLab surely didn't
+carry it out: it couldn't be reached, or it refused it for its rate limit. When the answer is late, lost
+or an error of the server, the viewer is told that it isn't known (`unsure`), and looks. So it is for a
+request that comes twice with the same `key` (`keys.rs`), and one without a `key` is refused. After a clear
+refusal by GitLab the `key` can be used again. A write isn't begun when there's hardly time left for its
+answer.
+
 ## Where a token goes
 
 - **Only to the address it was connected for.** It's sealed for its user, its server and that address

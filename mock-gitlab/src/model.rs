@@ -67,6 +67,8 @@ pub struct MergeRequest {
     /// `opened`, `closed` or `merged`.
     pub state: &'static str,
     pub draft: bool,
+    /// Only members of the project can comment.
+    pub locked: bool,
     pub author: u64,
     pub source_branch: String,
     pub created_at: Time,
