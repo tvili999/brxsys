@@ -10,7 +10,6 @@ use tower::ServiceExt;
 
 use super::*;
 
-
 use crate::automations::tests::Agent;
 
 /// A session of user 1's on the fake provider, that nothing was said in.
@@ -1006,6 +1005,7 @@ async fn splits_off_the_agenda() {
         purpose: Purpose::Reply,
         doubted: Vec::new(),
         through: 1,
+        in_branch: false,
         text: String::new(),
         task: tokio::spawn(async {}).abort_handle(),
     };

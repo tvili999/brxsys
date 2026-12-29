@@ -30,8 +30,9 @@
 //! cancelled (see `Tools::give_up`), so that e.g. a command in a shell ends too.
 
 mod compact;
-#[allow(dead_code)] // Until the voice panel branches from a session.
 mod trunk;
+
+pub use trunk::{At, Trunk};
 
 pub use compact::{MARKER as COMPACTION, has_news, is_compaction};
 
@@ -235,10 +236,11 @@ pub struct Setup {
     pub model: String,
     pub system: String,
     pub toolset: Toolset,
-    /// Of the model, as its provider says it is: how many tokens its context holds, and whether it sees
-    /// images.
+    /// Of the model, as its provider says it is: how many tokens its context holds, whether it sees
+    /// images, and the efforts it takes (`None` when the provider didn't answer).
     window: Option<u64>,
     pub vision: bool,
+    pub efforts: Option<Vec<Effort>>,
 }
 
 impl Setup {
@@ -276,6 +278,7 @@ impl Setup {
             toolset,
             window: answers.as_ref().and_then(|model| model.context_window),
             vision: answers.as_ref().is_some_and(|model| model.vision),
+            efforts: answers.map(|model| model.efforts),
         }
     }
 }
