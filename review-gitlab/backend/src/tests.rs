@@ -3,9 +3,14 @@
 mod accounts;
 mod failures;
 mod reviews;
+mod security;
 mod servers;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::{Arc, Mutex, Once, PoisonError},
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -24,6 +29,24 @@ const LIMITS: gitlab::Limits = gitlab::Limits {
     total: Duration::from_secs(3),
     pause: Duration::from_millis(20),
 };
+
+/// Everything the tests logged, at the most detailed level.
+static LOG: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+struct Log;
+
+impl io::Write for Log {
+    fn write(&mut self, text: &[u8]) -> io::Result<usize> {
+        LOG.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(text);
+        Ok(text.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 /// Serves a router on this machine. The address has a slash at its end.
 async fn serve(router: impl FnOnce(&str) -> Router) -> String {
@@ -74,6 +97,13 @@ const SHOP: &str = "example/platform/web/shop/-/merge_requests/1";
 
 impl World {
     async fn new() -> Self {
+        static LOGGING: Once = Once::new();
+        LOGGING.call_once(|| {
+            tracing_subscriber::fmt()
+                .with_env_filter("trace")
+                .with_writer(|| Log)
+                .init();
+        });
         let dir = tempfile::tempdir().unwrap();
         let state = AppState {
             store: Arc::new(Store::open(dir.path()).await.unwrap()),
