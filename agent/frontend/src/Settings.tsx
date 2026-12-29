@@ -60,6 +60,9 @@ const DEFAULT_MODEL_DESCRIPTION =
 const VOICE_MODEL_DESCRIPTION =
   "The model that answers in the voice panel and writes the draft, for everyone. A mid-size one such as Sonnet suits it best: small ones forget more, and aren't always faster. With none chosen, it's the small model of the session's provider, at its lowest effort."
 
+const TALK_DESCRIPTION =
+  'Who answers you in the voice panel, for you, on every device. A separate model is told the last messages of the session. The session itself knows all it has read and done, but what you say stays out of it until you send the draft, and it changes nothing meanwhile.'
+
 const SPEECH_DESCRIPTION =
   "What turns speech into text in the voice panel, for everyone. The browser usually sends the audio to its vendor, such as Google, Microsoft or Apple. A provider's model gets it instead when you choose one here, and nothing else does while that isn't there."
 
@@ -145,6 +148,10 @@ export function SettingsPage() {
       <Card>
         <CardHeader title="Default model" description={DEFAULT_MODEL_DESCRIPTION} />
         <ModelForm setting="default_model" none="None" missingNote="new sessions use the model used last" />
+      </Card>
+      <Card>
+        <CardHeader title="Voice conversation" description={TALK_DESCRIPTION} />
+        <TalkForm />
       </Card>
       <Card>
         <CardHeader title="Voice model" description={VOICE_MODEL_DESCRIPTION} />
@@ -545,6 +552,119 @@ function ModelForm({
             {chosen.model.efforts.map((effort) => (
               <option key={effort} value={effort}>
                 {EFFORT_LABELS[effort]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      {saveError && (
+        <Banner className="settings-banner" title="Couldn't save the settings">
+          {saveError}
+        </Banner>
+      )}
+      <div className="settings-actions">
+        <Button type="submit" variant="primary" loading={saving} disabled={!changed || saving}>
+          Save
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+type Talk = Pick<VoicePreferences, 'talk_with' | 'session_effort'>
+
+/** Whom the user talks with in the voice panel: the separate model, or the session itself, with the effort
+ * it answers at. */
+function TalkForm() {
+  const toast = useToast()
+  const [saved, setSaved] = useState<Talk | null>(null)
+  const [choice, setChoice] = useState<Talk | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let current = true
+    api.voice
+      .preferences()
+      .then(({ talk_with, session_effort }) => {
+        if (!current) return
+        setSaved({ talk_with, session_effort })
+        setChoice({ talk_with, session_effort })
+      })
+      .catch((err: unknown) => current && setLoadError(err instanceof Error ? err.message : String(err)))
+    return () => {
+      current = false
+    }
+  }, [attempt])
+
+  if (loadError) {
+    return (
+      <Banner
+        className="settings-banner"
+        title="Couldn't load the settings"
+        actions={
+          <Button
+            onClick={() => {
+              setLoadError(null)
+              setAttempt((n) => n + 1)
+            }}
+          >
+            Try again
+          </Button>
+        }
+      >
+        {loadError}
+      </Banner>
+    )
+  }
+  if (!saved || !choice) return null
+  const withSession = choice.talk_with === 'session'
+  const changed = choice.talk_with !== saved.talk_with || choice.session_effort !== saved.session_effort
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!changed || saving) return
+    setSaving(true)
+    try {
+      const { talk_with, session_effort } = await api.voice.prefer(choice)
+      setSaved({ talk_with, session_effort })
+      setChoice({ talk_with, session_effort })
+      setSaveError(null)
+      toast({ tone: 'green', message: 'Saved' })
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form className="settings-form" noValidate onSubmit={(event) => void submit(event)}>
+      <Field
+        label="Talk with"
+        hint={withSession ? 'It answers with the session’s model. The voice model only writes the draft then.' : undefined}
+      >
+        <Select
+          aria-label="Talk with"
+          value={choice.talk_with}
+          onChange={(event) => setChoice({ ...choice, talk_with: event.target.value as Talk['talk_with'] })}
+        >
+          <option value="model">A separate model</option>
+          <option value="session">The session itself (experimental)</option>
+        </Select>
+      </Field>
+      {withSession && (
+        <Field label="Effort for voice" hint="The session’s own effort stays as it is. A low one answers fastest.">
+          <Select
+            aria-label="Effort for voice"
+            value={choice.session_effort}
+            onChange={(event) => setChoice({ ...choice, session_effort: event.target.value as Effort })}
+          >
+            {Object.entries(EFFORT_LABELS).map(([effort, label]) => (
+              <option key={effort} value={effort}>
+                {label}
               </option>
             ))}
           </Select>

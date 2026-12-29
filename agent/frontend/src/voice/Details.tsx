@@ -84,6 +84,7 @@ function CallDetails({
             ? servedByLabel({ provider: started.provider, model: started.model }, providers)
             : 'None'}
         </Fact>
+        <Fact name="Talked with">{started.branch ? 'The session, in a branch' : 'A separate model'}</Fact>
         <Fact name="Effort">{effort ? EFFORT_LABELS[effort] : 'The model’s default'}</Fact>
         {finished && <Fact name="Answered by">{servedByLabel(finished.served_by, providers)}</Fact>}
         <Fact name="Time">{timing}</Fact>
@@ -99,6 +100,11 @@ function CallDetails({
       <Part title={end && !finished ? 'Answer until then' : 'Answer'}>{answer || (end ? 'None' : 'None yet')}</Part>
       {finished?.agenda && (
         <Part title="Agenda">{finished.agenda.map(({ state, text }) => `${state}: ${text}`).join('\n')}</Part>
+      )}
+      {finished?.looked_up && (
+        <Part title="Tools it called">
+          {finished.looked_up.map(({ name, refused }) => (refused ? `${name}: refused` : name)).join('\n')}
+        </Part>
       )}
       {error !== null ? (
         <p className="voice-details-note" role="alert">
@@ -119,9 +125,15 @@ function CallDetails({
         </p>
       ) : (
         <>
-          <Part title="System prompt">{request.system ?? 'None'}</Part>
+          {request.before === undefined ? (
+            <Part title="System prompt">{request.system ?? 'None'}</Part>
+          ) : (
+            <Part title="Before the branch">
+              {`The session’s system prompt and tools, and its messages: ${request.before}`}
+            </Part>
+          )}
           {request.messages.map(({ role, content }, index) => (
-            <Part key={index} title={`Message ${index + 1}, ${role}`}>
+            <Part key={index} title={`${request.before === undefined ? 'Message' : 'In the branch, message'} ${index + 1}, ${role}`}>
               {content.map((block) => (block.type === 'text' ? block.text : JSON.stringify(block, null, 2))).join('\n\n')}
             </Part>
           ))}
