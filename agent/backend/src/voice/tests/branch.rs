@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     automations::tests::ASKED,
-    voice::branch::{effort, split_send},
+    voice::{branch::effort, passing::split_message},
 };
 
 /// An agent whose user talks with the session itself.
@@ -82,9 +82,7 @@ async fn answers_with_what_the_session_knows() {
     let (_, kept) = agent.call("GET", &path, Some(1), None).await;
     assert_eq!(kept["before"], json!(own.messages.len() + 1));
     assert_eq!(kept["messages"].as_array().unwrap().len(), 1);
-    // The draft is written as before.
-    assert_eq!(finished(&events, Purpose::Draft), "Do: say it's 4711");
-    assert!(request(&agent, id, Purpose::Draft).await.system.unwrap().contains("Title: oak"));
+    assert!(!events.iter().any(|event| event.is_for(Purpose::Draft)), "there's no draft");
 
     // The branch goes on.
     ask(&agent, id, "say the second").await;
@@ -174,34 +172,6 @@ async fn changes_nothing() {
     assert_eq!(next.branch_of, None, "the session has no conversation to branch from");
 }
 
-/// It has no tool for sending the draft, and asks for it with a word that the user doesn't see.
-#[tokio::test]
-async fn sends_the_draft_when_told() {
-    let agent = agent().await;
-    let id = session(&agent, "ash").await;
-    let page = watch(&agent, id);
-    ask(&agent, id, "say import the ash").await;
-    say(&agent, id, "send it").await;
-    end_turn(&agent, id).await;
-    counting(&agent, id).await;
-    let events = stored(&agent, id).await;
-    let last = events.iter().rfind(|e| e.kind == "call_finished" && e.is_for(Purpose::Reply)).unwrap();
-    assert_eq!((last.text(), &last.data.0["tool"]), ("", &json!(SEND_DRAFT)));
-    // Talked on, nothing is sent, and the model hears of it.
-    ask(&agent, id, "say no to the ash").await;
-    let next = asked("say no to the ash", true);
-    let said: Vec<_> = next.messages.iter().map(|m| m.text()).collect();
-    assert_eq!(said[said.len() - 2], "[Send it]");
-    assert!(said.last().unwrap().contains("The user stopped it. Nothing was sent"), "{said:?}");
-    assert!(agent.messages(id).await.is_empty());
-
-    say(&agent, id, "send it").await;
-    end_turn(&agent, id).await;
-    let events = acted(&agent, id).await;
-    assert_eq!(end(&events).0, "sent", "{:?}", kinds(&events));
-    drop(page);
-}
-
 /// Where what counts differs from what the provider was sent, it branches from the session again.
 #[tokio::test]
 async fn branches_again_when_words_dont_count() {
@@ -275,12 +245,10 @@ fn asks_at_an_effort_the_model_has() {
 }
 
 #[test]
-fn hides_the_word_for_sending() {
-    assert_eq!(split_send("[Send it]\n"), ("", true));
-    assert_eq!(split_send("Fine. [send it]"), ("Fine. ", true));
+fn hides_the_message() {
+    assert_eq!(split_message("Fine.\n===\nFix it.\n\nSoon.\n"), ("Fine.\n", Some("Fix it.\n\nSoon.")));
+    assert_eq!(split_message("Fine.\n==="), ("Fine.\n", Some("")), "it withdraws the last one");
     // While it may still come.
-    assert_eq!(split_send("Fine. [sen"), ("Fine. ", false));
-    assert_eq!(split_send("Fine. [seven]"), ("Fine. [seven]", false));
-    assert_eq!(split_send("Őszi [é"), ("Őszi [é", false));
-    assert_eq!(split_send("[send it] later"), ("[send it] later", false));
+    assert_eq!(split_message("Fine.\n=="), ("Fine.\n", None));
+    assert_eq!(split_message("a == b"), ("a == b", None));
 }

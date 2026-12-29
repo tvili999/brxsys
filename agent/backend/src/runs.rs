@@ -488,6 +488,11 @@ impl Runs {
         self.active.lock().unwrap().contains_key(&session)
     }
 
+    /// The number of the session's run; `None` without one.
+    pub fn number(&self, session: i64) -> Option<u64> {
+        self.active.lock().unwrap().get(&session).map(|run| run.number)
+    }
+
     /// Whether the session's run waits for the user to approve a call.
     pub fn is_waiting(&self, session: i64) -> bool {
         let run = self.active.lock().unwrap().get(&session).cloned();

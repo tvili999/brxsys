@@ -449,8 +449,7 @@ pub(crate) mod tests {
     /// summarizing `which model`, it says the model it is. Writing the draft of a voice conversation
     /// (see `voice.rs`), it lists the phrases, or fails after the phrase `fail` and never finishes
     /// after `hang`. In a voice conversation, words with `honey` in them aren't for it, unless it's not
-    /// told that there may be such. In a branch of a session it answers `[send it]` to what ends with
-    /// `send it`. `start <input>, ...` calls `agents_start` with each of those JSON inputs, waits for the
+    /// told that there may be such. `start <input>, ...` calls `agents_start` with each of those JSON inputs, waits for the
     /// subagents that started, and answers what the last calls gave; `recall` answers the
     /// conversation's first line. `read <name>` reads that file in the shared folder, and answers what it got. What it's
     /// asked in a session is kept in [`ASKED`]. Its file store has two files, [`DOCX`] and [`PNG`].
@@ -657,7 +656,6 @@ pub(crate) mod tests {
                     if request.session.is_some() {
                         ASKED.lock().unwrap().push(request.clone());
                     }
-                    let in_branch = request.session.as_ref().is_some_and(|s| s.contains("-voice-"));
                     // What `count` took: a prompt that grows with the conversation, part of it read
                     // from the cache, and a short reply.
                     let usage = Event::Usage(Usage {
@@ -761,7 +759,6 @@ pub(crate) mod tests {
                                 },
                             ]
                         }
-                        _ if in_branch && last.ends_with("send it") => end("[Send it]".into()),
                         "recall" if !summarizing => {
                             let first = request.messages.first().map(|message| message.text());
                             end(first.unwrap_or_default().lines().next().unwrap_or_default().into())

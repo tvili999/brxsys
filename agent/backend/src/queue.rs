@@ -126,6 +126,12 @@ pub struct Added {
     sent: bool,
 }
 
+impl Added {
+    pub fn sent(&self) -> bool {
+        self.sent
+    }
+}
+
 /// Queues a message (or a compaction) of the user's. Checked as sending it would be, so that one
 /// that can't be sent doesn't wait in the queue. When the session has no run (e.g. it ended just
 /// now), it's sent at once.
