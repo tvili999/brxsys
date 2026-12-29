@@ -1,0 +1,25 @@
+# The mock GitLab, for development: see README.md.
+# Containers on the brxsys network reach it at http://mock-gitlab:8929. The port is only published
+# on this machine, because anyone who reaches the mock can use all of it.
+# Create the network once with: docker network create brxsys
+name: brxsys-mock-gitlab
+
+services:
+  mock-gitlab:
+    build:
+      context: .
+      dockerfile: .docker/Dockerfile
+    image: brxsys/mock-gitlab:dev
+    init: true
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      # The address in the links it answers with. With a path, all of it is served under that.
+      EXTERNAL_URL: ${EXTERNAL_URL:-http://localhost:8929}
+    ports:
+      - "127.0.0.1:8929:8929"
+    networks:
+      - brxsys
+
+networks:
+  brxsys:
+    external: true

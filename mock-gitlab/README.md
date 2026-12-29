@@ -1,0 +1,151 @@
+# Mock GitLab
+
+A stand-in for GitLab, for developing and testing what talks to its merge request API. Nothing in
+this repo is ever tested against a real GitLab. It's not a package and isn't installed anywhere. All
+its data is made up and in memory: a restart brings back the sample data.
+
+## Running it
+
+```sh
+cd mock-gitlab && docker compose up -d --build
+```
+
+It needs the `brxsys` network of the other dev setups (`docker network create brxsys`, once). From
+this machine it's at http://localhost:8929, and from the containers on that network at
+`http://mock-gitlab:8929`. With a Rust toolchain, `cargo run` does the same without Docker.
+
+```sh
+curl -H 'PRIVATE-TOKEN: mock-anna' http://localhost:8929/api/v4/user
+```
+
+| Variable | Default | |
+|---|---|---|
+| `EXTERNAL_URL` | `http://localhost:8929` | The address in the links it answers with. With a path (`http://localhost:8929/gitlab`), everything is under that path, as in a GitLab that shares its host. |
+| `LISTEN_ADDR` | `0.0.0.0:8929` | |
+
+## The page
+
+http://localhost:8929 shows the merge requests with their discussions at their lines, in each version,
+every request that arrived and whose it was, and the users with their tokens. New versions are pushed
+there, failures switched on and off, and the sample data brought back. It follows what clients do by
+itself, and the `web_url`s in the API's answers lead to it.
+
+## Users and tokens
+
+| Token | User | |
+|---|---|---|
+| `mock-anna` | anna | `api`: reads and comments |
+| `mock-anna-read` | anna | `read_api`: can't comment |
+| `mock-anna-user` | anna | `read_user`: only reads the user |
+| `mock-anna-expired` | anna | Expired |
+| `mock-anna-revoked` | anna | Revoked |
+| `mock-ben` | ben | `api` |
+| `mock-cara` | cara | `api` |
+
+A token is taken from the `PRIVATE-TOKEN` header, from `Authorization: Bearer`, or from the
+`private_token` parameter. Anything else is a wrong one.
+
+## Projects and merge requests
+
+| Project | Who sees it | Merge requests |
+|---|---|---|
+| `example/platform/web/shop` (101) | anna (maintainer), ben (developer) | `!1` has every kind of change, in two versions, and every kind of discussion. `!2` is empty. `!3` is very large: 320 files, one `too_large` and the last ones `collapsed`, with 130 discussions. `!4` is merged. |
+| `example/platform/api` (102) | ben | `!1` is a draft |
+| `example/handbook` (103) | Everyone, also without a token | `!1` has texts that are easy to show wrong |
+
+## The API
+
+Under `/api/v4`, by [GitLab's documentation](https://docs.gitlab.com/api/rest/). Only what's here
+exists, and the rest is a 404.
+
+| Endpoint | |
+|---|---|
+| `GET /version`, `GET /user` | |
+| `GET /personal_access_tokens/self` | The token of the request: its scopes and when it expires |
+| `GET /projects/:id/merge_requests/:iid` | |
+| `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |
+| `GET …/diffs` | In pages, with `unidiff` |
+| `GET …/discussions`, `GET …/discussions/:id` | In pages |
+| `POST …/discussions` | On the merge request, or on a place in its changes with `position` |
+| `POST …/discussions/:id/notes` | A reply |
+| `PUT …/discussions/:id` | `resolved`, by a developer or who opened the merge request |
+| `PUT …/discussions/:id/notes/:note_id` | `body` of one's own note, or `resolved` |
+| `DELETE …/discussions/:id/notes/:note_id` | One's own note. Maintainers can change everyone's. |
+
+Parameters can be JSON, a form (also multipart) or in the address, e.g. `position[new_line]=3`.
+
+Every answer has the `RateLimit-*` headers. A user can send 7200 requests in an hour, and then gets a
+429 with `Retry-After`.
+
+### Commenting on a line
+
+```sh
+curl -H 'PRIVATE-TOKEN: mock-ben' -H 'Content-Type: application/json' \
+  http://localhost:8929/api/v4/projects/101/merge_requests/1/discussions -d '{
+    "body": "On an added line",
+    "position": {
+      "position_type": "text",
+      "base_sha": "…", "start_sha": "…", "head_sha": "…",
+      "old_path": "src/basket/summary.ts", "new_path": "src/basket/summary.ts",
+      "new_line": 9
+    }
+  }'
+```
+
+The three commits are the merge request's `diff_refs`, or those of one of its versions. Which line
+numbers it needs depends on the line:
+
+| Line | `old_line` | `new_line` |
+|---|---|---|
+| Added | | yes |
+| Removed | yes | |
+| Unchanged, also where the diff doesn't show it | yes | yes |
+
+Anything else, such as only one number for an unchanged line, is refused with the 400 GitLab gives:
+`Note {:line_code=>["can't be blank", "must be a valid line code"]}`. A comment on several lines has
+a `line_range` too, with the `line_code` or the numbers of its `start` and `end`. The mock also
+refuses one whose ends aren't lines of the file or are the wrong way round, so that a mistake there
+is noticed.
+
+## Changing it from a test
+
+Under `/mock`, without a token. The bodies are JSON.
+
+| Endpoint | |
+|---|---|
+| `POST /mock/reset` | Everything is as it was at the start |
+| `GET /mock/requests`, `DELETE /mock/requests` | The newest 500 requests to the API: whose token they came with (never the token itself), their body and their answer |
+| `GET /mock/failures`, `POST /mock/failures` | The failures that are on, and switching one on |
+| `DELETE /mock/failures/:id`, `DELETE /mock/failures` | Switching one or all of them off |
+| `POST /mock/projects/:id/merge_requests/:iid/push` | A new version |
+
+Without anything in its body (`{}`), a push puts a line at the top of the first file. Its comments
+move along with their lines. A comment whose line changes is outdated: it stays at the version it was
+on, so its `head_sha` isn't the merge request's any more. What a push changes can be said:
+
+```json
+{
+  "files": { "docs/new.md": "The whole text\n", "src/basket/delivery.ts": null },
+  "change_lines": [{ "path": "src/basket/summary.ts", "new_line": 9 }]
+}
+```
+
+`null` deletes a file. A removed line is named by its `old_line`, and comes back.
+
+### Failures
+
+```sh
+curl http://localhost:8929/mock/failures -H 'Content-Type: application/json' \
+  -d '{"kind": "error", "status": 500, "path": "/discussions", "times": 2}'
+```
+
+| `kind` | |
+|---|---|
+| `error` | Answers with `status`, without carrying out the request. 502 to 504 are a page and not JSON, as from the server in front of GitLab. |
+| `no_answer` | Never answers, and doesn't carry out the request |
+| `delay` | Carries out the request, and answers `seconds` later. So a client that stops waiting has commented without knowing it. |
+| `rate_limit` | Only `limit` requests (0 by default) in `seconds` (60 by default), and 429 for the others |
+
+By default a failure is for every request, until it's switched off. `method`, `path` (a part of it)
+and `user` (a username) narrow it, and with `times` it switches itself off after that many requests.
+Several can be on at once. For a GitLab that's down, stop the container.
