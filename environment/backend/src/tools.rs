@@ -2,7 +2,6 @@
 //! The model sees them as `environment_<name>` and picks the environment each time. The core
 //! checks the input, sends the call to the environment's provider, and formats its answer, so
 //! every environment answers the same; the provider keeps the shells, per caller and session.
-//! The parameters and limits are the sandbox's tools', with the environment instead of the VM.
 //!
 //! When the user stops a run that waited for a shell call, the agent cancels the call (see
 //! [`cancel`]): its command gets Ctrl-C, and the shell stays open. A dropped connection alone
@@ -824,7 +823,7 @@ fn check_shell_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// The report as the model sees it, as the sandbox's tools have it.
+/// The report as the model sees it.
 fn text(report: &ShellReport, timeout: u64) -> String {
     let mut text = String::new();
     if let Some(why) = &report.replaced {
@@ -1057,7 +1056,7 @@ async fn read_file(
 }
 
 /// A PNG, JPEG, GIF or WebP file (by its content) as an image for the model, after a line on
-/// what it is, as the sandbox has it; `None` for other files.
+/// what it is; `None` for other files.
 fn image(path: &str, content: &[u8]) -> Option<ToolOutput> {
     let info = image_info(content)?;
     let kind = info
@@ -1205,7 +1204,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_reports_as_the_sandbox_does() {
+    fn formats_reports_for_the_model() {
         let report = |output: &str, status| ShellReport {
             output: output.into(),
             status,

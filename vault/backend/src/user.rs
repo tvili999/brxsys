@@ -1,6 +1,6 @@
 //! Who is calling: the system's proxy names the signed-in user in `X-Brxsys-User`, and the
 //! package a call comes from in `X-Brxsys-Source-Pkg`. A package's call made for a user (marked
-//! `X-Brxsys-For-User`, e.g. from a VM with the sandbox's key) is the package's, not the user's:
+//! `X-Brxsys-For-User`, e.g. from a VM with its provider's key) is the package's, not the user's:
 //! it mustn't reach the user's private entries.
 
 use axum::{extract::FromRequestParts, http::request::Parts};
@@ -35,8 +35,9 @@ impl<S: Send + Sync> FromRequestParts<S> for User {
     }
 }
 
-/// Who is calling to read: a user, or a package without one (and so a sandbox's VM, which calls
-/// with the sandbox's key, also when it names a user). The vault's own page calls as the user.
+/// Who is calling to read: a user, or a package without one (and so a VM, which calls with its
+/// environment provider's key, also when it names a user). The vault's own page calls as the
+/// user.
 pub enum Caller {
     User(User),
     Package { name: String, for_user: bool },
@@ -56,7 +57,7 @@ impl Caller {
     }
 }
 
-/// `user 1` or `package sandbox`, for logs.
+/// `user 1` or `package environment-incus`, for logs.
 impl std::fmt::Display for Caller {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -108,13 +109,14 @@ mod tests {
         assert!(user(&[("x-brxsys-user", "1")]).await.is_ok());
         let for_user = [
             ("x-brxsys-user", "1"),
-            ("x-brxsys-source-pkg", "sandbox"),
+            ("x-brxsys-source-pkg", "environment-incus"),
             ("x-brxsys-for-user", "1"),
         ];
         assert!(matches!(user(&for_user).await, Err(ApiError::MadeForUser)));
         let caller = Caller::from_request_parts(&mut parts(&for_user), &()).await;
         assert!(
-            matches!(caller, Ok(Caller::Package { name, for_user: true }) if name == "sandbox")
+            matches!(caller, Ok(Caller::Package { name, for_user: true })
+                if name == "environment-incus")
         );
     }
 }

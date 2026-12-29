@@ -10,7 +10,7 @@
 #   3. pulls it, tags the running image :previous, and recreates the service (`compose up -d`);
 #   4. waits for the container to be healthy; if it isn't within 5 min, tags :previous back as
 #      :latest, recreates it again and remembers the digest as bad (it's skipped until a newer one).
-# Upgrading the system restarts its packages (the sandbox's VMs too).
+# Upgrading the system restarts its packages (the VMs they run too).
 #
 # Usage: brx-autoupdate.sh           one check (what the timer runs)
 #        brx-autoupdate.sh hold [s]  hold updates for s seconds (default 3600)

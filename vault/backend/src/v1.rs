@@ -1,4 +1,4 @@
-//! The API for reading secrets, for anything with a key: other packages, the sandbox's VMs
+//! The API for reading secrets, for anything with a key: other packages, environments
 //! (`BRX_URL`, `BRX_API_KEY`) and users' own tokens. It finds entries by name. The only thing it
 //! writes is a new temporary entry (see `temporary_api`).
 //! A user gets their own entry of a name if they have one, else the shared one. A caller without a
@@ -308,11 +308,11 @@ mod tests {
 
         let user = [("x-brxsys-user", "1"), ("x-brxsys-source-pkg", "vault")];
         let other = [("x-brxsys-user", "2")];
-        let package = [("x-brxsys-source-pkg", "sandbox")];
+        let package = [("x-brxsys-source-pkg", "environment-incus")];
         // A VM naming the user through the system: still only the package's view.
         let for_user = [
             ("x-brxsys-user", "1"),
-            ("x-brxsys-source-pkg", "sandbox"),
+            ("x-brxsys-source-pkg", "environment-incus"),
             ("x-brxsys-for-user", "1"),
         ];
         let field = "/api/v1/entries/github/token";

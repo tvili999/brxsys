@@ -210,7 +210,7 @@ mod tests {
         );
         let for_user = [
             ("x-brxsys-user", "1"),
-            ("x-brxsys-source-pkg", "sandbox"),
+            ("x-brxsys-source-pkg", "environment-incus"),
             ("x-brxsys-for-user", "1"),
         ];
         assert_eq!(user(&for_user).await, StatusCode::FORBIDDEN);

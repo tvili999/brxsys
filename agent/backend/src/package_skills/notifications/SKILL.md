@@ -30,9 +30,9 @@ they see that already. One notification per thing that happened, not a stream of
 - **`tag`** (optional, at most 100): a notification with the same tag replaces the earlier one on
   the device, e.g. `backup` for a job's progress.
 - **`user`**: the recipient's username. From a VM it's required: the VM's `BRX_API_KEY` is the
-  sandbox's token, with no user of its own. The user you work for is named in your instructions
-  ("You're working for the user `<username>`"). Notify only them, unless they ask for someone
-  else.
+  token of its environment provider (e.g. `environment-incus`), with no user of its own. The
+  user you work for is named in your instructions ("You're working for the user `<username>`").
+  Notify only them, unless they ask for someone else.
 
 ## How, from a VM
 
