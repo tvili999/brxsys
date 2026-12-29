@@ -19,7 +19,7 @@ use brxsys_provider_api::{Effort, Usage};
 use crate::{
     AppState, attachments,
     error::ApiError,
-    folders,
+    folders, folds,
     patch::Patch,
     providers::ServedBy,
     runs::{self, RunEvent, SideJob, Who},
@@ -227,6 +227,11 @@ pub struct Message {
 }
 
 impl Message {
+    /// Another message in its place.
+    pub fn with(&self, role: &str, content: Value) -> Self {
+        Self { role: role.into(), content, usage: None, served_by: None, ..self.clone() }
+    }
+
     /// Whether it holds results of the calls of the reply before it.
     fn holds_tool_results(&self) -> bool {
         self.role == "user"
@@ -722,7 +727,7 @@ pub async fn load_messages<'e>(db: impl SqliteExecutor<'e>, id: i64) -> Result<V
 }
 
 /// The conversation the session's model has: its messages, and for a side job (see `runs/side_job.rs`)
-/// its parent's before them, up to the one it branched at.
+/// its parent's before them, up to the one it branched at. Folded work is as `folds.rs` leaves it.
 pub async fn load_conversation(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
@@ -734,9 +739,11 @@ pub async fn load_conversation(
          ORDER BY session_id = own.id, messages.id",
     )
     .bind(id)
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
-    rows.into_iter().map(Message::try_from).collect()
+    let messages = rows.into_iter().map(Message::try_from).collect::<Result<Vec<_>, _>>()?;
+    let folds = folds::in_conversation(conn, id).await?;
+    Ok(folds::view(messages, &folds))
 }
 
 /// The session's newest messages, at least `limit` of them if it has that many, oldest first.
@@ -1258,6 +1265,24 @@ pub async fn context_size(db: &sqlx::SqlitePool, id: i64) -> Result<ContextSize,
         .fetch_optional(db)
         .await?
         .ok_or(ApiError::NotFound)
+}
+
+/// Notes that the session's model gets about this many tokens more than its last reply measured, or
+/// less: its [`ContextSize`] then. One that isn't known stays so, and when more would go than was
+/// measured (the tokens are an estimate), it's unknown until the next reply.
+pub async fn grow_context<'e>(
+    db: impl SqliteExecutor<'e>,
+    id: i64,
+    tokens: i64,
+) -> Result<ContextSize, ApiError> {
+    Ok(sqlx::query_as(
+        "UPDATE sessions SET context_used = nullif(max(context_used + ?, 0), 0) WHERE id = ?
+         RETURNING context_used, context_window",
+    )
+    .bind(tokens)
+    .bind(id)
+    .fetch_one(db)
+    .await?)
 }
 
 /// The session's last activity, which orders the list.
