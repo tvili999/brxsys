@@ -10,6 +10,9 @@
 //! reply it paused; when one of those replies has none kept, the request goes without any thinking
 //! instead, which the API takes with adaptive thinking (no reply has to start with thinking).
 //!
+//! A branch of a session (the request's `branch_of`) starts with the thinking kept for the original,
+//! so its common start is sent as the original's was, and read from the cache.
+//!
 //! The API checks that a thinking block's conversation before it hasn't changed (system prompt,
 //! tools, earlier messages). When the agent changed them, the request is refused; it's then sent
 //! again without the kept thinking, which is forgotten (see `messages.rs`).
@@ -42,8 +45,8 @@ struct Store {
 #[derive(Default)]
 struct Session {
     used: u64,
-    /// Oldest first.
-    replies: VecDeque<Reply>,
+    /// Oldest first. A branch shares its original's.
+    replies: VecDeque<Arc<Reply>>,
 }
 
 struct Reply {
@@ -57,6 +60,23 @@ struct Reply {
 impl Kept {
     pub fn new() -> Arc<Self> {
         Arc::default()
+    }
+
+    /// Starts a new session with the original's thinking; one that's known already stays as it is.
+    pub fn branch(&self, original: &str, session: &str) {
+        let mut store = self.store.lock().unwrap();
+        if store.sessions.contains_key(session) {
+            return;
+        }
+        let Some(kept) = store.sessions.get(original) else {
+            return;
+        };
+        let replies = kept.replies.clone();
+        store.clock += 1;
+        let used = store.clock;
+        store
+            .sessions
+            .insert(session.to_owned(), Session { used, replies });
     }
 
     /// Keeps a complete reply's blocks if it calls tools and has thinking.
@@ -78,19 +98,15 @@ impl Kept {
         let used = store.clock;
         let kept = store.sessions.entry(session.to_owned()).or_default();
         kept.used = used;
-        let mut freed = 0;
-        kept.replies.retain(|reply| {
-            let same = reply.calls == calls;
-            if same {
-                freed += reply.bytes;
-            }
-            !same
-        });
-        kept.replies.push_back(Reply {
+        let same = kept.replies.iter().position(|reply| reply.calls == calls);
+        let freed = same
+            .and_then(|index| kept.replies.remove(index))
+            .map_or(0, freed);
+        kept.replies.push_back(Arc::new(Reply {
             calls,
             blocks,
             bytes,
-        });
+        }));
         store.bytes = store.bytes - freed + bytes;
         store.evict();
     }
@@ -140,11 +156,13 @@ impl Kept {
         found
     }
 
-    /// Drops a session's thinking: the API refused it.
+    /// Drops a session's thinking: the API refused it. The session stays known, so a branch doesn't
+    /// get its original's again.
     pub fn forget(&self, session: &str) {
         let mut store = self.store.lock().unwrap();
-        if let Some(kept) = store.sessions.remove(session) {
-            store.bytes -= kept.replies.iter().map(|reply| reply.bytes).sum::<usize>();
+        if let Some(kept) = store.sessions.get_mut(session) {
+            let replies = std::mem::take(&mut kept.replies);
+            store.bytes -= replies.into_iter().map(freed).sum::<usize>();
         }
     }
 }
@@ -163,13 +181,18 @@ impl Store {
             };
             let kept = self.sessions.get_mut(&session).expect("found");
             if let Some(reply) = kept.replies.pop_front() {
-                self.bytes -= reply.bytes;
+                self.bytes -= freed(reply);
             }
             if kept.replies.is_empty() {
                 self.sessions.remove(&session);
             }
         }
     }
+}
+
+/// The bytes that dropping a session's reply frees: none while a branch or its original has it too.
+fn freed(reply: Arc<Reply>) -> usize {
+    Arc::into_inner(reply).map_or(0, |reply| reply.bytes)
 }
 
 fn is_thinking(block: &Value) -> bool {
@@ -281,6 +304,41 @@ mod tests {
     }
 
     #[test]
+    fn gives_a_branch_the_originals_thinking() {
+        let kept = Kept::new();
+        kept.keep("s", api_reply("Looking.", "t1"));
+        let bytes = kept.store.lock().unwrap().bytes;
+        kept.branch("s", "branch");
+        kept.branch("unknown", "other");
+        // Shared, so it's counted once.
+        assert_eq!(kept.store.lock().unwrap().bytes, bytes);
+        let messages = [user("hi"), agent_reply("Looking.", "t1"), results(&["t1"])];
+        assert_eq!(kept.recall("branch", &messages), kept.recall("s", &messages));
+        assert_eq!(kept.recall("branch", &messages).len(), 1);
+        assert!(kept.recall("other", &messages).is_empty());
+
+        // What each says from here on is its own.
+        kept.keep("branch", api_reply("Aside.", "b1"));
+        kept.keep("s", api_reply("Again.", "t2"));
+        let store = kept.store.lock().unwrap();
+        let calls = |session: &str| -> Vec<_> {
+            let replies = &store.sessions[session].replies;
+            replies.iter().map(|reply| reply.calls[0].clone()).collect()
+        };
+        assert_eq!(calls("s"), ["t1", "t2"]);
+        assert_eq!(calls("branch"), ["t1", "b1"]);
+        drop(store);
+
+        // What the API refuses the branch stays with the original, and doesn't come back.
+        kept.forget("branch");
+        kept.branch("s", "branch");
+        assert!(kept.recall("branch", &messages).is_empty());
+        assert_eq!(kept.recall("s", &messages).len(), 1);
+        kept.forget("s");
+        assert_eq!(kept.store.lock().unwrap().bytes, 0);
+    }
+
+    #[test]
     fn leaves_out_replies_that_changed() {
         let kept = Kept::new();
         kept.keep("s", api_reply("Looking.", "t1"));
@@ -332,7 +390,7 @@ mod tests {
         let kept = Kept::new();
         kept.keep("s", api_reply("Looking.", "t1"));
         kept.forget("s");
-        assert!(kept.store.lock().unwrap().sessions.is_empty());
+        assert!(kept.store.lock().unwrap().sessions["s"].replies.is_empty());
         assert_eq!(kept.store.lock().unwrap().bytes, 0);
 
         // Replies of about a megabyte each: the oldest go first, in the session used least.

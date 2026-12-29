@@ -825,6 +825,7 @@ impl Voice {
             tools: prompt.tools,
             // The system prompt changes with the session: nothing for the provider to continue.
             session: None,
+            branch_of: None,
         };
         let started = Entry {
             request: Some(serde_json::to_string(&request).map_err(ApiError::internal)?),

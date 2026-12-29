@@ -131,7 +131,11 @@ async fn answer(
     tx: &mpsc::Sender<Event>,
 ) {
     let session = request.session.as_deref();
-    let mut kept = match session {
+    let original = request.branch_of.as_deref();
+    if let (Some(original), Some(session)) = (original, session) {
+        state.thinking.branch(original, session);
+    }
+    let mut kept = match session.or(original) {
         Some(session) => state.thinking.recall(session, &request.messages),
         None => HashMap::new(),
     };
@@ -414,6 +418,39 @@ mod tests {
         post(&state, other).await;
         let sent = fake.requests().pop().unwrap();
         assert_eq!(sent.body["messages"][1]["content"][0]["type"], "text");
+    }
+
+    #[tokio::test]
+    async fn starts_a_branch_as_the_original_was_sent() {
+        let fake = FakeApi::start().await;
+        let (state, _dir) = state(&fake.url);
+        fake.set_key(&state, "sk-ant-good").await;
+        fake.answer(Answer::stream(&calls_a_tool("toolu_1")));
+        post(&state, conversation(json!(first_turn()))).await;
+        fake.answer(Answer::stream(&says_done()));
+        post(&state, conversation(json!(second_turn()))).await;
+        let original = fake.requests().pop().unwrap().body;
+
+        let mut messages = second_turn();
+        messages.push(json!({"role": "assistant", "content": [{"type": "text", "text": "Done."}]}));
+        messages.push(json!({"role": "user", "content": [{"type": "text", "text": "An aside"}]}));
+        let mut branch = conversation(json!(messages));
+        branch["effort"] = json!("low");
+        branch["branch_of"] = json!("agent-session-7");
+        // Also a one-off, without a session of its own.
+        for session in [json!("branch-of-7"), Value::Null] {
+            branch["session"] = session;
+            fake.answer(Answer::stream(&says_done()));
+            post(&state, branch.clone()).await;
+            let sent = fake.requests().pop().unwrap().body;
+            // Everything the original's request cached comes first, the thinking included.
+            assert_eq!(sent["system"], original["system"]);
+            assert_eq!(sent["tools"], original["tools"]);
+            assert_eq!(sent["cache_control"], original["cache_control"]);
+            let common = original["messages"].as_array().unwrap();
+            assert_eq!(common[1]["content"][0]["type"], "thinking");
+            assert!(sent["messages"].as_array().unwrap().starts_with(common));
+        }
     }
 
     #[tokio::test]
