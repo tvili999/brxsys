@@ -447,6 +447,40 @@ pub async fn stop_waiting<'e>(db: impl SqliteExecutor<'e>, session: i64) -> Resu
     Ok(())
 }
 
+/// Whether one of the UIs that these calls made still waits for an answer, however old it is.
+pub async fn is_open(db: &SqlitePool, session: i64, calls: &[&str]) -> Result<bool, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM uis
+                        WHERE session_id = ? AND call_id IN (SELECT value FROM json_each(?))
+                          AND answers AND answered_at IS NULL)",
+    )
+    .bind(session)
+    .bind(json!(calls).to_string())
+    .fetch_one(db)
+    .await?)
+}
+
+/// The UIs that these calls made, a line each for the model: which one, and what the user answered.
+pub async fn lines<'e>(
+    db: impl SqliteExecutor<'e>,
+    session: i64,
+    calls: &[&str],
+) -> Result<Vec<String>, ApiError> {
+    let uis: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, package, name, answer FROM uis
+         WHERE session_id = ? AND call_id IN (SELECT value FROM json_each(?)) ORDER BY id",
+    )
+    .bind(session)
+    .bind(json!(calls).to_string())
+    .fetch_all(db)
+    .await?;
+    let line = |(id, package, name, answer): (i64, String, String, Option<String>)| {
+        let answer = answer.map(|answer| format!(", answered: {answer}")).unwrap_or_default();
+        format!("- brx-ui:{id} ({package}/{name}){answer}")
+    };
+    Ok(uis.into_iter().map(line).collect())
+}
+
 /// Whether the session's last reply has a UI the user hasn't answered.
 pub async fn is_waiting(db: &SqlitePool, session: i64) -> Result<bool, ApiError> {
     Ok(

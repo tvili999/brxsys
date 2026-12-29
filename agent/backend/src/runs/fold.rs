@@ -1,9 +1,19 @@
-//! Preparing to fold finished work (see `folds.rs`), in sessions that work in branches. What was said and
-//! done since a starting point is the session's open work (`open_from`, its first message).
+//! Folding finished work (see `folds.rs`), in sessions that work in branches. What was said and done
+//! since a starting point is the session's open work (`open_from`, its first message). Once the user
+//! moves on to something else, large open work is folded, and theirs is the first message of the new
+//! open work.
 //!
-//! When a run ends and the open work is large ([`threshold`]), the model writes its note, in the
-//! background: [`Runs::prepare_fold`]. The next run ends that. The call goes on from the conversation
-//! beside it, as the model has it, so the provider's cache has all but its end. It's kept in `fold_calls`.
+//! - When a run ends and the open work is large ([`threshold`]), the model writes its note, in the
+//!   background: [`Runs::prepare_fold`]. The next run ends that, and goes on without folding when the
+//!   note isn't ready.
+//! - When the user's next message comes, its run first asks the model whether it goes on with the open
+//!   work ([`Run::settle`]). It waits [`DECISION_TIMEOUT`] at most, and only a clear no folds.
+//!   Either way the note is used up: the work goes on, and the next one is about all of it.
+//!
+//! Small open work isn't folded, so nothing is asked about it either, and ordinary chats cost no calls.
+//!
+//! All these calls go on from the conversation beside it, as the model has it, so the provider's cache
+//! has all but their end. They're kept in `fold_calls`. When one fails, nothing is folded.
 
 use std::{sync::Arc, time::{Duration, Instant}};
 
@@ -11,26 +21,31 @@ use brxsys_provider_api::{
     ContentBlock, Effort, Event, Message as ProviderMessage, MessagesRequest, Role, Usage,
 };
 use futures_util::StreamExt;
-use serde_json::json;
+use serde_json::{Value, json};
+use sqlx::{FromRow, SqlitePool};
 
-use super::{At, Context, Runs, Setup, Trunk, compact};
+use super::{At, Context, Request, Run, RunEvent, Runs, Setup, Trunk, compact};
 use crate::{
     AppState,
     error::ApiError,
-    folds,
+    folds::{self, Fold},
     providers::ServedBy,
     sessions::{self, Message, Session},
+    uis,
     user::User,
 };
 
 /// Open work is large from this many tokens, or this share of the model's window when that's less.
 const MAX_THRESHOLD: u64 = 15_000;
 const WINDOW_SHARE: u64 = 10;
+/// How long the user's message waits for whether it goes on with the work.
+const DECISION_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the calls in the background may take.
 const BACKGROUND_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// What a note is cut to, should the model write a much longer one, and what the calls quote of a
-/// request, in characters.
+/// What a note is cut to, should the model write a much longer one, and what the calls quote of the
+/// new message and of earlier ones, in characters.
 const MAX_NOTE: usize = 6_000;
+const MAX_NEW_MESSAGE: usize = 4_000;
 const MAX_REQUEST: usize = 300;
 /// How much of an answer is kept with its call.
 const MAX_KEPT_ANSWER: usize = 200;
@@ -45,10 +60,38 @@ what doesn't matter to this conversation, and what your answers say already. Nev
 saw. No secrets such as passwords, tokens or keys: only where they are. At most 300 words, whatever was \
 said about how to answer. Call no tools, and answer with only the note.]";
 
+/// Asks whether a new message goes on with the work, and so needs its details, with the start of the
+/// work's first request for `{request}`, and the message for `{message}`.
+const DECIDE_PROMPT: &str = "[This isn't from the user, but a question on the side: nothing of it stays in \
+the conversation. The user's next message is this:
+
+<message>
+{message}
+</message>
+
+Does it go on with your work since their message \"{request}\"? If it doesn't, the details of that work are \
+put away before you answer: your reasoning, the tool calls and their results.
+- GOES_ON: it's about that work, or about what that work was about. It asks to do, fix, change, check, \
+decide or explain something of it, or answers what you asked. Also when it only might be, and also when you \
+could answer it without the details.
+- MOVED_ON: it's clearly about something else, which that work has no part in.
+Call no tools, and answer with only that one word.]";
+const MOVED_ON: &str = "MOVED_ON";
+
 /// How large open work must be to be folded, in tokens, for a model with this window.
 fn threshold(window: Option<u64>) -> usize {
     let tokens = window.map_or(MAX_THRESHOLD, |window| MAX_THRESHOLD.min(window / WINDOW_SHARE));
     usize::try_from(tokens).unwrap_or(usize::MAX)
+}
+
+/// A note that's ready, of the open work from its first to its last message.
+#[derive(FromRow)]
+struct Note {
+    first_message: i64,
+    last_message: i64,
+    note: String,
+    provider: String,
+    model: String,
 }
 
 /// Forgets the session's open work: what's said next starts it anew.
@@ -69,7 +112,12 @@ fn split(messages: &[Message], first: i64) -> (&[Message], &[Message]) {
     messages.split_at(messages.partition_point(|message| message.id < first))
 }
 
-/// The start of a message's words, in one line.
+/// A message's words, cut to `max` characters.
+fn quote(message: &Message, max: usize) -> String {
+    compact::clip(&folds::words(message), max)
+}
+
+/// The same in one line.
 fn quote_line(message: &Message) -> String {
     let words = folds::words(message);
     compact::clip(&words.split_whitespace().collect::<Vec<_>>().join(" "), MAX_REQUEST)
@@ -168,6 +216,170 @@ impl Question<'_> {
     }
 }
 
+impl Run {
+    /// Before the run answers the user's new message, the request's last: folds the open work before it
+    /// when there's a note of it and the message is about something else, and then the request's messages
+    /// are the conversation after that. Ends early when the run is stopped.
+    pub(super) async fn settle(&self, context: &Context, request: &mut Request, setup: &Arc<Setup>) {
+        if !setup.branches || request.parent.is_some() {
+            return;
+        }
+        let folded = tokio::select! {
+            folded = self.fold(context, request, setup) => folded,
+            () = self.stopped() => return,
+        };
+        match folded {
+            Ok(None) => {}
+            Ok(Some(messages)) => request.messages = messages,
+            Err(err) => {
+                tracing::error!(?err, session = request.session, "couldn't fold a session's work");
+            }
+        }
+    }
+
+    /// The conversation after folding, if anything was folded.
+    async fn fold(
+        &self,
+        context: &Context,
+        request: &Request,
+        setup: &Arc<Setup>,
+    ) -> Result<Option<Vec<Message>>, ApiError> {
+        let id = request.session;
+        // Used up, whatever comes of it.
+        let note: Option<Note> = sqlx::query_as(
+            "DELETE FROM fold_notes WHERE session_id = ?
+             RETURNING first_message, last_message, note, provider, model",
+        )
+        .bind(id)
+        .fetch_optional(&context.db)
+        .await?;
+        let (Some(note), Some((new, earlier))) = (note, request.messages.split_last()) else {
+            return Ok(None);
+        };
+        let session = sessions::get_owned(&context.app(), User(request.user), id).await?;
+        let (_, work) = split(earlier, note.first_message);
+        let is_old = work
+            .iter()
+            .any(|message| message.id > note.last_message && message.role == "assistant");
+        let answers_ui = |block: &Value| block.get(sessions::UI_ANSWER).is_some();
+        if session.open_from != Some(note.first_message)
+            || is_old
+            || new.content.as_array().into_iter().flatten().any(answers_ui)
+        {
+            return Ok(None);
+        }
+        let Some(first) = work.first() else { return Ok(None) };
+        let prompt = DECIDE_PROMPT
+            .replace("{request}", &quote_line(first))
+            .replace("{message}", &quote(new, MAX_NEW_MESSAGE));
+        let asked = async {
+            // The model that has read the work, whichever answers now.
+            let setup = if (&setup.provider, &setup.model) == (&note.provider, &note.model) {
+                Arc::clone(setup)
+            } else {
+                let (provider, model) = (&note.provider, &note.model);
+                Arc::new(Setup::new(context, request.who, request.user, provider, model).await)
+            };
+            let effort = lowest(setup.efforts.as_deref());
+            let question = Question { context, session: &session, setup, stored: earlier };
+            question.ask("decide", prompt, effort, DECISION_TIMEOUT).await
+        };
+        // The setup's packages may be slow too.
+        let answer = tokio::time::timeout(DECISION_TIMEOUT, asked).await.ok().flatten();
+        if !answer.is_some_and(|answer| moved_on(&answer)) {
+            return Ok(None);
+        }
+        let Some((fold, size)) = keep_fold(&context.db, id, note, work, new.id).await? else {
+            return Ok(None);
+        };
+        self.send(RunEvent::Folded { number: fold.number });
+        self.send(RunEvent::Usage(size));
+        let mut conn = context.db.acquire().await?;
+        Ok(Some(sessions::load_conversation(&mut conn, id).await?))
+    }
+}
+
+/// Only a clear answer folds: the word alone, whatever its case and marks.
+fn moved_on(answer: &str) -> bool {
+    let word = answer.trim_matches(|c: char| !c.is_alphanumeric());
+    word.eq_ignore_ascii_case(MOVED_ON)
+}
+
+/// The lowest effort that the model takes.
+fn lowest(offered: Option<&[Effort]>) -> Option<Effort> {
+    match offered {
+        Some(offered) => Effort::ALL.into_iter().find(|effort| offered.contains(effort)),
+        None => Some(Effort::Low),
+    }
+}
+
+/// Folds the work, and starts the next one with the message `new`; not when the session no longer works
+/// in branches. With how full its context is now.
+async fn keep_fold(
+    db: &SqlitePool,
+    session: i64,
+    note: Note,
+    work: &[Message],
+    new: i64,
+) -> Result<Option<(Fold, sessions::ContextSize)>, ApiError> {
+    let last = work.last().map_or(note.last_message, |last| last.id);
+    let mut tx = db.begin().await?;
+    let moved = sqlx::query(
+        "UPDATE sessions SET open_from = ? WHERE id = ? AND open_from = ? AND work_in_branches",
+    )
+    .bind(new)
+    .bind(session)
+    .bind(note.first_message)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if moved == 0 {
+        return Ok(None);
+    }
+    let number: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(number), 0) + 1 FROM folds WHERE session_id = ?")
+            .bind(session)
+            .fetch_one(&mut *tx)
+            .await?;
+    let tokens = |messages: &[Message]| i64::try_from(folds::tokens(messages)).unwrap_or(i64::MAX);
+    let mut fold = Fold {
+        number,
+        first_message: note.first_message,
+        last_message: last,
+        note: note.note,
+        uis: uis::lines(&mut *tx, session, &calls(work)).await?.join("\n"),
+        tokens_before: tokens(work),
+        tokens_after: 0,
+    };
+    fold.tokens_after = tokens(&fold.view(work));
+    sqlx::query(
+        "INSERT INTO folds (session_id, number, first_message, last_message, folded_before, note, uis,
+                            tokens_before, tokens_after)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(session)
+    .bind(fold.number)
+    .bind(fold.first_message)
+    .bind(fold.last_message)
+    .bind(new)
+    .bind(&fold.note)
+    .bind(&fold.uis)
+    .bind(fold.tokens_before)
+    .bind(fold.tokens_after)
+    .execute(&mut *tx)
+    .await?;
+    let more = fold.tokens_after - fold.tokens_before;
+    let size = sessions::grow_context(&mut *tx, session, more).await?;
+    tx.commit().await?;
+    Ok(Some((fold, size)))
+}
+
+/// The ids of the tool calls in the messages.
+fn calls(messages: &[Message]) -> Vec<&str> {
+    let blocks = messages.iter().filter_map(|message| message.content.as_array()).flatten();
+    blocks.filter(|block| block["type"] == "tool_use").filter_map(|block| block["id"].as_str()).collect()
+}
+
 impl Runs {
     /// After a run that asked with `setup`: writes the note of the session's open work, if that's large,
     /// in the background, until the session's next run.
@@ -219,7 +431,9 @@ async fn prepare(
     let stored = sessions::load_conversation(&mut conn, id).await?;
     drop(conn);
     let (_, work) = split(&stored, first);
-    if folds::work_tokens(work) <= threshold(setup.window) {
+    // An unanswered UI keeps the work open.
+    if folds::work_tokens(work) <= threshold(setup.window)
+        || uis::is_open(&context.db, id, &calls(work)).await? {
         return Ok(());
     }
     let question = Question { context, session: &session, setup, stored: &stored };

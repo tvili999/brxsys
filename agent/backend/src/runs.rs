@@ -26,7 +26,7 @@
 //! as `subagent` events for the parent's page. Stopping a run stops its subagents' runs, and so
 //! does its end. One that knows its parent's conversation asks as its parent (see `side_job.rs`).
 //!
-//! After a run, a session that works in branches gets ready to fold its work (see `fold.rs`).
+//! A session that works in branches folds its finished work before a run answers (see `fold.rs`).
 //!
 //! A stopped run gives up the tool call it was waiting for, and tells the call's package that it's
 //! cancelled (see `Tools::give_up`), so that e.g. a command in a shell ends too.
@@ -341,6 +341,8 @@ struct Progress {
     context: Option<ContextSize>,
     /// Why the run's last compaction by itself failed, until one succeeds.
     auto_failed: Option<String>,
+    /// The run folded the session's work.
+    folded: Option<i64>,
     /// How many tool calls the run's replies made, and the latest in one line: what a subagent
     /// tells its parent.
     tool_calls: usize,
@@ -399,6 +401,8 @@ pub enum RunEvent {
     /// How full the session's context is now, after a stored message changed it: a reply that
     /// reported its usage, or a summary (which clears it).
     Usage(ContextSize),
+    /// The run folded the work before its message, as the session's fold of this number.
+    Folded { number: i64 },
     /// One of the subagents the run started changed: it started, called a tool, waits for an
     /// approval or got one, or ended.
     Subagent(Subagent),
@@ -430,6 +434,7 @@ impl RunEvent {
             ),
             Self::Message(message) => ("message", json!({ "message": &**message })),
             Self::Usage(size) => ("usage", json!(size)),
+            Self::Folded { number } => ("folded", json!({ "number": number })),
             Self::Subagent(state) => ("subagent", json!(state)),
             Self::Error(message) => ("error", json!({ "message": message })),
             Self::Next => ("next", json!({})),
@@ -659,6 +664,9 @@ impl Runs {
         if let Some(id) = &progress.running {
             catch_up.push(RunEvent::ToolStart { id: id.clone() });
         }
+        if let Some(number) = progress.folded {
+            catch_up.push(RunEvent::Folded { number });
+        }
         if let Some(size) = progress.context {
             catch_up.push(RunEvent::Usage(size));
         }
@@ -804,6 +812,7 @@ impl Run {
                 progress.stored.push(Arc::clone(message));
             }
             RunEvent::Usage(size) => progress.context = Some(*size),
+            RunEvent::Folded { number } => progress.folded = Some(*number),
             RunEvent::Compacting => progress.compacting = true,
             RunEvent::Compacted { error } => {
                 progress.compacting = false;
@@ -929,7 +938,7 @@ impl Run {
         }
     }
 
-    async fn answer_rounds(&self, context: &Context, request: Request) -> Outcome {
+    async fn answer_rounds(&self, context: &Context, mut request: Request) -> Outcome {
         let session = request.session;
         let setup = match &request.setup {
             Some(setup) => Arc::clone(setup),
@@ -939,6 +948,10 @@ impl Run {
             }
         };
         let _ = self.setup.set(Arc::clone(&setup));
+        self.settle(context, &mut request, &setup).await;
+        if *self.stopped.borrow() {
+            return Outcome::Stopped;
+        }
         // The window of the model that answers, for its replies' context size.
         let window = setup.window;
         let toolset = &setup.toolset;

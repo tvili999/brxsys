@@ -1001,11 +1001,24 @@ pub(crate) mod tests {
     }
 
     /// What the fake model answers to a question about folding. The note names the request it's about,
-    /// and is never done when that has the word `endless`.
+    /// and is never done when that has the word `endless`. A new message goes on with the work when it
+    /// has the word `it`; to `perhaps` it can't tell, to `slowly` it doesn't answer.
     async fn on_the_side(prompt: &str) -> Option<String> {
         let (_, asked) = prompt.split_once("[This isn't from the user")?;
+        let has = |text: &str, wanted: &str| text.split_whitespace().any(|word| word == wanted);
+        if let Some((_, message)) = asked.split_once("<message>") {
+            let message = message.split("</message>").next().unwrap_or_default();
+            if has(message, "slowly") {
+                std::future::pending::<()>().await;
+            }
+            return Some(match message {
+                _ if has(message, "it") => "GOES_ON".into(),
+                _ if has(message, "perhaps") => "MOVED_ON, or maybe not".into(),
+                _ => "MOVED_ON".into(),
+            });
+        }
         let request = asked.split('"').nth(1).unwrap_or_default();
-        if request.split_whitespace().any(|word| word == "endless") {
+        if has(request, "endless") {
             std::future::pending::<()>().await;
         }
         Some(format!("the note about: {request}"))

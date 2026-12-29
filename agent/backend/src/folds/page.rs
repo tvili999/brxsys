@@ -5,7 +5,9 @@ use axum::{
     extract::{Path, State},
     routing::{get, post},
 };
-use serde::Serialize;
+use serde::{Serialize, Serializer};
+use serde_json::Value;
+use sqlx::FromRow;
 
 use super::Fold;
 use crate::{
@@ -24,9 +26,31 @@ struct Folded {
     can_unfold: bool,
 }
 
+/// A call to the session's model about folding, kept by `runs/fold.rs`.
+#[derive(Serialize, FromRow)]
+struct Call {
+    /// `start`, `note` or `decide`.
+    purpose: String,
+    answer: String,
+    /// The tokens it took, when its provider said, and what answered it: as on a reply.
+    #[serde(serialize_with = "as_json")]
+    usage: Option<String>,
+    #[serde(serialize_with = "as_json")]
+    served_by: Option<String>,
+    ms: i64,
+    created_at: String,
+}
+
+/// What's kept as JSON, as what it holds.
+fn as_json<S: Serializer>(kept: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
+    let held: Option<Value> = kept.as_ref().and_then(|kept| serde_json::from_str(kept).ok());
+    held.serialize(serializer)
+}
+
 #[derive(Serialize)]
 struct Folds {
     folds: Vec<Folded>,
+    calls: Vec<Call>,
 }
 
 pub fn router() -> Router<AppState> {
@@ -35,7 +59,7 @@ pub fn router() -> Router<AppState> {
         .route("/sessions/{id}/folds/{number}/unfold", post(unfold))
 }
 
-/// The session's folded parts, oldest first.
+/// The session's folded parts and the calls that folding took, oldest first.
 async fn list(
     user: User,
     State(state): State<AppState>,
@@ -55,7 +79,14 @@ async fn list(
         let can_unfold = fold.last_message > compacted;
         Folded { fold, can_unfold }
     });
-    Ok(Json(Folds { folds: folds.collect() }))
+    let calls = sqlx::query_as(
+        "SELECT purpose, answer, usage, served_by, ms, created_at FROM fold_calls
+         WHERE session_id = ? ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(Folds { folds: folds.collect(), calls }))
 }
 
 /// Gives the model the whole part again, from its next message on. It isn't folded again, as only

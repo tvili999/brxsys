@@ -149,7 +149,12 @@ pub fn words(message: &Message) -> String {
     blocks.filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n\n")
 }
 
-/// About how many tokens of the messages are the work itself: reasoning, tool calls and their results.
+/// About how many tokens the messages take.
+pub fn tokens(messages: &[Message]) -> usize {
+    messages.iter().flat_map(blocks).map(size).sum::<usize>() / CHARS_PER_TOKEN
+}
+
+/// About how many tokens of them are the work itself: reasoning, tool calls and their results.
 pub fn work_tokens(messages: &[Message]) -> usize {
     let is_work = |block: &&Value| {
         matches!(block["type"].as_str(), Some("thinking" | "tool_use" | "tool_result"))

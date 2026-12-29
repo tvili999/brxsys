@@ -44,7 +44,7 @@ const WATCHDOG: &str = "watchdog";
 pub const NOTE: &str = "note";
 /// The field that marks a text block as the user's answer of a UI (see `uis.rs`), with which one: its
 /// id and its name, as `{"id": 5, "ui": "<package>/<name>"}`. The model reads the answer in the text.
-const UI_ANSWER: &str = "ui_answer";
+pub const UI_ANSWER: &str = "ui_answer";
 /// What `last_end` holds while a run goes on.
 const RUNNING: &str = "running";
 
