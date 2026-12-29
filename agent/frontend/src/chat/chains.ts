@@ -1,4 +1,5 @@
-import type { ContentBlock, FileBlock, Message, PackageUi, ServedBy, ThinkingBlock, ToolUseBlock } from '../api'
+import type { ContentBlock, FileBlock, Fold, Message, PackageUi, ServedBy, ThinkingBlock, ToolUseBlock } from '../api'
+import { workOf, type InFold } from './folds'
 
 /** Blocks said in one place: a stored message, or the reply as it comes. */
 export type Source = {
@@ -10,6 +11,8 @@ export type Source = {
   running: boolean
   /** The reply, still coming: its last text ends in a caret, or there are dots before its first block. */
   writing?: boolean
+  /** The folded work it's in. */
+  folded?: InFold
   /** What answered a stored reply. */
   servedBy?: ServedBy
   /** UIs made in its turn that no reply links: they show after it. */
@@ -24,6 +27,8 @@ export type ChainEntry = {
   running: boolean
   /** It's in the reply rather than a stored message. */
   reply: boolean
+  /** The fold it's in the work of. */
+  fold?: Fold
 }
 
 /** What the conversation shows, in order. Each has a key that stays the same when the reply is
@@ -58,6 +63,8 @@ export type Piece = (
   key: string
   /** It starts in the reply rather than a stored message. */
   reply: boolean
+  /** The fold it's in the work of: it only shows once that's opened. */
+  fold?: Fold
 }
 
 /**
@@ -87,6 +94,7 @@ export function buildPieces(
     kind: 'block',
     key: entry.key,
     reply: entry.reply,
+    fold: entry.fold,
     role: entry.role,
     block: entry.block,
     running: entry.running,
@@ -109,7 +117,7 @@ export function buildPieces(
     if (!atEnd) while (entries[end - 1].block.type !== 'tool_use') end--
     const live = atEnd && entries.some((entry) => entry.running)
     const first = entries.find((entry) => entry.block.type === 'tool_use')!
-    pieces.push({ kind: 'chain', key: `chain:${(first.block as ToolUseBlock).id}`, reply, entries: entries.slice(0, end), live })
+    pieces.push({ kind: 'chain', key: `chain:${(first.block as ToolUseBlock).id}`, reply, fold: first.fold, entries: entries.slice(0, end), live })
     for (const entry of entries.slice(end)) pieces.push(blockPiece(entry))
   }
 
@@ -128,7 +136,8 @@ export function buildPieces(
         seen.add(block.id)
       }
       const key = block.type === 'tool_use' ? `call:${block.id}` : `${source.key}:${index}`
-      const entry = { key, role: source.role, running: source.running, reply }
+      const fold = workOf(source.folded, source.role, block)
+      const entry = { key, role: source.role, running: source.running, reply, fold }
       if (block.type === 'tool_use' && !card(block, source.running)) {
         chain ??= { entries: [], reply }
         chain.entries.push({ ...entry, block })
@@ -155,6 +164,7 @@ export function buildPieces(
         kind: 'block',
         key,
         reply,
+        fold,
         role: source.role,
         block,
         running: source.running,
