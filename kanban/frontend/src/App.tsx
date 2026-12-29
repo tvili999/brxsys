@@ -11,7 +11,7 @@ import { KanbanSettings } from './KanbanSettings'
 import { Menu, MenuItem } from './Menu'
 import { session } from './session'
 import { Sidebar, type Item } from './Sidebar'
-import { TaskPage } from './TaskPage'
+import { TaskPage } from './task/TaskPage'
 
 /**
  * Where the page is: `#/board/<id>`, `#/board/<id>/task/<id>`, or a board's automations,
