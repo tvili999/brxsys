@@ -14,3 +14,11 @@ pub fn anna() -> Person {
 pub fn ben() -> Person {
     person("Ben Example", "ben@example.com")
 }
+
+pub fn dora_without_an_account() -> Person {
+    person("Dóra Outsider", "dora@example.net")
+}
+
+pub fn dependency_bot() -> Person {
+    person("dependency-bot", "bot@example.org")
+}

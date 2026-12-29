@@ -74,7 +74,7 @@ impl Repository {
         commits.map(|commit| commit.signature.committed_at).max()
     }
 
-    fn add_unreferenced(
+    pub fn add_unreferenced(
         &mut self,
         parents: Vec<String>,
         message: &str,

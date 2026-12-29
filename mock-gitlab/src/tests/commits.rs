@@ -80,3 +80,37 @@ async fn one_commit_has_stats_and_a_diff() {
         assert_eq!(hidden.json, json!({ "message": "404 Project Not Found" }));
     }
 }
+
+#[tokio::test]
+async fn a_merge_commit_is_compared_with_its_first_parent() {
+    let client = Client::new();
+    let merged = client
+        .get("/api/v4/projects/101/merge_requests/4", "mock-anna")
+        .await;
+    let id = merged.json["merge_commit_sha"].as_str().unwrap();
+    let commit = client
+        .get(&format!("{COMMITS}/{id}"), "mock-anna")
+        .await
+        .json;
+    assert_eq!(commit["parent_ids"][1], merged.json["sha"]);
+    let diff = client
+        .get(&format!("{COMMITS}/{id}/diff"), "mock-anna")
+        .await
+        .json;
+    assert_eq!(diff.as_array().unwrap().len(), 1);
+    assert_eq!(diff[0]["new_path"], "src/Banner.tsx");
+    assert_eq!(diff[0]["deleted_file"], true);
+}
+
+#[tokio::test]
+async fn a_large_commit_has_its_diff_in_pages() {
+    let client = Client::new();
+    let diff = client
+        .get(&format!("{COMMITS}/feature-3/diff?page=2"), "mock-anna")
+        .await;
+    assert_eq!(
+        (diff.header("x-total"), diff.header("x-prev-page")),
+        ("160", "1")
+    );
+    assert_eq!(diff.json.as_array().unwrap().len(), 20);
+}

@@ -62,3 +62,45 @@ async fn the_commits_of_a_version_together_are_its_changes() {
         }
     }
 }
+
+#[tokio::test]
+async fn the_commits_of_a_merge_request_are_newest_first_without_stats() {
+    let client = Client::new();
+    let path = "/api/v4/projects/101/merge_requests/1";
+    let merge_request = client.get(path, "mock-anna").await.json;
+    let commits = client.get(&format!("{path}/commits"), "mock-anna").await;
+    assert_eq!(commits.header("x-total"), "4");
+    let commits = commits.json.as_array().unwrap().clone();
+    let titles: Vec<&str> = commits
+        .iter()
+        .map(|it| it["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Write down when orders arrive",
+            "Give the number of workdays a name",
+            "Show the delivery date in the basket",
+            "Calculate the day of the delivery",
+        ]
+    );
+    assert_eq!(commits[0]["id"], merge_request["sha"]);
+    assert_eq!(commits[0].get("stats"), None);
+    assert_eq!(commits[0]["parent_ids"], serde_json::json!([]));
+    assert_eq!(
+        commits[2]["message"],
+        "Show the delivery date in the basket\n\n- The old date is gone\n- Prices have a `€`"
+    );
+    let first = client
+        .get(&format!("{path}/versions/101"), "mock-anna")
+        .await;
+    let of_first = first.json["commits"].as_array().unwrap().clone();
+    assert_eq!(of_first, commits[2..]);
+
+    let none = client
+        .get("/api/v4/projects/101/merge_requests/2/commits", "mock-anna")
+        .await;
+    assert_eq!(none.json, serde_json::json!([]));
+    let hidden = client.get(&format!("{path}/commits"), "mock-cara").await;
+    assert_eq!(hidden.status, 404);
+}

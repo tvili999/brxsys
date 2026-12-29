@@ -8,7 +8,7 @@ use sha1::{Digest, Sha1};
 use crate::{
     diff::File,
     discussions::Discussion,
-    repository::{Person, Repository},
+    repository::{DEFAULT_BRANCH, Person, Repository},
 };
 
 pub type Time = DateTime<Utc>;
@@ -78,6 +78,7 @@ pub struct MergeRequest {
     pub locked: bool,
     pub author: u64,
     pub source_branch: String,
+    pub merge_commit: Option<String>,
     pub created_at: Time,
     pub updated_at: Time,
     /// Oldest first, and there's always one.
@@ -109,6 +110,13 @@ pub struct DiffRefs {
 impl MergeRequest {
     pub fn latest(&self) -> &Version {
         self.versions.last().expect("there's always a version")
+    }
+
+    pub fn merge_message(&self, project: &str) -> String {
+        format!(
+            "Merge branch '{}' into '{DEFAULT_BRANCH}'\n\n{}\n\nSee merge request {project}!{}",
+            self.source_branch, self.title, self.iid
+        )
     }
 }
 

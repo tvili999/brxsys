@@ -80,6 +80,26 @@ impl History {
             .insert(branch.to_owned(), step.branch_changes_after_it);
     }
 
+    pub fn merge(&mut self, branch: &str, message: &str, signature: Signature) -> String {
+        let changes = self.changes_of_branches[branch].clone();
+        for file in &changes {
+            self.texts_on_default.remove(&file.old_path);
+            if let Some(text) = &file.new {
+                self.texts_on_default
+                    .insert(file.new_path.clone(), text.clone());
+            }
+        }
+        let branches = &mut self.repository.branches;
+        let parents = vec![branches[DEFAULT_BRANCH].clone(), branches[branch].clone()];
+        let id = self
+            .repository
+            .add_unreferenced(parents, message, signature, changes);
+        self.repository
+            .branches
+            .insert(DEFAULT_BRANCH.to_owned(), id.clone());
+        id
+    }
+
     pub fn open(&mut self, project: u64, opened: Opened) -> MergeRequest {
         let branch = opened.source_branch;
         self.start(&branch, DEFAULT_BRANCH);
@@ -112,10 +132,29 @@ impl History {
             locked: false,
             author: opened.author,
             source_branch: branch,
+            merge_commit: None,
             created_at: days_ago(5),
             updated_at: days_ago(1),
             versions,
             discussions: vec![],
         }
+    }
+
+    pub fn accept(
+        &mut self,
+        merge_request: &mut MergeRequest,
+        project: &str,
+        by: Person,
+        at: Time,
+    ) {
+        let message = merge_request.merge_message(project);
+        let commit = self.merge(
+            &merge_request.source_branch,
+            &message,
+            Signature::by(by, at),
+        );
+        merge_request.state = "merged";
+        merge_request.merge_commit = Some(commit);
+        merge_request.updated_at = at;
     }
 }

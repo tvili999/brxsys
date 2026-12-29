@@ -1,11 +1,14 @@
+use chrono::Duration;
+
 use super::{
     ANNA, BEN, SHOP, days_ago, files,
     history::{History, Opened, Step, step, texts_before},
-    people::{anna, ben},
+    people::{anna, ben, dependency_bot, dora_without_an_account},
 };
 use crate::{
+    diff::File,
     model::{DEVELOPER, MAINTAINER, MergeRequest, Project},
-    repository::Signature,
+    repository::{DEFAULT_BRANCH, Signature},
 };
 
 const ID: u64 = 101;
@@ -14,6 +17,7 @@ pub fn shop() -> (Project, Vec<MergeRequest>) {
     let mut history = History::new(ID);
     before_the_merge_requests(&mut history);
     let merge_requests = open_merge_requests(&mut history);
+    after_the_merge_requests(&mut history);
     let project = Project {
         id: ID,
         path: SHOP,
@@ -36,10 +40,34 @@ fn before_the_merge_requests(history: &mut History) {
     history.commit("Initial commit", anna_at(40), readme("Sells things."));
     let basket = texts_before(&files::basket(2));
     history.commit("Add the basket", anna_at(38), basket);
+
+    history.start("search", DEFAULT_BRANCH);
+    let search = |lines| File::new("src/search.ts", None, Some(lines));
+    let first = step(
+        days_ago(36),
+        ben(),
+        "Search by name",
+        vec![search("name\n")],
+    );
+    history.commit_step("search", first);
     let catalog = texts_before(&files::catalog());
     history.commit("Add the catalog", ben_at(35), catalog);
+    let second = vec![search("name\nprice\n")];
+    history.commit_step(
+        "search",
+        step(days_ago(34), anna(), "Search by price", second),
+    );
+    history.merge("search", "Merge branch 'search' into 'main'", anna_at(33));
+    history.repository.branches.remove("search");
+
+    let rebased = Signature {
+        author: dora_without_an_account(),
+        authored_at: days_ago(45),
+        committer: ben(),
+        committed_at: days_ago(30),
+    };
     let banner = texts_before(&files::banner());
-    history.commit("Add a banner for the sale", anna_at(30), banner);
+    history.commit("Add a banner for the sale", rebased, banner);
 }
 
 fn open_merge_requests(history: &mut History) -> Vec<MergeRequest> {
@@ -63,7 +91,8 @@ fn open_merge_requests(history: &mut History) -> Vec<MergeRequest> {
         "Remove the old banner",
         files::banner(),
     )]];
-    let banner = open(4, 4, ANNA, "Remove the old banner", without_banner);
+    let mut banner = open(4, 4, ANNA, "Remove the old banner", without_banner);
+    history.accept(&mut banner, SHOP, anna(), days_ago(1));
     vec![
         MergeRequest {
             description: "The basket says when the order arrives.\n\n- [x] Weekends are skipped",
@@ -71,26 +100,70 @@ fn open_merge_requests(history: &mut History) -> Vec<MergeRequest> {
         },
         checkout,
         catalog,
-        MergeRequest {
-            state: "merged",
-            ..banner
-        },
+        banner,
     ]
 }
 
+fn after_the_merge_requests(history: &mut History) {
+    let now = days_ago(0) - Duration::hours(3);
+    let bot = Signature::by(dependency_bot(), now);
+    let text = readme("Sells things. Run its tests with `pnpm test`.");
+    history.commit("Say how to run the tests", bot, text);
+}
+
 fn basket() -> Vec<Vec<Step>> {
-    let title = "Show the delivery date in the basket";
-    let first = step(days_ago(4), anna(), title, files::basket(1));
-    let second = step(
-        days_ago(3),
-        anna(),
-        "Give the workdays a name",
-        files::basket(2),
-    );
-    vec![vec![first], vec![second]]
+    let first = files::basket(1);
+    let is_new = |file: &File| file.old.is_none();
+    let only_new = first.iter().filter(|file| is_new(file)).cloned().collect();
+    let second = files::basket(2);
+    let without_docs = second
+        .iter()
+        .filter(|file| !file.new_path.starts_with("docs/"));
+    let without_docs = without_docs.cloned().collect();
+    let at = |days, hours| days_ago(days) - Duration::hours(hours);
+    vec![
+        vec![
+            step(
+                at(4, 6),
+                anna(),
+                "Calculate the day of the delivery",
+                only_new,
+            ),
+            step(
+                at(4, 0),
+                anna(),
+                "Show the delivery date in the basket\n\n- The old date is gone\n- Prices have a `€`",
+                first,
+            ),
+        ],
+        vec![
+            step(
+                at(3, 2),
+                ben(),
+                "Give the number of workdays a name",
+                without_docs,
+            ),
+            step(at(3, 0), anna(), "Write down when orders arrive", second),
+        ],
+    ]
 }
 
 fn catalog() -> Vec<Vec<Step>> {
-    let title = "Rename the fields of the catalog";
-    vec![vec![step(days_ago(4), ben(), title, files::catalog())]]
+    let files = files::catalog();
+    let up_to = |count: usize| files[..count].to_vec();
+    vec![vec![
+        step(days_ago(6), ben(), "Raise some prices", up_to(1)),
+        step(
+            days_ago(5),
+            ben(),
+            "Rename the first half's fields",
+            up_to(160),
+        ),
+        step(
+            days_ago(4),
+            anna(),
+            "Rename the other fields",
+            up_to(files.len()),
+        ),
+    ]]
 }
