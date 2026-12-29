@@ -1,6 +1,7 @@
 /* App-specific layout. Tokens, base styles and components come from @brxsys/ui-kit. */
 @import './tree.css';
 @import './markdown.css';
+@import './metadata.css';
 @import './activity.css';
 @import './execution.css';
 
@@ -2809,8 +2810,8 @@ body,
 
 /*
  * The task page under the tablet breakpoint: one column. Its details come first as a compact block
- * (the flags above them), then the description and subtasks, dependencies and files, and the tabs
- * last. The rail's parts take their places in the page's column.
+ * (the flags above them), then the description and subtasks, dependencies, metadata and files, and
+ * the tabs last. The rail's parts take their places in the page's column.
  */
 @media (width < 960px) {
   /* One track that can't grow past the page: a wide code line or table scrolls in itself. */
@@ -2836,6 +2837,7 @@ body,
   }
 
   .rail-panel--dependencies,
+  .rail-panel--metadata,
   .rail-panel--pipeline,
   .rail-panel--files {
     order: 1;

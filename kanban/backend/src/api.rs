@@ -4,8 +4,8 @@ use axum::{Json, Router, routing::get};
 use serde::Serialize;
 
 use crate::{
-    AppState, attachments, automations, boards, comments, events, folders, pipelines, settings,
-    tasks, types,
+    AppState, attachments, automations, boards, comments, events, folders, metadata, pipelines,
+    settings, tasks, types,
 };
 
 pub fn router(state: AppState) -> Router {
@@ -15,6 +15,7 @@ pub fn router(state: AppState) -> Router {
         .merge(boards::router())
         .merge(tasks::router())
         .merge(comments::router())
+        .merge(metadata::router())
         .merge(attachments::router())
         .merge(types::router())
         .merge(events::router())
@@ -1392,5 +1393,163 @@ mod tests {
         };
         let (created, ()) = tokio::join!(biased; creates, reads);
         assert_eq!(created.len(), 20);
+    }
+
+    #[tokio::test]
+    async fn metadata_is_set_replaced_and_removed() {
+        let api = Api::new().await;
+        let (b, cols) = board(&api, "Dev", None).await;
+        let t = task(&api, b, "t", json!({ "metadata": { "branch": "1-t" } })).await;
+        assert_eq!(latest_data(&api, t).await["metadata"], json!({ "branch": "1-t" }));
+        // Only adding a task and moving it start automations, not this.
+        let pipeline = json!({
+            "nodes": [
+                { "key": "s", "kind": "start", "name": "", "x": 0, "y": 0, "config": {} },
+                { "key": "a", "kind": "agent", "name": "Do it", "x": 0, "y": 0, "config": {} },
+            ],
+            "edges": [{ "from": "s", "port": "next", "to": "a" }],
+        });
+        let path = format!("/columns/{}/pipeline", cols[0]);
+        api.state.automations.catch_up(&api.state).await;
+        api.ok(Method::PUT, &path, pipeline).await;
+
+        let path = format!("/tasks/{t}/metadata/mr");
+        for (value, before) in [("https://example.com/1", None), (" two\n<b> ", Some("https://example.com/1"))] {
+            let (status, _) = api.call(Method::PUT, &path, json!({ "value": value })).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+            assert_eq!(
+                latest_data(&api, t).await,
+                json!({ "name": "mr", "before": before, "after": value })
+            );
+        }
+        assert_eq!(metadata_of(&api, t).await, json!({ "branch": "1-t", "mr": " two\n<b> " }));
+        // The value it has already records nothing.
+        let events = event_kinds(&api).await;
+        api.ok(Method::PUT, &path, json!({ "value": " two\n<b> " })).await;
+        assert_eq!(event_kinds(&api).await, events);
+
+        api.ok(Method::DELETE, &path, Value::Null).await;
+        assert_eq!(metadata_of(&api, t).await, json!({ "branch": "1-t" }));
+        assert_eq!(
+            latest_data(&api, t).await,
+            json!({ "name": "mr", "before": " two\n<b> ", "after": null })
+        );
+        let kinds = event_kinds(&api).await;
+        assert_eq!(kinds[..2], ["task.metadata_removed", "task.metadata_set"]);
+        for path in [path, "/tasks/999/metadata/mr".into()] {
+            let (status, _) = api.call(Method::DELETE, &path, Value::Null).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+        }
+        let (status, _) = api
+            .call(Method::PUT, "/tasks/999/metadata/mr", json!({ "value": "x" }))
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        api.state.automations.catch_up(&api.state).await;
+        let runs = api.ok(Method::GET, &format!("/tasks/{t}/runs"), Value::Null).await;
+        assert_eq!(runs, json!([]));
+    }
+
+    async fn metadata_of(api: &Api, task: i64) -> Value {
+        let path = format!("/tasks/{task}");
+        api.ok(Method::GET, &path, Value::Null).await["metadata"].clone()
+    }
+
+    #[tokio::test]
+    async fn metadata_has_limits() {
+        let api = Api::new().await;
+        let (b, _) = board(&api, "Dev", None).await;
+        let t = task(&api, b, "t", json!({})).await;
+        assert_eq!(metadata_of(&api, t).await, json!({}));
+        let (longest, full) = ("n".repeat(64), "é".repeat(2000));
+        for name in ["a", "0", "a.b_c-9", "...", "__proto__", &longest] {
+            let path = format!("/tasks/{t}/metadata/{name}");
+            api.ok(Method::PUT, &path, json!({ "value": full })).await;
+        }
+        let before = metadata_of(&api, t).await;
+
+        let long = "n".repeat(65);
+        for (sent, name) in [("A", "A"), ("%20a", " a"), ("a%2Fb", "a/b"), ("%C3%A9", "é"), (".", "."), ("..", ".."), (&long, &long)] {
+            let path = format!("/tasks/{t}/metadata/{sent}");
+            let (status, answer) = api.call(Method::PUT, &path, json!({ "value": "x" })).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{name}");
+            assert!(answer["error"].as_str().unwrap().starts_with("a metadata name"), "{answer}");
+            let new = json!({ "board_id": b, "title": "new", "metadata": { name: "x" } });
+            let (status, _) = api.call(Method::POST, "/tasks", new).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{name}");
+        }
+        for (value, error) in [
+            (String::new(), "the value of “a” can't be empty"),
+            (" \n".into(), "the value of “a” can't be empty"),
+            ("é".repeat(2001), "the value of “a” can be at most 2000 characters"),
+        ] {
+            let path = format!("/tasks/{t}/metadata/a");
+            let (status, answer) = api.call(Method::PUT, &path, json!({ "value": value })).await;
+            assert_eq!((status, &answer["error"]), (StatusCode::BAD_REQUEST, &json!(error)));
+        }
+        assert_eq!(metadata_of(&api, t).await, before);
+
+        let many = |count: usize| -> Value {
+            (0..count).map(|n| (format!("n{n}"), json!("x"))).collect::<serde_json::Map<_, _>>().into()
+        };
+        let new = json!({ "board_id": b, "title": "new", "metadata": many(51) });
+        let (status, answer) = api.call(Method::POST, "/tasks", new).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(answer["error"], "a task can have at most 50 metadata values");
+        // None of the refused tasks was made.
+        let view = api.ok(Method::GET, &format!("/boards/{b}"), Value::Null).await;
+        assert_eq!(view["tasks"].as_array().unwrap().len(), 1);
+        assert!(view["tasks"][0].get("metadata").is_none());
+
+        // A full task takes no new name, but its values can still be replaced.
+        let t = task(&api, b, "full", json!({ "metadata": many(50) })).await;
+        let value = json!({ "value": "y" });
+        let (status, answer) = api
+            .call(Method::PUT, &format!("/tasks/{t}/metadata/more"), value.clone())
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(answer["error"].as_str().unwrap().contains("50 metadata values"));
+        api.ok(Method::PUT, &format!("/tasks/{t}/metadata/n7"), value).await;
+        assert_eq!(metadata_of(&api, t).await["n7"], "y");
+    }
+
+    #[tokio::test]
+    async fn metadata_moves_and_goes_with_its_task() {
+        let api = Api::new().await;
+        let (b, _) = board(&api, "One", None).await;
+        let (other, cols) = board(&api, "Two", None).await;
+        let values = json!({ "branch": "1-t", "mr": "https://example.com/1" });
+        let t = task(&api, b, "t", json!({ "metadata": values })).await;
+        let to = json!({ "column_id": cols[1], "index": 0 });
+        api.ok(Method::POST, &format!("/tasks/{t}/move"), to).await;
+        assert_eq!(metadata_of(&api, t).await, values);
+
+        let left = task(&api, other, "stays", json!({ "metadata": { "a": "b" } })).await;
+        api.ok(Method::DELETE, &format!("/tasks/{t}"), Value::Null).await;
+        let rows: Vec<i64> = sqlx::query_scalar("SELECT task_id FROM task_metadata")
+            .fetch_all(&api.state.db)
+            .await
+            .unwrap();
+        assert_eq!(rows, [left]);
+        api.ok(Method::DELETE, &format!("/boards/{other}"), Value::Null).await;
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM task_metadata")
+            .fetch_one(&api.state.db)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn different_metadata_set_at_once_is_all_kept() {
+        let api = Api::new().await;
+        let (b, _) = board(&api, "Dev", None).await;
+        let t = task(&api, b, "t", json!({})).await;
+        // More than fit: exactly as many as fit get in.
+        let paths: Vec<_> = (0..60).map(|n| format!("/tasks/{t}/metadata/n{n}")).collect();
+        let sets = paths.iter().map(|path| api.call(Method::PUT, path, json!({ "value": "x" })));
+        let answers = join_all(sets).await;
+        let count = |status| answers.iter().filter(|(s, _)| *s == status).count();
+        assert_eq!((count(StatusCode::NO_CONTENT), count(StatusCode::CONFLICT)), (50, 10));
+        assert_eq!(metadata_of(&api, t).await.as_object().unwrap().len(), 50);
     }
 }

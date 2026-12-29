@@ -18,6 +18,7 @@ use crate::{
     comments::{self, Comment},
     error::{ApiError, line, text},
     events::{Change, NewEvent},
+    metadata::{self, Metadata},
     patch::Patch,
     types::{self, TaskType},
     user::User,
@@ -129,6 +130,7 @@ pub struct TaskDetail {
     blocks: Vec<TaskRef>,
     comments: Vec<Comment>,
     attachments: Vec<Attachment>,
+    metadata: Metadata,
 }
 
 pub fn router() -> Router<AppState> {
@@ -234,6 +236,7 @@ async fn detail(
     .await?;
     let comments = comments::of_task(&mut conn, id).await?;
     let attachments = attachments::of_task(&mut conn, id).await?;
+    let metadata = metadata::of_task(&mut conn, id).await?;
     let types = types::of_board(&mut conn, task.board_id).await?;
     Ok(Json(TaskDetail {
         task,
@@ -250,6 +253,7 @@ async fn detail(
         blocks,
         comments,
         attachments,
+        metadata,
     }))
 }
 
@@ -268,6 +272,8 @@ struct NewTask {
     /// Makes it a subtask of this task.
     #[serde(default)]
     parent_id: Option<i64>,
+    #[serde(default)]
+    metadata: Metadata,
 }
 
 /// Adds a task at the bottom of a column.
@@ -278,6 +284,7 @@ async fn create(
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
     let title = line("title", &body.title, MAX_TITLE)?;
     text("description", &body.description, MAX_TEXT)?;
+    metadata::check_all(&body.metadata)?;
     let mut change = Change::begin(&state, &user).await?;
     let board = boards::find(change.conn(), body.board_id)
         .await
@@ -318,9 +325,18 @@ async fn create(
     .bind(change.actor.clone())
     .fetch_one(change.conn())
     .await?;
+    for (name, value) in &body.metadata {
+        metadata::store(change.conn(), task.id, name, value).await?;
+    }
     let mut summary = format!("added #{} “{title}” to {}", task.id, column.name);
     if let Some(parent) = &parent {
         summary += &format!(" as a subtask of #{}", parent.id);
+    }
+    let mut data = json!({
+        "column_id": column.id, "column": column.name, "parent_id": body.parent_id,
+    });
+    if !body.metadata.is_empty() {
+        data["metadata"] = json!(body.metadata);
     }
     change
         .record(NewEvent {
@@ -328,9 +344,7 @@ async fn create(
             task_id: Some(task.id),
             kind: "task.created",
             summary,
-            data: json!({
-                "column_id": column.id, "column": column.name, "parent_id": body.parent_id,
-            }),
+            data,
         })
         .await?;
     automations::flag_userless(&mut change, &task, column.id).await?;
@@ -585,7 +599,7 @@ pub async fn relocate(
     Ok(task)
 }
 
-/// Deletes a task with its comments and files. Its subtasks stay, as tasks of their own.
+/// Deletes a task with its comments, files and metadata. Its subtasks stay, as tasks of their own.
 async fn remove(
     user: User,
     State(state): State<AppState>,

@@ -35,7 +35,7 @@ const SKILLS: &[Shipped] = &[
         name: "boards",
         description: "Reading and changing the kanban over its HTTP API with the brx_request \
                       tool: finding and reading tasks, creating, editing, \
-                      moving and commenting on them, and setting up folders, boards, columns, \
+                      moving and commenting on them, attaching metadata to them, and setting up folders, boards, columns, \
                       task types and the agent limits. Use when asked about tasks, tickets or \
                       boards on the kanban, or to change them.",
         body: include_str!("skills/boards/SKILL.md"),

@@ -99,6 +99,8 @@ export type TaskDetail = TypeLook & {
   blocks: TaskRef[]
   comments: Comment[]
   attachments: Attachment[]
+  /** Text values by name, which the kanban gives no meaning. */
+  metadata: Record<string, string>
   /** The kinds of task its board has. */
   types: TaskType[]
   /** Why it's flagged (an automation failed), if it is. */
@@ -327,6 +329,10 @@ export const api = {
           body: file,
         }),
   deleteAttachment: (id: number) => del(`attachments/${id}`),
+
+  setMetadata: (taskId: number, name: string, value: string) =>
+    request<void>(`tasks/${taskId}/metadata/${encodeURIComponent(name)}`, { method: 'PUT', json: { value } }),
+  removeMetadata: (taskId: number, name: string) => del(`tasks/${taskId}/metadata/${encodeURIComponent(name)}`),
 
   runs: (taskId: number) => request<Run[]>(`tasks/${taskId}/runs`),
   /** A run with its pipeline, which the task's list leaves out. */
