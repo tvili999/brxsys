@@ -68,7 +68,7 @@ use axum::{
     routing::{delete, get, post},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{FromRow, SqliteConnection};
 use tokio::sync::{Mutex, broadcast::error::RecvError};
 
@@ -793,11 +793,14 @@ impl Automations {
         .bind(step.id)
         .execute(change.conn())
         .await?;
-        let said = match &started {
-            Ok(started) => format!("started “{}” (session {})", step.name, started.id),
-            Err(_) => format!("couldn't start “{}”", step.name),
+        let (said, what) = match &started {
+            Ok(started) => (
+                format!("started “{}” (session {})", step.name, started.id),
+                "started",
+            ),
+            Err(_) => (format!("couldn't start “{}”", step.name), "unstarted"),
         };
-        record_step(&mut change, run, step, &said).await?;
+        record_step(&mut change, run, step, &said, json!({ "what": what })).await?;
         change.commit(state).await?;
         if let Err(err) = started {
             // The agent can't be reached, or has no model: no use going on.
@@ -948,7 +951,7 @@ impl Automations {
         .execute(change.conn())
         .await?;
         let said = format!("“{}” {}", step.name, status);
-        record_step(&mut change, run, step, &said).await?;
+        record_step(&mut change, run, step, &said, json!({ "what": status })).await?;
         change.commit(state).await?;
         let port = if success { "success" } else { "failure" };
         self.go_on(state, run, step.node_id, port).await?;
@@ -1031,7 +1034,8 @@ impl Automations {
             .execute(change.conn())
             .await?;
         let said = format!("started “{}” (script run {})", step.name, started.id);
-        record_step(&mut change, run, &step, &said).await?;
+        let what = json!({ "what": "started" });
+        record_step(&mut change, run, &step, &said, what).await?;
         change.commit(state).await?;
         // It may have failed already, e.g. its script.yml is broken.
         if started.ended() {
@@ -1374,7 +1378,7 @@ impl Automations {
             .bind(step.id)
             .execute(change.conn())
             .await?;
-            record_step(&mut change, &run, step, &said).await?;
+            record_step(&mut change, &run, step, &said, json!({ "what": now })).await?;
             change.commit(state).await?;
             if now == "waiting" {
                 self.watchdog(state, &run, &watched, &status, 0.0).await?;
@@ -1423,6 +1427,7 @@ impl Automations {
         if stopped_for < after {
             return Ok(());
         }
+        let mut what = json!({ "what": "nudged", "stopped_on": end });
         let (text, said) = match end {
             "round_limit" => (
                 GO_ON,
@@ -1439,6 +1444,7 @@ impl Automations {
                     .chars()
                     .take(200)
                     .collect();
+                what["error"] = json!(error);
                 (
                     GO_ON,
                     format!(
@@ -1472,7 +1478,7 @@ impl Automations {
         .bind(step.id)
         .execute(change.conn())
         .await?;
-        record_step(&mut change, run, step, &said).await?;
+        record_step(&mut change, run, step, &said, what).await?;
         change.commit(state).await
     }
 
@@ -1507,23 +1513,29 @@ async fn load_run(db: &sqlx::SqlitePool, id: i64) -> Result<Run, ApiError> {
     .ok_or(ApiError::NotFound)
 }
 
+/// Records what happened to a step: `said` for people, and in the event's data `what` it was
+/// (started, unstarted, succeeded, failed, waiting, running again or nudged) with its details.
 async fn record_step(
     change: &mut Change,
     run: &Run,
     step: &Step,
     said: &str,
+    mut what: Value,
 ) -> Result<(), ApiError> {
     let board: Option<i64> = sqlx::query_scalar("SELECT board_id FROM tasks WHERE id = ?")
         .bind(run.task_id)
         .fetch_optional(change.conn())
         .await?;
+    what["run_id"] = json!(run.id);
+    what["step_id"] = json!(step.id);
+    what["step"] = json!(step.name);
     change
         .record(NewEvent {
             board_id: Some(board.unwrap_or(run.board_id)),
             task_id: Some(run.task_id),
             kind: "run.step",
             summary: format!("#{}: {said}", run.task_id),
-            data: json!({ "run_id": run.id, "step_id": step.id }),
+            data: what,
         })
         .await
 }
@@ -1546,7 +1558,6 @@ fn duration(seconds: f64) -> String {
 
 /// The params with the placeholders in their strings filled in, at any depth.
 fn fill_placeholders(value: &serde_json::Value, fill: &[(&str, String)]) -> serde_json::Value {
-    use serde_json::Value;
     match value {
         Value::String(text) => Value::String(
             fill.iter()

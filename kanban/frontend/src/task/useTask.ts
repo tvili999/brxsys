@@ -1,6 +1,7 @@
 import { useToast } from '@brxsys/ui-kit'
 import { useEffect, useRef, useState } from 'react'
-import { api, type BoardEvent, type Column, type Run, type TaskDetail } from '../api'
+import { api, type Column, type Run, type TaskDetail } from '../api'
+import { NO_EVENTS, withLatest, withOlder } from './eventPages'
 
 type Options = {
   taskId: number
@@ -18,7 +19,7 @@ export function useTask({ taskId, version, onBoard }: Options) {
   const toast = useToast()
   const [task, setTask] = useState<TaskDetail | null>(null)
   const [columns, setColumns] = useState<Column[]>([])
-  const [events, setEvents] = useState<BoardEvent[]>([])
+  const [history, setHistory] = useState(NO_EVENTS)
   const [runs, setRuns] = useState<Run[]>([])
   const [title, setTitle] = useState('')
   const titleFocused = useRef(false)
@@ -33,17 +34,18 @@ export function useTask({ taskId, version, onBoard }: Options) {
   // Another task opened: start fresh. Without a task the sections go, and their drafts with them.
   useEffect(() => {
     setTask(null)
+    setHistory(NO_EVENTS)
     titleFocused.current = false
   }, [taskId])
 
   const load = async () => {
     const number = ++loads.current
-    const [loaded, history, taskRuns] = await Promise.all([api.task(taskId), api.taskEvents(taskId), api.runs(taskId)])
+    const [loaded, latest, taskRuns] = await Promise.all([api.task(taskId), api.taskEvents(taskId), api.runs(taskId)])
     // Another task was opened meanwhile: this one mustn't take its place.
     if (shown.current !== taskId || number < newest.current) return loaded
     newest.current = number
     setTask(loaded)
-    setEvents(history)
+    setHistory((held) => withLatest(held, latest))
     setRuns(taskRuns)
     if (!titleFocused.current) setTitle(loaded.title)
     return loaded
@@ -69,6 +71,21 @@ export function useTask({ taskId, version, onBoard }: Options) {
       live = false
     }
   }, [boardId, version]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Loads the events before the oldest one held; says whether it worked. */
+  const loadOlder = async () => {
+    const before = history.events.at(-1)?.id
+    if (before === undefined) return false
+    try {
+      const older = await api.taskEvents(taskId, before)
+      if (shown.current !== taskId) return false
+      setHistory((held) => withOlder(held, older, before))
+      return true
+    } catch (err) {
+      fail(err)
+      return false
+    }
+  }
 
   /** Runs a change, then reloads the task. Says whether it worked; an error is shown. */
   const act = async (change: () => Promise<unknown>) => {
@@ -113,7 +130,9 @@ export function useTask({ taskId, version, onBoard }: Options) {
   return {
     task,
     columns,
-    events,
+    /** What happened to the task, newest first, as far back as it was asked for. */
+    history,
+    loadOlder,
     runs,
     title,
     setTitle,

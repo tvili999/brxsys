@@ -1,13 +1,13 @@
 import { Button, cx } from '@brxsys/ui-kit'
 import { Activity, ArrowDown, ArrowUp, MessageSquare, Workflow } from '@brxsys/ui-kit/icons'
-import { useId, useRef, type KeyboardEvent } from 'react'
+import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { TABS, type Tab } from '../route'
+import { ActivityList } from './ActivityList'
 import { CommentList } from './Comments'
 import { Execution } from './Execution'
-import { History } from './History'
 import type { Picked } from './shown'
 import { runDot, tabForKey } from './tabs'
-import { historyOf } from './timeline'
+import { useActivity } from './useActivity'
 import { useCommentOrder } from './useCommentOrder'
 import { useComments } from './useComments'
 import type { LoadedTask } from './useTask'
@@ -34,9 +34,9 @@ export function TaskTabs({ page, me, tab, onTab, picked, onPick }: Props) {
   const buttons = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({})
   const comments = useComments(page)
   const [order, toggleOrder] = useCommentOrder()
-  const history = historyOf(page.events)
+  const activity = useActivity(page, me, tab === 'activity')
   const dot = runDot(page.runs)
-  const counts: Partial<Record<Tab, number>> = { comments: page.task.comments.length, activity: history.length }
+  const counts: Partial<Record<Tab, ReactNode>> = { comments: page.task.comments.length, activity: activity.count('all') }
 
   const onKeyDown = (event: KeyboardEvent) => {
     // With a modifier it's the browser's, e.g. Alt+← goes back.
@@ -111,7 +111,18 @@ export function TaskTabs({ page, me, tab, onTab, picked, onPick }: Props) {
       <div {...panel('comments')}>
         <CommentList page={page} comments={comments} me={me} order={order} />
       </div>
-      <div {...panel('activity')}>{tab === 'activity' && <History events={history} />}</div>
+      <div {...panel('activity')}>
+        {tab === 'activity' && (
+          <ActivityList
+            activity={activity}
+            onPick={(pick) => {
+              // The link goes with the list, which may be scrolled far down.
+              buttons.current.execution?.focus()
+              onPick(pick)
+            }}
+          />
+        )}
+      </div>
       <div {...panel('execution')}>
         {tab === 'execution' && (
           <Execution runs={page.runs} me={me} picked={picked} onPick={onPick} onStop={(run) => void page.stopRun(run)} />

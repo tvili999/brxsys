@@ -1023,6 +1023,82 @@ mod tests {
         );
     }
 
+    /// The data of a task's latest event.
+    async fn latest_data(api: &Api, task: i64) -> Value {
+        let path = format!("/events?task_id={task}&limit=1");
+        api.ok(Method::GET, &path, Value::Null).await[0]["data"].clone()
+    }
+
+    #[tokio::test]
+    async fn events_name_what_they_are_about() {
+        let api = Api::new().await;
+        let (b, _) = board(&api, "Dev", None).await;
+        let (_, other) = board(&api, "Ops", None).await;
+        let parent = task(&api, b, "Parent", json!({})).await;
+        let t = task(&api, b, "Ship it", json!({ "parent_id": parent })).await;
+        let data = latest_data(&api, t).await;
+        assert_eq!((&data["column"], &data["parent_id"]), (&json!("To do"), &json!(parent)));
+
+        let view = api
+            .ok(Method::GET, &format!("/boards/{b}"), Value::Null)
+            .await;
+        let bug = view["types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "Bug")
+            .unwrap();
+        let changes = json!({ "type_id": bug["id"], "parent_id": null });
+        api.ok(Method::PATCH, &format!("/tasks/{t}"), changes).await;
+        assert_eq!(
+            latest_data(&api, t).await,
+            json!({ "fields": ["type", "parent"], "type": "Bug", "parent_id": null })
+        );
+
+        let to = json!({ "column_id": other[1], "index": 0 });
+        api.ok(Method::POST, &format!("/tasks/{t}/move"), to).await;
+        let data = latest_data(&api, t).await;
+        let view = api
+            .ok(Method::GET, &format!("/tasks/{t}"), Value::Null)
+            .await;
+        assert_eq!((&data["column"], &data["board"]), (&view["column_name"], &json!("Ops")));
+    }
+
+    #[tokio::test]
+    async fn events_page_back() {
+        let api = Api::new().await;
+        let (b, _) = board(&api, "Dev", None).await;
+        let t = task(&api, b, "0", json!({})).await;
+        for title in 1..=6 {
+            // Another task's events in between aren't this one's.
+            task(&api, b, "other", json!({})).await;
+            let title = json!({ "title": title.to_string() });
+            api.ok(Method::PATCH, &format!("/tasks/{t}"), title).await;
+        }
+        let ids = |events: Value| -> Vec<i64> {
+            let events = events.as_array().unwrap();
+            events.iter().map(|e| e["id"].as_i64().unwrap()).collect()
+        };
+        let path = format!("/events?task_id={t}");
+        let all = ids(api.ok(Method::GET, &path, Value::Null).await);
+        assert_eq!(all.len(), 7);
+        let mut paged = Vec::new();
+        let mut page = ids(api
+            .ok(Method::GET, &format!("{path}&limit=3"), Value::Null)
+            .await);
+        while let Some(last) = page.last().copied() {
+            paged.extend(page);
+            let path = format!("{path}&limit=3&before={last}");
+            page = ids(api.ok(Method::GET, &path, Value::Null).await);
+        }
+        assert_eq!(paged, all);
+
+        let (status, _) = api
+            .call(Method::GET, &format!("{path}&before=x"), Value::Null)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
     async fn event_count(api: &Api, board: i64) -> usize {
         let path = format!("/events?board_id={board}");
         api.ok(Method::GET, &path, Value::Null)

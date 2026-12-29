@@ -30,7 +30,7 @@ that still has tasks). The error text says what to fix.
    board, type, parent, `subtasks`, `depends_on` and `blocks`, `comments`, `attachments` and
    `flag` (why an automation flagged it, or null).
 5. `GET $K/events?task_id=<id>` (or `board_id=`, `limit=` up to 500) shows who did what, newest
-   first.
+   first. Page back through a long history with `before=<the last event's id>`.
 
 ## Changing things
 

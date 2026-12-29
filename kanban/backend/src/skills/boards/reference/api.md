@@ -65,8 +65,10 @@ The colours (of boards, task types and agent steps) are `accent`, `blue`, `peach
 
 ## History
 
-`GET /events?board_id=&task_id=&limit=` (limit 1–500, default 50) returns events, newest first:
-`kind` (e.g. `task.moved`, `run.started`), `summary`, `data`, `actor` and `at`.
+`GET /events?board_id=&task_id=&before=&limit=` (limit 1–500, default 50) returns events, newest
+first: `id`, `kind` (e.g. `task.moved`, `run.started`), `summary`, `data`, `actor` and `at`. With
+`before=<event id>` only those older than that event: pass the last one's id to page back, until
+the answer is empty.
 
 ## Settings: the agent limits
 
