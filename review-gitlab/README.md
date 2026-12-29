@@ -1,0 +1,42 @@
+# Review GitLab
+
+Merge requests from GitLab, for the [`merge-requests`](../merge-requests/README.md) viewer. It's a review
+provider: the contract is in [`merge-requests/provider-api`](../merge-requests/provider-api/README.md).
+
+- **The servers** are on the package's settings page, with a name and an address each. The system
+  has no admin role, so every signed-in user can change them.
+- **The accounts** are each user's own: a personal access token for each server, with the `api` scope.
+  The viewer shows the page to connect one when it's needed. They can be replaced and removed in the
+  settings.
+
+There's no proxy setting. That brxsys's machine reaches a server, also one behind a VPN, is up to its
+network.
+
+## What it reads
+
+The merge request, its `versions` and its `diffs`, with all their pages. A version that isn't the newest,
+or that stopped being it meanwhile, is read from `versions/:id`. Files that GitLab leaves out as
+`too_large` or `collapsed` are passed on as too large.
+
+Every request has a time limit, and everything for one answer has 45 seconds, as the viewer waits a
+minute. A list is read up to 100 pages and 64 MB, and is too large beyond that. Within the time, what
+can pass by itself is tried again: no connection, errors of the server, and rate limits.
+
+## Where a token goes
+
+- **Only to the address it was connected for.** It's sealed for its user, its server and that address
+  (`store.rs`, `crypto.rs`). Changing a server's address disconnects its accounts.
+- Redirects are followed only within the API of the same address, where a renamed project's leads.
+- Addresses are `https://`. With `ALLOW_HTTP=1`, for development, those of this machine and of private
+  networks can be `http://`.
+- It's in no answer and in no log. What a server says in an error isn't passed on, as it could repeat it.
+- Only people are answered, not a package that calls for a user.
+
+The tokens are in `gitlab.db` and their key is in `tokens.key`, both in the package's data. Without the key
+the package doesn't start, rather than lose them.
+
+## Trying it
+
+`docker-compose.yml` runs it in development and tunnels it into a running system as
+`dev_review-gitlab`; its header says how. It's only ever tested against [`mock-gitlab`](../mock-gitlab/README.md),
+also in its own tests: its address from there is `http://mock-gitlab:8929`, and the tokens are in its README.

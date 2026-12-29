@@ -5,6 +5,7 @@ GitHub: it shows what a provider answers. The contract calls a merge request (or
 *review*. The Rust types and constants are in this crate (`brxsys-review-provider-api`).
 
 `review-test` is a small provider with sample data, to copy and to try the viewer with.
+`review-gitlab` is the one for GitLab.
 
 ## Being found
 
