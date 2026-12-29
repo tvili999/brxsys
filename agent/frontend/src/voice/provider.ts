@@ -14,7 +14,6 @@ export class ProviderRecognizer implements Recognizer {
   private readonly anyLanguage: boolean
   private language: Language = 'en'
   private wanted = false
-  private paused = false
   private current: Listening | null = null
   /** How many stretches of speech started whose last phrase didn't come yet. */
   private unfinished = 0
@@ -29,8 +28,6 @@ export class ProviderRecognizer implements Recognizer {
   start = (language: Language) => {
     const same = this.anyLanguage || this.language === language
     this.language = language
-    this.paused = false
-    this.current?.mute(false)
     const stopping = !this.wanted
     this.wanted = true
     if (!this.current) this.run()
@@ -38,11 +35,8 @@ export class ProviderRecognizer implements Recognizer {
     else if (!same && !stopping) this.current.stop()
   }
 
-  /** The microphone stays open: some browsers would ask the user again each time. */
-  pause = async () => {
-    this.paused = true
-    this.current?.mute(true)
-  }
+  /** It always gets the sound with the page's own cancelled. */
+  speakOver = () => {}
 
   stop = () => {
     this.wanted = false
@@ -64,9 +58,9 @@ export class ProviderRecognizer implements Recognizer {
       token: session.token,
       start: this.anyLanguage ? { model: this.model } : { model: this.model, language: this.language },
       onEvent: this.onEvent,
+      onSound: this.events.onSound,
       onEnd: this.onEnd,
     })
-    this.current.mute(this.paused)
   }
 
   private onEvent = (event: SpeechEvent) => {

@@ -317,7 +317,8 @@ export type VoiceProvider = {
 /** A voice of a text-to-speech provider, by its package's name. */
 export type VoiceChoice = { provider: string; voice: string }
 
-/** What cut off an answer that was read aloud (see `Cut` in `voice.rs`). */
+/** What cut off an answer that was read aloud (see `Cut` in `voice.rs`). `headphones` is only in events
+ * from before it could listen on loudspeakers. */
 export type VoiceCut = 'speech' | 'click' | 'sent' | 'off' | 'headphones' | 'left' | 'cancelled' | 'next' | 'failed'
 
 /** What stopped the voice model's action. */
@@ -368,6 +369,9 @@ export type VoiceEvent = { id: number; at: string } & (
   /** The call's answer is read aloud (`voice` is null for the browser's), then how that ended: it's
    * `by` nothing when it was read to its end. Both came `waited` ms after they happened. */
   | { kind: 'speaking_started'; call: number; language: 'hu' | 'en'; voice: VoiceChoice | null; waited: number }
+  /** It paused at a sound, for `ms`, with what was `heard` in it. Then it went on, unless it was cut off
+   * `by` something: `speech` when the sound was the user talking. */
+  | { kind: 'speaking_paused'; speaking: number; number: number; ms: number; heard: string; by?: VoiceCut; waited: number }
   | { kind: 'speaking_ended'; speaking: number; text: string; by?: VoiceCut; error?: string; waited: number }
 )
 
@@ -708,6 +712,11 @@ export const api = {
       sessionId: number,
       start: { key: string; call: number; language: 'hu' | 'en'; voice: VoiceChoice | null; waited: number },
     ) => sendKept(`sessions/${sessionId}/voice/speaking`, 'POST', start),
+    speakingPaused: (
+      sessionId: number,
+      key: string,
+      pause: { number: number; ms: number; heard: string; by?: VoiceCut; waited: number },
+    ) => sendKept(`sessions/${sessionId}/voice/speaking/${key}/pauses`, 'POST', pause),
     speakingEnded: (sessionId: number, key: string, end: { text: string; by?: VoiceCut; error?: string; waited: number }) =>
       sendKept(`sessions/${sessionId}/voice/speaking/${key}/end`, 'POST', end),
   },

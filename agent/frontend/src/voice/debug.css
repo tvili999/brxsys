@@ -183,6 +183,13 @@
   color: var(--bx-accent-text);
 }
 
+/* On the bar of the answer that paused. */
+.voice-bar--pause {
+  z-index: 1;
+  border-radius: 0;
+  background: var(--bx-peach-soft);
+}
+
 .voice-bar--cancelled {
   text-decoration: line-through;
 }

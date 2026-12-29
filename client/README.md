@@ -206,6 +206,7 @@ const listening = listen({
   onEvent: (event) => {
     if (event.type === 'phrase') console.log(event.text, event.start, event.end, event.took)
   },
+  onSound: (samples) => {}, // optional: what the microphone heard, e.g. to tell how loud it is
   onEnd: (problem) => {}, // once; null when it was stopped, else why it ended
 })
 listening.mute(true) // it hears only silence, e.g. while the page itself speaks, until `mute(false)`
@@ -214,3 +215,6 @@ listening.stop() // the microphone is off at once, and the last phrases still co
 
 The events are the provider API's, with their times by the page's clock. Browsers give the microphone
 only to pages on HTTPS or localhost. Nothing is recorded: the sound goes out as it comes.
+
+`openMicrophone(onSound, onLost)` gives the microphone alone, with the same echo cancellation: its sound
+in pieces, and its `track`, e.g. for the browser's own `SpeechRecognition`.
