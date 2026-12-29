@@ -35,7 +35,12 @@ const TRIES: u32 = 4;
 const SLOW_TRIES: u32 = 2;
 /// A renamed project's address leads to the new one.
 const MAX_REDIRECTS: usize = 3;
+/// Of one answer, and of all the pages of a list together.
 const MAX_ANSWER: usize = 64 * 1024 * 1024;
+/// The most that GitLab gives.
+const PER_PAGE: usize = 100;
+/// Of a list. GitLab itself keeps no more than a few thousand files of a merge request.
+const MAX_PAGES: usize = 100;
 
 /// Why a call didn't work.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +62,8 @@ pub enum Failure {
     Elsewhere(String),
     /// The answer isn't GitLab's.
     Nonsense,
+    /// More than is read.
+    TooLarge,
     Other(u16),
 }
 
@@ -122,6 +129,7 @@ impl Failure {
                 "{server} answers, but not as GitLab does. See whether its address is right in the \
                  GitLab package’s settings."
             ),
+            Self::TooLarge => format!("This is more than can be shown here. Open it at {server}."),
             Self::Other(status) => format!("{server} refused the call (error {status})."),
         }
     }
@@ -240,6 +248,36 @@ impl Session<'_> {
         read(&self.send(url).await?.body)
     }
 
+    /// A list, with all its pages. One that doesn't end is too large.
+    pub async fn list<T: DeserializeOwned>(&self, url: &Url) -> Result<Vec<T>, Failure> {
+        let mut items: Vec<T> = Vec::new();
+        let mut page = 1;
+        let mut size = 0;
+        for _ in 0..MAX_PAGES {
+            let mut url = url.clone();
+            url.query_pairs_mut()
+                .append_pair("per_page", &PER_PAGE.to_string())
+                .append_pair("page", &page.to_string());
+            let answer = self.send(&url).await?;
+            size += answer.body.len();
+            if size > MAX_ANSWER {
+                return Err(Failure::TooLarge);
+            }
+            let mut more: Vec<T> = read(&answer.body)?;
+            let next = match answer.headers.get("x-next-page") {
+                Some(next) => next.to_str().ok().and_then(|next| next.parse().ok()),
+                // Something in between left it out.
+                None => (more.len() == PER_PAGE).then_some(page + 1),
+            };
+            items.append(&mut more);
+            match next {
+                Some(next) if next > page => page = next,
+                _ => return Ok(items),
+            }
+        }
+        Err(Failure::TooLarge)
+    }
+
     /// Reads, and tries again what can pass by itself.
     async fn send(&self, url: &Url) -> Result<Answer, Failure> {
         let mut pause = self.gitlab.limits.pause;
@@ -298,7 +336,7 @@ impl Session<'_> {
             while let Some(part) = response.chunk().await.map_err(|err| failure_of(&err))? {
                 body.extend_from_slice(&part);
                 if body.len() > MAX_ANSWER {
-                    return Err(Failure::Nonsense);
+                    return Err(Failure::TooLarge);
                 }
             }
             return match status.is_success() {

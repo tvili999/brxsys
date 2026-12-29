@@ -2,6 +2,7 @@
 
 mod accounts;
 mod failures;
+mod reviews;
 mod servers;
 
 use std::{sync::Arc, time::Duration};
@@ -151,5 +152,10 @@ impl World {
     async fn review(&self, user: &str, url: &str) -> (StatusCode, Value) {
         self.get(user, &format!("/review/v1/review?url={url}"))
             .await
+    }
+
+    async fn files(&self, user: &str, url: &str, version: &str) -> (StatusCode, Value) {
+        let path = format!("/review/v1/files?url={url}&version={version}");
+        self.get(user, &path).await
     }
 }

@@ -85,6 +85,42 @@ async fn lasting_problems_are_said_in_time() {
 }
 
 #[tokio::test]
+async fn a_long_read_ends_in_time() {
+    let gitlab = mock("").await;
+    let world = World::connected(&gitlab).await;
+    // Each of its answers is in time, but together they aren't.
+    fail(&gitlab, json!({ "kind": "delay", "seconds": 0.3 })).await;
+    fail(
+        &gitlab,
+        json!({ "kind": "error", "status": 500, "path": "page=4" }),
+    )
+    .await;
+    let url = format!("{gitlab}example/platform/web/shop/-/merge_requests/3");
+    let since = Instant::now();
+    world.files(ANNA, &url, "").await;
+    assert!(since.elapsed() < LIMITS.total + Duration::from_millis(500));
+}
+
+#[tokio::test]
+async fn a_token_that_ended_asks_for_another() {
+    let gitlab = mock("").await;
+    let world = World::connected(&gitlab).await;
+    let url = format!("{gitlab}{SHOP}");
+    // The mock's tokens don't change, so the answers do.
+    fail(&gitlab, json!({ "kind": "error", "status": 401 })).await;
+    for path in ["review", "files"] {
+        let (status, answer) = world
+            .get(ANNA, &format!("/review/v1/{path}?url={url}"))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(answer["connect"], "/connect?server=1&why=unknown");
+    }
+    // It isn't asked again and again.
+    let asked = arrived(&gitlab).await;
+    assert_eq!(asked.iter().filter(|it| it["status"] == 401).count(), 2);
+}
+
+#[tokio::test]
 async fn addresses_that_lead_nowhere_are_said() {
     let gitlab = mock("").await;
     let world = World::connected(&gitlab).await;

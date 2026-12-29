@@ -3,7 +3,8 @@
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use brxsys_review_provider_api::{
-    PROVIDER_PATH, Provider, REVIEW_PATH, Review, State as ReviewState,
+    Change, FILES_PATH, File, Files, NoDiff, PROVIDER_PATH, Provider, REVIEW_PATH, Review,
+    State as ReviewState,
 };
 use reqwest::Url;
 use serde::Deserialize;
@@ -20,6 +21,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route(PROVIDER_PATH, get(provider))
         .route(REVIEW_PATH, get(review))
+        .route(FILES_PATH, get(files))
 }
 
 async fn provider(_user: User, State(state): State<AppState>) -> Result<Json<Provider>, Refusal> {
@@ -33,6 +35,8 @@ async fn provider(_user: User, State(state): State<AppState>) -> Result<Json<Pro
 #[derive(Deserialize)]
 struct Asked {
     url: String,
+    #[serde(default)]
+    version: String,
 }
 
 async fn review(
@@ -49,6 +53,16 @@ async fn review(
         .await
         .map(Json)
         .map_err(|failure| opened.refusal(failure))
+}
+
+async fn files(
+    user: User,
+    State(state): State<AppState>,
+    Query(asked): Query<Asked>,
+) -> Result<Json<Files>, Refusal> {
+    let opened = open(user, &state, &asked.url).await?;
+    let found = opened.files(&asked.version).await;
+    found.map(Json).map_err(|failure| opened.refusal(failure))
 }
 
 /// A merge request, ready to be asked for with the user's token.
@@ -132,14 +146,63 @@ impl Opened<'_> {
             _ => Refusal::new(failure.status(), failure.says(address)),
         }
     }
+
+    /// The files of the version, or of the newest one when that isn't there any more.
+    async fn files(&self, asked: &str) -> Result<Files, Failure> {
+        let versions: Vec<Version> = self.session.list(&self.url(&["versions"])).await?;
+        let at = versions
+            .iter()
+            .position(|it| it.commits.name() == asked)
+            .unwrap_or(0);
+        let Some(version) = versions.get(at) else {
+            // GitLab is still looking at a new merge request.
+            return Ok(Files {
+                version: String::new(),
+                files: vec![],
+                incomplete: false,
+            });
+        };
+        let mut diffs = None;
+        if at == 0 {
+            let read = self.session.list(&with_names(self.url(&["diffs"]))).await?;
+            // A push while the pages were read would mix two versions.
+            let mut newest = self.url(&["versions"]);
+            newest.query_pairs_mut().append_pair("per_page", "1");
+            let newest: Vec<Version> = self.session.get(&newest).await?;
+            let same = newest.first().is_some_and(|newest| newest.id == version.id);
+            diffs = same.then_some(read);
+        }
+        let diffs: Vec<Diff> = match diffs {
+            Some(diffs) => diffs,
+            None => {
+                let url = self.url(&["versions", &version.id.to_string()]);
+                let whole: Whole = self.session.get(&with_names(url)).await?;
+                whole.diffs
+            }
+        };
+        Ok(Files {
+            version: version.commits.name(),
+            files: diffs.into_iter().map(Diff::file).collect(),
+            incomplete: !matches!(version.state.as_deref(), None | Some("collected" | "empty")),
+        })
+    }
+}
+
+/// Asks for diffs in the unified format.
+fn with_names(mut url: Url) -> Url {
+    url.query_pairs_mut().append_pair("unidiff", "true");
+    url
 }
 
 /// The commits that a version is between. GitLab has none yet for a new merge request.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Commits {
+    #[serde(alias = "base_commit_sha")]
     base_sha: Option<String>,
+    #[serde(alias = "start_commit_sha")]
     start_sha: Option<String>,
+    #[serde(alias = "head_commit_sha")]
     head_sha: Option<String>,
 }
 
@@ -193,5 +256,71 @@ impl MergeRequest {
             url: named.as_ref().unwrap_or(asked).page(server),
             version: self.diff_refs.unwrap_or_default().name(),
         })
+    }
+}
+
+#[derive(Deserialize)]
+struct Version {
+    id: u64,
+    #[serde(flatten)]
+    commits: Commits,
+    /// `collected`, `empty`, or why it doesn't have all the files, e.g. `overflow`.
+    state: Option<String>,
+}
+
+/// A version with its files.
+#[derive(Deserialize)]
+struct Whole {
+    diffs: Vec<Diff>,
+}
+
+#[derive(Deserialize)]
+struct Diff {
+    old_path: String,
+    new_path: String,
+    new_file: bool,
+    deleted_file: bool,
+    renamed_file: bool,
+    diff: Option<String>,
+    // Older servers don't say these.
+    too_large: Option<bool>,
+    collapsed: Option<bool>,
+    generated_file: Option<bool>,
+}
+
+impl Diff {
+    fn file(self) -> File {
+        let change = match (self.new_file, self.deleted_file, self.renamed_file) {
+            (true, ..) => Change::Added,
+            (_, true, _) => Change::Deleted,
+            (.., true) => Change::Renamed,
+            _ => Change::Changed,
+        };
+        let text = self.diff.unwrap_or_default();
+        // What's before it are the files' names.
+        let from = match text.starts_with("@@ ") {
+            true => Some(0),
+            false => text.find("\n@@ ").map(|at| at + 1),
+        };
+        let diff = from.map_or("", |from| &text[from..]);
+        let no_diff = if self.too_large == Some(true) || self.collapsed == Some(true) {
+            Some(NoDiff::TooLarge)
+        } else if from.is_none() && text.starts_with("Binary files ") {
+            Some(NoDiff::Binary)
+        } else {
+            None
+        };
+        let count = |sign| diff.lines().filter(|line| line.starts_with(sign)).count() as u32;
+        let known = no_diff.is_none();
+        File {
+            change,
+            added: known.then(|| count('+')),
+            removed: known.then(|| count('-')),
+            diff: known.then(|| diff.to_owned()),
+            no_diff,
+            generated: self.generated_file == Some(true),
+            old_path: self.old_path,
+            new_path: self.new_path,
+        }
     }
 }
