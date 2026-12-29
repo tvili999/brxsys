@@ -1,6 +1,7 @@
 //! What the session did comes back into the conversation.
 
 use super::*;
+use crate::voice::news::AWAY;
 
 /// The conversation is told something of the session, whose last message ends with the line `said`.
 async fn tell(agent: &Agent, id: i64, news: News, said: &str) {
@@ -149,4 +150,47 @@ async fn tells_only_who_talks_with_the_session() {
     ask(&agent, id, "say hi").await;
     let kept = json!(request(&agent, id, Purpose::Reply).await).to_string();
     assert!(!kept.contains("News of the session"), "{kept}");
+}
+
+/// What the session did before the panel was opened isn't told, but a page that lost its connection for a
+/// moment misses nothing.
+#[tokio::test]
+async fn tells_no_old_news() {
+    let agent = agent().await;
+    let id = session(&agent, "willow").await;
+    let voice = agent.state.runs.voices.of(id);
+    let open = async || voice.open(&agent.db, &mut *voice.running.lock().await).await.unwrap();
+    drop(open().await);
+    tell(&agent, id, News::Done, "say one").await;
+    let page = open().await;
+    assert!(pause(&agent, id).await.text().starts_with("one"));
+    tell(&agent, id, News::Done, "say two").await;
+    drop(page);
+    tokio::time::sleep(AWAY * 2).await;
+    tell(&agent, id, News::Done, "say three").await;
+    let _page = open().await;
+    let count = stored(&agent, id).await.len();
+    end_turn(&agent, id).await;
+    let events = stored(&agent, id).await;
+    assert_eq!((states(&events).len(), events.len()), (2, count));
+}
+
+/// An answer that was cut off didn't tell of the approval, so it isn't told once that's over, also when
+/// that came while the panel was closed.
+#[tokio::test]
+async fn an_approval_that_is_over_isnt_told() {
+    let agent = agent().await;
+    let id = session(&agent, "poplar").await;
+    let page = watch(&agent, id);
+    let approval = News::Approval { call: "shared_list".into(), reason: "sleep 5000".into() };
+    tell(&agent, id, approval, "sleep 5000").await;
+    end_turn(&agent, id).await;
+    post(&agent, id, "cancel", None).await;
+    drop(page);
+    tell(&agent, id, News::Over, "").await;
+    assert_eq!(states(&stored(&agent, id).await), ["approval", "over"]);
+    let _page = watch(&agent, id);
+    ask(&agent, id, "say hello poplar").await;
+    let words = asked("say hello poplar", true).messages.last().unwrap().text();
+    assert!(!words.contains("News of the session"), "{words}");
 }

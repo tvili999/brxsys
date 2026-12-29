@@ -252,6 +252,136 @@ describe('with the browser’s recognizer', () => {
   })
 })
 
+describe('talking with the session', () => {
+  const at = '2026-01-01T10:00:00.000Z'
+  const send = async (event: object) => {
+    tell({ type: 'event', at, ...event } as VoiceStreamEvent)
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  const news = (id: number, state = 'done') => send({ id, kind: 'session_news', state, text: 'It is fixed.' })
+  const call = (id: number, through: number, more: object = {}) =>
+    send({ id, kind: 'call_started', purpose: 'reply', through, provider: 'p', model: 'm', effort: null, branch: {}, ...more })
+  const finished = (id: number, call: number, text: string) =>
+    send({ id, kind: 'call_finished', call, purpose: 'reply', text, served_by: { provider: 'p', model: 'm' }, usage: null })
+  const message = (id: number, call: number) =>
+    send({ id, kind: 'action_started', call, name: 'send_message', through: 1, text: 'Fix the login.' })
+  /** The panel is open, with these events from before. */
+  const start = async (before: (() => Promise<void>)[] = []) => {
+    const conversation = await talk(chosen(['en', 'hu']))
+    say({ type: 'ready' })
+    for (const event of before) await event()
+    tell({ type: 'ready', now: at, talk_with: 'session' })
+    await vi.advanceTimersByTimeAsync(0)
+    return conversation
+  }
+
+  it('has the news told by itself once it’s quiet, and only once', async () => {
+    await start()
+    await news(1)
+    // The user began to talk before it was quiet for long enough.
+    await vi.advanceTimersByTimeAsync(1_000)
+    say({ type: 'speech_started', at: Date.now() })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(voice.turn).not.toHaveBeenCalled()
+    say({ type: 'speech_ended', at: Date.now() })
+    say(phrase('', Date.now()))
+    await vi.advanceTimersByTimeAsync(1_900)
+    expect(voice.turn).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(voice.turn).toHaveBeenCalledTimes(1)
+    await call(2, 0, { news: 1 })
+    await finished(3, 2, 'It is done.')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(voice.turn).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the user time after an answer before it tells the news', async () => {
+    await start()
+    await send({ id: 1, kind: 'heard', key: 'k', text: 'hi' })
+    await call(2, 1)
+    await vi.advanceTimersByTimeAsync(5_000)
+    await news(3)
+    await finished(4, 2, 'Hello.')
+    voice.turn.mockClear()
+    await vi.advanceTimersByTimeAsync(1_900)
+    expect(voice.turn).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(voice.turn).toHaveBeenCalledTimes(1)
+  })
+
+  it('doesn’t tell news from before it was opened', async () => {
+    await start([() => news(1)])
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(voice.turn).not.toHaveBeenCalled()
+    await news(2)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(voice.turn).toHaveBeenCalledTimes(1)
+  })
+
+  it('has no draft to wait for', async () => {
+    await start()
+    await send({ id: 1, kind: 'heard', key: 'k', text: 'hi' })
+    await call(2, 1)
+    await finished(3, 2, 'Hello.')
+    voice.turn.mockClear()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(voice.turn).not.toHaveBeenCalled()
+  })
+
+  it('has a message that was held counted down again after a noise', async () => {
+    await start()
+    await send({ id: 1, kind: 'heard', key: 'k', text: 'Fix the login.' })
+    await call(2, 1)
+    await finished(3, 2, 'I pass it on.')
+    await message(4, 2)
+    voice.turn.mockClear()
+    voice.cancel.mockClear()
+    say({ type: 'speech_started', at: Date.now() })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(voice.cancel).toHaveBeenCalledTimes(1)
+    await send({ id: 5, kind: 'action_held', action: 4 })
+    say({ type: 'speech_ended', at: Date.now() })
+    say(phrase('', Date.now()))
+    await vi.advanceTimersByTimeAsync(1_100)
+    expect(voice.turn).toHaveBeenCalledTimes(1)
+    expect(voice.cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a message to the page where the user talks on, unless that’s gone', async () => {
+    await start()
+    await send({ id: 1, kind: 'heard', key: 'theirs', text: 'Fix the login.' })
+    await call(2, 1)
+    await finished(3, 2, 'I pass it on.')
+    await message(4, 2)
+    voice.turn.mockClear()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await send({ id: 5, kind: 'action_held', action: 4 })
+    await news(6)
+    await vi.advanceTimersByTimeAsync(19_000)
+    expect(voice.turn).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(voice.turn).toHaveBeenCalledTimes(1)
+  })
+
+  it('still talks with the session when its answer fails', async () => {
+    const conversation = await start()
+    await send({ id: 1, kind: 'heard', key: 'k', text: 'hi' })
+    await call(2, 1, { branch: undefined })
+    expect(conversation.getView().talkWith).toBe('session')
+    await send({ id: 3, kind: 'call_started', purpose: 'draft', through: 1, provider: 'p', model: 'm', effort: null })
+    expect(conversation.getView().talkWith).toBe('model')
+  })
+
+  it('tells the page that a message was sent, but not for one from before', async () => {
+    const conversation = await start([() => send({ id: 1, kind: 'message_sent', action: 0, text: 'Old', through: 0, queued: false })])
+    const onSent = vi.fn()
+    conversation.sendWith({ provider: 'p', model: 'm', effort: null }, onSent)
+    expect(onSent).not.toHaveBeenCalled()
+    await send({ id: 2, kind: 'message_sent', action: 1, text: 'New', through: 0, queued: true })
+    expect(onSent.mock.calls).toEqual([[null]])
+  })
+})
+
 describe('reading the answers aloud', () => {
   /** What the browser's voice is saying: `end` when it's over. */
   type Utterance = { text: string; voice: { name: string }; onstart?: () => void; onend?: (() => void) | null }
@@ -398,6 +528,35 @@ describe('reading the answers aloud', () => {
     await start()
     await write(await ask('theirs'), 'One of the two. Then ')
     expect(texts()).toEqual([])
+  })
+
+  it('reads the session’s news though nothing was said, but not where the user talks on another page', async () => {
+    await start()
+    tell({ type: 'ready', now: at, talk_with: 'session' })
+    const tells = async (text: string) => {
+      const news = await event({ kind: 'session_news', state: 'done', text: 'Fixed.' })
+      const through = theirs
+      const call = await event({ kind: 'call_started', purpose: 'reply', through, news, provider: 'p', model: 'm', effort: null })
+      await finish(call, text)
+    }
+    let theirs = 0
+    await tells('The login is fixed.')
+    expect(texts()).toEqual(['The login is fixed.'])
+    await endSentence()
+    theirs = await event({ kind: 'heard', key: 'theirs', text: 'Good.' })
+    await tells('The other one too.')
+    expect(texts()).toEqual([])
+  })
+
+  it('goes on reading when the answer passes a message on', async () => {
+    await start()
+    const call = await ask()
+    await finish(call, 'I pass it on. Now the other.')
+    await event({ kind: 'action_started', call, name: 'send_message', through: 1, text: 'Fix the login.' })
+    await event({ kind: 'message_sent', action: id, text: 'Fix the login.', through: 1, queued: false })
+    expect(texts()).toEqual(['I pass it on.'])
+    await endSentence()
+    expect(texts()).toEqual(['Now the other.'])
   })
 
   it('says it when there’s no voice for the language, and stays silent', async () => {
