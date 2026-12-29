@@ -219,12 +219,13 @@ impl Wiki {
     /// Waits until every page is in the index, and all of it is embedded.
     async fn indexed(&self) {
         self.until("everything is indexed", async || {
-            let mut conn = self.state.db.acquire().await.unwrap();
-            let pages = index::Pages::load(&mut conn).await.unwrap();
-            let indexes = index::indexes(&mut conn).await.unwrap();
-            let (done, total) = index::progress(&mut conn, indexes[0].id).await.unwrap();
+            // In one transaction: what's split between two reads isn't embedded yet.
+            let mut tx = self.state.db.begin().await.unwrap();
+            let pages = index::Pages::load(&mut tx).await.unwrap();
+            let indexes = index::indexes(&mut tx).await.unwrap();
+            let (done, total) = index::progress(&mut tx, indexes[0].id).await.unwrap();
             indexes.len() == 1
-                && index::outdated(&mut conn, indexes[0].id, &pages).await.unwrap().is_empty()
+                && index::outdated(&mut tx, indexes[0].id, &pages).await.unwrap().is_empty()
                 && (indexes[0].model().is_none() || done == total)
         })
         .await;
