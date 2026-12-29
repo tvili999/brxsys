@@ -69,7 +69,7 @@ pub struct MergeRequest {
     pub id: u64,
     pub iid: u64,
     pub project: u64,
-    pub title: &'static str,
+    pub title: String,
     pub description: &'static str,
     /// `opened`, `closed` or `merged`.
     pub state: &'static str,

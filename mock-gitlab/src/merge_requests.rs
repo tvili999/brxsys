@@ -89,7 +89,7 @@ async fn merge_requests(
         .filter(|it| it.project == project.id)
         .filter(|it| state == "all" || it.state == state)
         .filter(|it| branch.as_ref().is_none_or(|name| it.source_branch == *name))
-        .filter(|it| matches(it.title) || matches(it.description))
+        .filter(|it| matches(&it.title) || matches(it.description))
         .collect();
     found.sort_by_key(|it| it.id);
     match order {

@@ -3,6 +3,7 @@
 mod commits;
 mod discussions;
 mod failures;
+mod history;
 mod lists;
 mod merge_requests;
 mod page;

@@ -54,6 +54,11 @@ A token is taken from the `PRIVATE-TOKEN` header, from `Authorization: Bearer`, 
 | `example/platform/api` (102) | ben | `!1` is a draft |
 | `example/handbook` (103) | Everyone, also without a token | `!1` has texts that are easy to show wrong. `!2` is locked: only anna can comment. |
 
+### Commits
+
+Each project has a history that fits its merge requests: their commits are on their source branch, and
+the changes of these together are the merge request's. The default branch is always `main`.
+
 ## The API
 
 Under `/api/v4`, by [GitLab's documentation](https://docs.gitlab.com/api/rest/). Only what's here
@@ -66,7 +71,7 @@ exists, and the rest is a 404.
 | `GET /projects` | In pages, only what the user may see. `membership`, `search` (in the name and the description), `simple`, `sort`, and `order_by` with `created_at`, `id`, `name`, `path`, `updated_at` or `last_activity_at`. Without a token always `simple`. |
 | `GET /projects/:id` | With the user's `permissions` |
 | `GET /projects/:id/repository/commits/:sha` | Also by the name of a branch. With `stats`. |
-| `GET …/repository/commits/:sha/diff` | In pages, with `unidiff`. A merge commit is compared with its first parent. |
+| `GET …/repository/commits/:sha/diff` | In pages, with `unidiff` |
 | `GET /projects/:id/merge_requests` | In pages. `state`, `search` (in the title and the description), `source_branch`, `sort`, and `order_by` with `created_at`, `updated_at` or `title`. |
 | `GET /projects/:id/merge_requests/:iid` | |
 | `GET …/merge_requests/:iid/commits` | In pages, the newest first |
