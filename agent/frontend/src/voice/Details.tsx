@@ -97,6 +97,9 @@ function CallDetails({
       </dl>
       {end?.kind === 'call_failed' && <Part title="Error">{end.error}</Part>}
       <Part title={end && !finished ? 'Answer until then' : 'Answer'}>{answer || (end ? 'None' : 'None yet')}</Part>
+      {finished?.agenda && (
+        <Part title="Agenda">{finished.agenda.map(({ state, text }) => `${state}: ${text}`).join('\n')}</Part>
+      )}
       {error !== null ? (
         <p className="voice-details-note" role="alert">
           Couldn’t load what was sent: {error}

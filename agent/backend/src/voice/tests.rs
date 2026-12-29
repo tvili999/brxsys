@@ -437,7 +437,15 @@ async fn knows_the_session_within_limits() {
     let text = describe(&agent.state, User(1), id).await.unwrap();
     assert!(text.contains("the summary") && !text.contains("before it"));
     assert!(text.contains("reply 99") && !text.contains("reply 50"));
-    assert!(text.chars().count() < MAX_RECENT + MAX_SUMMARY + 1000);
+    assert!(text.chars().count() < MAX_RECENT + MAX_LAST_MESSAGE + MAX_SUMMARY + 1000);
+    assert!(text.contains(&"x".repeat(3000)), "the last is whole");
+    assert_eq!(text.matches(&"x".repeat(MAX_RECENT_MESSAGE)).count(), 1, "the others are cut");
+    // Its end is kept, also when the user wrote since.
+    let long = format!("the start {} the points", "x".repeat(MAX_LAST_MESSAGE));
+    insert("assistant", json!([{ "type": "text", "text": long }])).await;
+    insert("user", json!([{ "type": "text", "text": "and then?" }])).await;
+    let text = describe(&agent.state, User(1), id).await.unwrap();
+    assert!(text.contains("the points\n\nUser: and then?") && !text.contains("the start"));
 
     // The draft has what was said before the end that fits.
     say(&agent, id, "say start").await;
@@ -778,7 +786,7 @@ async fn the_model_learns_that_it_was_stopped() {
     // Cut off before the call, its result goes too.
     say(&agent, id, &"y".repeat(MAX_CONVERSATION)).await;
     let conversation = Conversation::load(&agent.db, id).await.unwrap();
-    let messages = conversation.reply_prompt("").messages;
+    let messages = conversation.reply_prompt("", &[]).messages;
     assert_eq!((messages.len(), messages[0].content.len()), (1, 1));
 }
 
@@ -888,4 +896,275 @@ async fn keeps_what_was_spoken() {
     let path = format!("/sessions/{id}/voice/speaking");
     let (code, _) = agent.call("POST", &path, Some(2), Some(start(call))).await;
     assert_eq!(code, StatusCode::NOT_FOUND, "another user's");
+}
+
+/// Tells that the answer of the last reply call was read up to `text`, and what cut it off.
+async fn read_aloud(agent: &Agent, id: i64, text: &str, by: &str) {
+    let events = stored(agent, id).await;
+    let started = |event: &&Event| event.kind == "call_started" && event.is_for(Purpose::Reply);
+    let call = events.iter().rfind(started).unwrap().id;
+    let key = format!("read {call}");
+    let start = json!({ "key": key, "call": call, "language": "en", "voice": null, "waited": 0 });
+    assert_eq!(post(agent, id, "speaking", Some(start)).await.0, StatusCode::NO_CONTENT);
+    let end = json!({ "text": text, "by": by, "waited": 0 });
+    let path = format!("speaking/{}/end", key.replace(' ', "%20"));
+    assert_eq!(post(agent, id, &path, Some(end)).await.0, StatusCode::NO_CONTENT);
+}
+
+/// What the last call that answers was sent, one line for each message.
+async fn told(agent: &Agent, id: i64) -> Vec<String> {
+    let messages = request(agent, id, Purpose::Reply).await.messages;
+    messages.iter().map(|message| message.text()).collect()
+}
+
+/// The agenda after an answer is split off, whatever pieces the answer comes in, and none of it is
+/// ever shown.
+#[tokio::test]
+async fn splits_off_the_agenda() {
+    let answer = "Good. a = b\n=\nNext, the originals?\n\n===\nnow: originals\nnext: index";
+    let mut call = Call {
+        id: 1,
+        purpose: Purpose::Reply,
+        through: 1,
+        text: String::new(),
+        task: tokio::spawn(async {}).abort_handle(),
+    };
+    let mut shown = String::new();
+    for piece in answer.split_inclusive(|_| true) {
+        call.text.push_str(piece);
+        assert!(call.shown().starts_with(&shown), "{shown:?}, then {:?}", call.shown());
+        shown = call.shown().to_owned();
+        assert!(!shown.contains("==") && !shown.contains("now"), "{shown:?}");
+    }
+    assert_eq!(shown, "Good. a = b\n=\nNext, the originals?\n\n");
+
+    assert_eq!(split_agenda("Hi.\n="), ("Hi.\n", None));
+    assert_eq!(split_agenda("Hi."), ("Hi.", None));
+    assert_eq!(split_agenda("===\nnow: a"), ("", Some("now: a")));
+    assert_eq!(split_agenda("Hi.\r\n === \r\nnow: a"), ("Hi.\r\n", Some("now: a")));
+    // A heading's underline isn't it.
+    let heading = "Title\n=====\nBody\n";
+    assert_eq!(split_agenda(heading), (heading, None));
+    assert_eq!(split_agenda(&format!("{heading}===\nnow: a")), (heading, Some("now: a")));
+
+    let topic = |state, text: &str| Some(Topic { state, text: text.into() });
+    assert_eq!(Topic::parse("now: the images"), topic(TopicState::Now, "the images"));
+    assert_eq!(Topic::parse("- Done: links: rewrite \r"), topic(TopicState::Done, "links: rewrite"));
+    for unknown in ["", "===", "later: x", "next:", "now the images"] {
+        assert_eq!(Topic::parse(unknown), None, "{unknown}");
+    }
+}
+
+/// The agenda is kept with the answer and given back, but isn't in the answer, the stream or the
+/// draft. An answer without one keeps the last.
+#[tokio::test]
+async fn keeps_the_agenda() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let _page = watch(&agent, id);
+    let mut live = watch(&agent, id);
+    say(&agent, id, "say Hello.¶===¶now: images¶what else¶done: links, rewrite¶next: index").await;
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    assert_eq!(finished(&events, Purpose::Reply), "Hello.");
+    let agenda = json!([
+        { "state": "now", "text": "images" },
+        { "state": "done", "text": "links, rewrite" },
+        { "state": "next", "text": "index" },
+    ]);
+    let answered = |event: &&Event| event.kind == "call_finished" && event.is_for(Purpose::Reply);
+    let reply = events.iter().find(answered).unwrap();
+    assert_eq!(reply.data.0["agenda"], agenda);
+    while let Ok(event) = live.try_recv() {
+        if let Live::Text { call, text, .. } = event
+            && Some(call) == reply.call_id
+        {
+            assert_eq!(text, "Hello.\n");
+        }
+    }
+    let system = request(&agent, id, Purpose::Reply).await.system.unwrap();
+    assert!(system.contains("left it\n\nNone yet: the conversation starts.\n\n#"), "{system}");
+    assert!(system.ends_with("\n\nThe user speaks English. Answer in English."), "{system}");
+
+    // Neither an answer without one nor one that was cancelled or failed changes it.
+    for phrase in ["say Fine.", "hang", "fail"] {
+        say(&agent, id, phrase).await;
+        end_turn(&agent, id).await;
+        if phrase == "hang" {
+            writing(&agent, id).await;
+        } else {
+            settled(&agent, id).await;
+        }
+        let system = request(&agent, id, Purpose::Reply).await.system.unwrap();
+        let lines = "left it\n\nnow: images\ndone: links, rewrite\nnext: index\n\n#";
+        assert!(system.contains(lines), "{phrase}: {system}");
+    }
+    let drafting = request(&agent, id, Purpose::Draft).await;
+    let text = drafting.messages[0].text();
+    assert!(text.contains("words): Hello.\nUser: say Fine."), "{text}");
+    assert!(!drafting.system.unwrap().contains("agenda"));
+    post(&agent, id, "cancel", None).await;
+
+    // Sent, what's still open goes on, for a page that comes later too.
+    post(&agent, id, "draft", Some(json!({ "text": "Mine", "base": null }))).await;
+    assert_eq!(post(&agent, id, "send", choice()).await.0, StatusCode::OK);
+    let open = json!([{ "state": "now", "text": "images" }, { "state": "next", "text": "index" }]);
+    let sent = stored(&agent, id).await.pop().unwrap();
+    assert_eq!((sent.kind.as_str(), &sent.data.0["agenda"]), ("sent", &open));
+    say(&agent, id, "say on").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    let system = request(&agent, id, Purpose::Reply).await.system.unwrap();
+    assert!(system.contains("left it\n\nnow: images\nnext: index\n\n#"), "{system}");
+}
+
+/// The call that answers knows what was said before the draft was sent, and where that was; what the
+/// draft didn't have yet comes after it. The call that drafts starts over.
+#[tokio::test]
+async fn remembers_what_was_said_before_sending() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let _page = watch(&agent, id);
+    say(&agent, id, "say one").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    say(&agent, id, "say two").await;
+    assert_eq!(post(&agent, id, "send", choice()).await.0, StatusCode::OK);
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    let after = format!("{SENT_MARK}\nsay two");
+    assert_eq!(told(&agent, id).await, ["say one", "one", &after]);
+    let drafting = request(&agent, id, Purpose::Draft).await.messages[0].text();
+    assert!(drafting.contains("far:\n\nUser: say two\n\n"), "{drafting}");
+    assert!(drafting.contains(NOTHING_YET) && !drafting.contains(NOTHING_NEW), "{drafting}");
+
+    // Sent by the model: it's told that this worked.
+    say(&agent, id, "send it").await;
+    end_turn(&agent, id).await;
+    assert_eq!(end(&acted(&agent, id).await).0, "sent");
+    say(&agent, id, "say three").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    let messages = request(&agent, id, Purpose::Reply).await.messages;
+    let texts: Vec<_> = messages.iter().map(|message| message.text()).collect();
+    let last = format!("{SENT_MARK}\nsay three");
+    assert_eq!(texts, ["say one", "one", &after, "two", "send it", "", &last]);
+    let ContentBlock::ToolResult { content, .. } = &messages[6].content[0] else {
+        panic!("{:?}", messages[6]);
+    };
+    assert!(matches!(&content[0], ContentBlock::Text { text } if text.starts_with("It was sent")));
+
+    // Within the limit.
+    say(&agent, id, &"y".repeat(MAX_CONVERSATION - 50)).await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    assert_eq!(told(&agent, id).await.len(), 1);
+}
+
+/// The model is told where the user cut it off, also when it was still writing, and only then.
+#[tokio::test]
+async fn tells_where_it_was_cut_off() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    say(&agent, id, "say One two three four five six seven. And more.").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    read_aloud(&agent, id, "One two three four five six seven.", "speech").await;
+    say(&agent, id, "say wait").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    let note = "[They cut you off after \"…two three four five six seven.\"]\nsay wait";
+    assert_eq!(told(&agent, id).await[1..], ["One two three four five six seven. And more.", note]);
+    let drafting = request(&agent, id, Purpose::Draft).await.messages[0].text();
+    assert!(!drafting.contains("cut you off"), "{drafting}");
+
+    read_aloud(&agent, id, "wait", "off").await;
+    say(&agent, id, "hang").await;
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    assert_eq!(told(&agent, id).await[4..], ["hang"], "they only turned it off");
+    read_aloud(&agent, id, "thinking", "click").await;
+    // Nothing came of it: it's to answer the same words again.
+    post(&agent, id, "cancel", None).await;
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    assert_eq!(told(&agent, id).await[4..], ["hang"]);
+    say(&agent, id, "say yes").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    let note = "[They cut you off after \"…thinking\"]\nsay yes";
+    assert_eq!(told(&agent, id).await[4..], ["hang", "thinking", note]);
+    let drafting = request(&agent, id, Purpose::Draft).await.messages[0].text();
+    assert!(drafting.contains("words): thinking\nUser: say yes"), "{drafting}");
+}
+
+/// Cut off before its first word was read, there's nothing to tell the model, and one that was still
+/// being written then counts as not said.
+#[tokio::test]
+async fn tells_nothing_when_nothing_was_read() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    say(&agent, id, "say One two.").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    read_aloud(&agent, id, "", "click").await;
+    say(&agent, id, "hang").await;
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    assert_eq!(told(&agent, id).await[1..], ["One two.", "hang"]);
+    read_aloud(&agent, id, " ", "speech").await;
+    say(&agent, id, "say yes").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    assert_eq!(told(&agent, id).await[1..], ["One two.", "hang say yes"]);
+    let drafting = request(&agent, id, Purpose::Draft).await.messages[0].text();
+    assert!(drafting.contains("User: hang\nUser: say yes"), "{drafting}");
+}
+
+/// A rewrite that finds nothing to write leaves the draft there is.
+#[tokio::test]
+async fn an_empty_rewrite_keeps_the_draft() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let _page = watch(&agent, id);
+    say(&agent, id, "say one").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    say(&agent, id, "nothing, send it").await;
+    end_turn(&agent, id).await;
+    let events = acted(&agent, id).await;
+    assert!(request(&agent, id, Purpose::Draft).await.messages[0].text().contains(NOTHING_NEW));
+    assert_eq!(finished(&events, Purpose::Draft), "");
+    let (kind, sent) = end(&events);
+    assert_eq!((kind, &sent["text"]), ("sent", &json!("Do: say one")));
+}
+
+/// Told in what language to answer only at the end. When the recognizer didn't say which it was, the
+/// words tell, or those before them.
+#[tokio::test]
+async fn names_the_language_last() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let hungarian = "The user speaks Hungarian. Answer in Hungarian, and address the user informally (tegezve).";
+    for (language, text, wanted) in [
+        (None, "say ja, das ist gut", "Answer in the language the user spoke last."),
+        (Some("hu"), "say hi", hungarian),
+        (None, "say what is the plan", "Answer in English."),
+        (None, "say hm", "Answer in English."),
+        (None, "say és a képek?", hungarian),
+    ] {
+        let body = json!({ "key": text, "text": text, "language": language });
+        assert_eq!(post(&agent, id, "heard", Some(body)).await.0, StatusCode::NO_CONTENT);
+        end_turn(&agent, id).await;
+        settled(&agent, id).await;
+        let system = request(&agent, id, Purpose::Reply).await.system.unwrap();
+        assert!(system.ends_with(wanted), "{text}: {system}");
+        assert_eq!(system.contains("speech recognition is set to"), language.is_some());
+    }
+    assert!(!REPLY_PROMPT.contains("Hungarian"));
+
+    assert_eq!(guess_language("Wait, is the wiki ready?"), Some("en"));
+    assert_eq!(guess_language("Jó, küldd el."), Some("hu"));
+    assert_eq!(guess_language("Bővebben?"), Some("hu"));
+    assert_eq!(guess_language("Und was will er in der Datei?"), None);
 }

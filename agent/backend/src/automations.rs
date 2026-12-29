@@ -747,7 +747,8 @@ pub(crate) mod tests {
                             ]
                         }
                         _ if last.starts_with("say ") && !summarizing => {
-                            end(last["say ".len()..].to_owned())
+                            // Another line after each `¶`.
+                            end(last["say ".len()..].replace('¶', "\n"))
                         }
                         _ if last.starts_with("ui ") && !summarizing && !answered_tools => vec![
                             Event::ToolUse {

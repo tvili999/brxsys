@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import type { VoiceEvent } from '../api'
-import { addEvent, EMPTY, isDue } from './state'
+import type { VoiceEvent, VoiceTopic } from '../api'
+import { addEvent, agendaLabel, EMPTY, isDue } from './state'
 
 const at = '2026-01-01T10:00:00.000Z'
 const after = (events: VoiceEvent[]) => events.reduce(addEvent, EMPTY)
@@ -42,4 +42,25 @@ it('keeps the last answer when the model only sends', () => {
   const answered: VoiceEvent = { id: 4, at, kind: 'call_finished', call: 2, purpose: 'reply', text: 'Ready.', served_by, usage: null }
   const again: VoiceEvent = { id: 11, at, kind: 'call_finished', call: 10, purpose: 'reply', text: '', tool: 'send_draft', served_by, usage: null }
   expect(after([...told.slice(0, 3), answered, call(10, 'reply'), again]).reply.text).toBe('Ready.')
+})
+
+it('keeps the draft when a rewrite finds nothing to write', () => {
+  const again: VoiceEvent = { id: 9, at, kind: 'call_finished', call: 8, purpose: 'draft', text: '', served_by, usage: null }
+  expect(after([...told, ...ready, call(8, 'draft'), again]).draft).toEqual({ id: 9, text: 'Do it', through: 1 })
+})
+
+it('follows the agenda from answer to answer, and after sending', () => {
+  const images = { state: 'done', text: 'images, upload' } as const
+  const originals = { state: 'now', text: 'the originals' } as const
+  const answered = (id: number, agenda?: VoiceTopic[]): VoiceEvent => ({
+    id, at, kind: 'call_finished', call: id - 1, purpose: 'reply', text: 'Hm.', served_by, usage: null, agenda,
+  })
+  const events = [told[0], call(2, 'reply'), answered(3, [images, originals]), call(4, 'reply'), answered(5)]
+  const state = after(events)
+  expect(state.agenda).toEqual([images, originals])
+  expect(agendaLabel(state.agenda)).toBe('The originals · 2 of 2')
+  expect(agendaLabel([images, { ...originals, state: 'next' }])).toBe('1 of 2 topics done')
+  const sent = { id: 6, at, kind: 'sent', text: 'Do it', through: 1 } as const
+  expect(addEvent(state, { ...sent, agenda: [originals] }).agenda).toEqual([originals])
+  expect(addEvent(state, sent).agenda).toEqual([])
 })
