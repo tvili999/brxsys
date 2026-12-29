@@ -1,0 +1,53 @@
+# Builds the image that goes into the .brx package and tunnels it to the system as dev_review-test.
+# The system must be running (system/docker-compose.yml): the dev client reaches it on the shared
+# external brxsys network. Create it once with: docker network create brxsys
+# Put an API token (system settings → API tokens) in .env as BRXSYS_API_TOKEN=bxu_...
+# Open http://localhost:8080/pages/dev_review-test/
+# Installing the package itself: scripts/build-brx.sh.
+name: brxsys-review-test
+
+services:
+  review-test:
+    build:
+      # Repo root, so the image can include the provider API crate.
+      context: ..
+      dockerfile: review-test/.docker/Dockerfile
+    image: brxsys/review-test:latest
+    init: true
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      BRXSYS_PKG_NAME: dev_review-test
+      BRXSYS_PUBLIC_PATH: /pkg/dev_review-test/
+      BRXSYS_URL: http://brxsys-system:8080
+      BRXSYS_TOKEN: ${BRXSYS_API_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      start_interval: 2s
+    networks:
+      - default
+      - brxsys
+
+  dev-client:
+    image: brxsys/dev-client:latest
+    init: true
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      BRXSYS_SERVER: http://brxsys-system:8080
+      BRXSYS_API_TOKEN: ${BRXSYS_API_TOKEN:-}
+      # Named after the project, not "app": other projects' services share the brxsys network too.
+      TARGET: http://review-test:8080
+      MANIFEST: /manifest.json
+      NAME_PREFIX: dev_
+    volumes:
+      - ./manifest.json:/manifest.json:ro
+      - ./icon.svg:/icon.svg:ro
+    networks:
+      - default
+      - brxsys
+
+networks:
+  brxsys:
+    external: true

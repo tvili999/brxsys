@@ -19,3 +19,4 @@ packages:
   - environment-incus/frontend
   - environment-remote/frontend
   - computer-use/frontend
+  - merge-requests/frontend

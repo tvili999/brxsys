@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Connect git.example.com</title>
+    <link rel="stylesheet" href="page.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Connect git.example.com</h1>
+      <p>This merge request is there. A real provider would ask for your token here. This one only needs the button.</p>
+      <p role="alert" id="error"></p>
+      <button type="button" id="connect">Connect</button>
+    </main>
+    <script type="module">
+      import { call } from './page.js'
+
+      document.getElementById('connect').onclick = async () => {
+        const error = document.getElementById('error')
+        error.textContent = ''
+        try {
+          await call('PUT', 'api/account')
+          window.parent.postMessage({ type: 'brxsys-review:connected' }, location.origin)
+        } catch (err) {
+          error.textContent = err.message
+        }
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sample merge requests</title>
+    <link rel="stylesheet" href="page.css" />
+  </head>
+  <body>
+    <main class="wide">
+      <h1>Sample merge requests</h1>
+      <p>Open one of these addresses in the merge requests' page, or put it in a task's metadata as “mr”.</p>
+      <p role="alert" id="error"></p>
+      <ul id="samples"></ul>
+      <p id="account"></p>
+      <button type="button" id="change" hidden></button>
+    </main>
+    <script type="module">
+      import { call } from './page.js'
+
+      const element = (id) => document.getElementById(id)
+
+      const showAccount = async () => {
+        const { connected } = await call('GET', 'api/account')
+        element('account').textContent = `Your account is ${connected ? '' : 'not '}connected.`
+        element('change').textContent = connected ? 'Disconnect' : 'Connect'
+        element('change').hidden = false
+        element('change').onclick = () => attempt(async () => {
+          await call(connected ? 'DELETE' : 'PUT', 'api/account')
+          await showAccount()
+        })
+      }
+
+      const attempt = (what) => what().catch((err) => (element('error').textContent = err.message))
+
+      attempt(async () => {
+        for (const { address, about } of await call('GET', 'api/samples')) {
+          const item = document.createElement('li')
+          const code = document.createElement('code')
+          code.textContent = address
+          item.append(about, code)
+          element('samples').append(item)
+        }
+        await showAccount()
+      })
+    </script>
+  </body>
+</html>

@@ -1,0 +1,83 @@
+/* The colours are the UI kit's. */
+:root {
+  color-scheme: light;
+  --back: #f3eee7;
+  --surface: #ffffff;
+  --text: #2b2631;
+  --muted: #6e6677;
+  --accent: #6c5ce7;
+  --on-accent: #ffffff;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --back: #29252f;
+  --surface: #211e27;
+  --text: #f2eef6;
+  --muted: #b5adc0;
+  --accent: #a294ff;
+  --on-accent: #15131a;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  display: flex;
+  min-height: 100dvh;
+  margin: 0;
+  padding: 24px 16px;
+  background: var(--back);
+  color: var(--text);
+  font: 14px/1.5 system-ui, sans-serif;
+}
+
+main {
+  width: 100%;
+  max-width: 480px;
+  margin: auto;
+  padding: 28px;
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+main.wide {
+  max-width: 760px;
+}
+
+h1 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+
+p {
+  margin: 0 0 18px;
+  color: var(--muted);
+}
+
+li {
+  margin-bottom: 14px;
+}
+
+code {
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+button {
+  min-height: 40px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+[role='alert']:empty {
+  display: none;
+}

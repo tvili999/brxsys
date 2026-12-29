@@ -1,0 +1,228 @@
+/* The changes of the files. */
+
+/* `clip` cuts the corners without making it a scroller, which would hold the sticky head. */
+.file {
+  overflow: clip;
+  border: 1px solid var(--bx-line);
+  border-radius: 14px;
+  background: var(--bx-surface);
+}
+
+.file-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding-right: 10px;
+  background: var(--bx-surface-2);
+}
+
+.file-fold {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 42px;
+  padding: 0 0 0 12px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.file-fold:focus-visible {
+  outline-offset: -2px;
+}
+
+.file-fold .lucide {
+  width: 15px;
+  height: 15px;
+}
+
+.file-path {
+  display: flex;
+  min-width: 0;
+  font-family: var(--bx-font-mono);
+  font-size: 12.5px;
+  font-variant-ligatures: none;
+  white-space: pre;
+}
+
+/* A path that doesn't fit loses its folders first. */
+.file-folder,
+.file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-folder {
+  flex-shrink: 1000;
+}
+
+.file-note {
+  padding: 10px 14px;
+  border-top: 1px solid var(--bx-line);
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  overflow-wrap: anywhere;
+}
+
+.file-note code {
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.split .lines + .lines {
+  border-left: 1px solid var(--bx-line);
+}
+
+.lines {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  font-family: var(--bx-font-mono);
+  font-size: 12px;
+  line-height: 22px;
+}
+
+/* As wide as the longest line, also while that one isn't drawn. */
+.lines-all {
+  min-width: max(100%, calc(var(--columns) * 1ch + 140px));
+}
+
+/* Its height is in Lines.tsx too. */
+.line {
+  --line: var(--bx-surface);
+  --numbers: var(--bx-surface);
+
+  display: flex;
+  height: 22px;
+  background: var(--line);
+}
+
+.line--added {
+  --line: var(--bx-green-soft);
+  --numbers: color-mix(in srgb, var(--bx-green) 24%, var(--bx-surface));
+}
+
+.line--removed {
+  --line: var(--bx-rose-soft);
+  --numbers: color-mix(in srgb, var(--bx-rose) 24%, var(--bx-surface));
+}
+
+.line--none {
+  background: var(--bx-surface-2);
+}
+
+.line--hunk {
+  padding: 0 12px;
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+  white-space: pre;
+}
+
+.line--note {
+  color: var(--bx-text-3);
+  font-style: italic;
+}
+
+/* They stay while a long line is scrolled, and aren't copied with the text. */
+.line-numbers {
+  position: sticky;
+  left: 0;
+  display: flex;
+  flex-shrink: 0;
+  background: var(--numbers);
+  color: var(--bx-text-2);
+  font-size: 11px;
+  user-select: none;
+}
+
+.line-numbers span {
+  width: 46px;
+  padding-right: 7px;
+  text-align: right;
+}
+
+.line-sign {
+  flex-shrink: 0;
+  width: 24px;
+  text-align: center;
+  user-select: none;
+}
+
+.line--added .line-sign {
+  color: var(--bx-green);
+}
+
+.line--removed .line-sign {
+  color: var(--bx-rose);
+}
+
+/* Letters that turn the direction of the text stay within their line. */
+.line-text {
+  padding-right: 12px;
+  tab-size: 4;
+  unicode-bidi: isolate;
+  white-space: pre;
+}
+
+.line-cut {
+  color: var(--bx-text-3);
+  user-select: none;
+}
+
+.small-pill {
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 8px;
+  font-size: var(--bx-text-tiny);
+}
+
+.line-counts {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.line-counts-added {
+  color: var(--bx-green);
+}
+
+.line-counts-removed {
+  color: var(--bx-rose);
+}
+
+@media (width < 960px), (pointer: coarse) {
+  .file-head,
+  .file-fold {
+    min-height: 44px;
+  }
+
+  .line-numbers span {
+    width: 36px;
+    padding-right: 6px;
+  }
+
+  .line-sign {
+    width: 18px;
+  }
+}
+
+@media (width < 640px) {
+  .file {
+    border-width: 0 0 1px;
+    border-radius: 0;
+  }
+}

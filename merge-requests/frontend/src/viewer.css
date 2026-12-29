@@ -1,0 +1,195 @@
+/* The line on top of a merge request, and where its files and their changes are. */
+
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.summary-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}
+
+.summary-title > * {
+  min-width: 0;
+}
+
+.summary-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.summary-number {
+  color: var(--bx-text);
+  font-size: var(--bx-text-body);
+}
+
+.summary-branches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.summary-branches .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.summary-branches code {
+  min-width: 3em;
+  overflow: hidden;
+  font-size: 12px;
+  /* A name's letters as they are, without the font's arrows. */
+  font-variant-ligatures: none;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.summary-count {
+  white-space: nowrap;
+}
+
+.summary-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-left: auto;
+  padding: 0 8px;
+  color: var(--bx-text-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.summary-link .lucide {
+  width: 15px;
+  height: 15px;
+}
+
+.switch {
+  display: flex;
+  flex-shrink: 0;
+  padding: 3px;
+  border-radius: var(--bx-radius-pill);
+  background: var(--bx-surface-2);
+}
+
+.switch-option {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--bx-radius-pill);
+  background: transparent;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.switch-option[aria-pressed='true'] {
+  background: var(--bx-surface);
+  color: var(--bx-text);
+  box-shadow: var(--bx-shadow);
+}
+
+.viewer-news {
+  margin-bottom: 12px;
+}
+
+.viewer-columns {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.viewer-more {
+  margin-top: 16px;
+  color: var(--bx-text-2);
+}
+
+.bottom-bar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--bx-line);
+  background: var(--bx-surface);
+}
+
+.bottom-bar .bx-button {
+  --bx-button-bg: var(--bx-surface-2);
+  --bx-button-shadow: none;
+
+  height: 44px;
+}
+
+@media (width < 960px) {
+  .viewer-columns {
+    grid-template-columns: 216px minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+
+/* Only the kit's touch height, which these don't get from it. */
+@media (pointer: coarse) {
+  .switch-option {
+    height: 40px;
+  }
+}
+
+@media (width < 640px) {
+  .viewer-columns {
+    display: block;
+    /* The bar's height. */
+    padding-bottom: calc(62px + max(8px, env(safe-area-inset-bottom)));
+  }
+
+  .file-list {
+    gap: 8px;
+  }
+
+  .summary {
+    margin: 0 6px 10px 14px;
+  }
+
+  .summary-branches {
+    display: none;
+  }
+
+  .summary-link {
+    justify-content: center;
+    min-width: 40px;
+  }
+
+  /* What it leads to is still said. */
+  .summary-link span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .viewer-news {
+    margin-left: 14px;
+  }
+}
