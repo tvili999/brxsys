@@ -15,6 +15,8 @@ export type Draft = {
   was?: string
   /** Set while it isn't known whether it arrived. */
   sent: Sent | null
+  /** The texts that were sent and not found before the user went on writing. They can still arrive. */
+  tried?: (Sent & { body: string })[]
 }
 
 export type Sent = {
@@ -26,12 +28,16 @@ export type Sent = {
 /** The part of the browser's storage that's needed. */
 export type Kept = Pick<Storage, 'length' | 'key' | 'getItem' | 'setItem' | 'removeItem'>
 
+function readSent(data: unknown): Sent {
+  const { at, before } = fields(data)
+  return { at: Number(at) || 0, before: Array.isArray(before) ? before.map(String) : [] }
+}
+
 function readDraft(id: string, json: string): Draft | null {
   try {
     const from = fields(JSON.parse(json))
     const kind = oneOf(from.kind, ['start', 'reply', 'edit'])
     if (!kind) return null
-    const sent = from.sent ? fields(from.sent) : null
     return {
       id,
       kind,
@@ -40,7 +46,8 @@ function readDraft(id: string, json: string): Draft | null {
       comment: from.comment ? text(from, 'comment') : null,
       body: text(from, 'body'),
       ...(typeof from.was === 'string' && { was: from.was }),
-      sent: sent && { at: Number(sent.at) || 0, before: Array.isArray(sent.before) ? sent.before.map(String) : [] },
+      sent: from.sent ? readSent(from.sent) : null,
+      ...(Array.isArray(from.tried) && { tried: from.tried.map((it) => ({ ...readSent(it), body: text(fields(it), 'body') })) }),
     }
   } catch {
     return null

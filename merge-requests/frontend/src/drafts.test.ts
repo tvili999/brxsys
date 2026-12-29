@@ -30,7 +30,7 @@ describe('Drafts', () => {
   it('are there again on the next page, but only for the same merge request', () => {
     const kept = storage()
     const drafts = new Drafts(kept, 'draft:1:')
-    const all = [draft(), draft({ id: 'd2', kind: 'reply', place: null, discussion: '7', sent: { at: 5, before: ['3'] } })]
+    const all = [draft(), draft({ id: 'd2', kind: 'reply', place: null, discussion: '7', sent: { at: 5, before: ['3'] }, tried: [{ at: 4, before: [], body: 'Old' }] })]
     all.forEach((it) => drafts.put(it))
     expect(new Drafts(kept, 'draft:1:').list()).toEqual(all)
     expect(new Drafts(kept, 'draft:2:').list()).toEqual([])

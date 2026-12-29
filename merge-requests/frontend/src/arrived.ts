@@ -32,9 +32,16 @@ function candidates(draft: Draft, discussions: Discussion[]): Comment[] {
  * drafts became: two with the same text are two comments.
  */
 export function findArrived(draft: Draft, discussions: Discussion[], taken: ReadonlySet<string>): Comment | null {
-  const before = draft.kind === 'edit' ? [] : (draft.sent?.before ?? [])
-  const found = candidates(draft, discussions).find(
-    ({ id, mine, body }) => mine && sameText(body, draft.body) && !before.includes(id) && !taken.has(id),
-  )
+  const known = (id: string) => draft.kind !== 'edit' && (taken.has(id) || !!draft.sent?.before.includes(id))
+  const found = candidates(draft, discussions).find(({ id, mine, body }) => mine && sameText(body, draft.body) && !known(id))
   return found ?? null
+}
+
+/** The comment that an earlier text of the draft became after all, and the discussion it's in. */
+export function findTried(draft: Draft, discussions: Discussion[], taken: ReadonlySet<string>) {
+  for (const { body, ...sent } of draft.tried ?? []) {
+    const comment = findArrived({ ...draft, body, sent }, discussions, taken)
+    if (comment) return { comment, discussion: discussions.find(({ comments }) => comments.includes(comment))!.id }
+  }
+  return null
 }

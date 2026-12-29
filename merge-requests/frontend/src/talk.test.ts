@@ -4,6 +4,8 @@ import { Drafts, type Draft } from './drafts'
 import { statusOf, Talk, type Clock } from './talk'
 
 const place = (line: number): Place => ({ version: '1', old_path: 'a', new_path: 'a', lines: { start: { side: 'new', line }, end: { side: 'new', line } } })
+/** Until what can go on has done so. */
+const settle = () => new Promise((done) => setTimeout(done, 5))
 const lost = () => Promise.reject(new TypeError('Failed to fetch'))
 const refused = (error: string, status = 403) => async () => Response.json({ error }, { status })
 type Behaviour = (done: () => unknown) => Promise<Response>
@@ -19,6 +21,8 @@ function provider() {
     waited: [] as number[],
     /** Happens while the viewer waits. */
     meanwhile: () => {},
+    seen: () => Promise.resolve(),
+    asked: 0,
   }
   let last = 0
   const add = (body: string, where: Place | null, mine = true) => {
@@ -43,6 +47,7 @@ function provider() {
       providers: async () => [],
       async ask(_, path, __, asked) {
         if (!asked) {
+          world.asked++
           if (!world.reads) return refused('Too often.', 429)()
           return Response.json({ me: 'Anna', may: { comment: true, resolve: true }, base: 'https://git.example.com', discussions: world.all })
         }
@@ -63,6 +68,7 @@ function provider() {
       now += ms
       world.meanwhile()
     },
+    seen: () => world.seen(),
   }
   return { world, add, at, clock }
 }
@@ -169,6 +175,25 @@ describe('sending', () => {
     expect(talk.snapshot().list!.discussions[0].comments.map(({ body }) => body)).toEqual(['Question', '+1', '+1'])
   })
 
+  it('gives the new text to a comment that arrived after all', async () => {
+    const { world, talk, write, drafts, add, bodies } = await open()
+    world.next = [lost, lost]
+    const [id, same] = [write(), write({ place: place(9) })]
+    for (const it of [id, same]) {
+      await talk.send(it)
+      talk.reopen(it)
+    }
+    add('Why?', place(3))
+    add('Why?', place(9))
+    // Known already when they're sent.
+    await talk.refresh()
+    drafts.put({ ...drafts.get(id)!, body: 'Why not?' })
+    await talk.send(id)
+    await talk.send(same)
+    expect([bodies(), drafts.list()]).toEqual([['Why not?', 'Why?'], []])
+    expect(world.writes).toBe(3)
+  })
+
   it('doesn’t take an answer for looking when a newer asking failed', async () => {
     const { world, talk, write, add, drafts, at } = await open()
     world.next = [lost]
@@ -183,6 +208,7 @@ describe('sending', () => {
       return ask(...asked)
     }
     const sent = talk.send(id)
+    await settle()
     world.reads = false
     await talk.refresh()
     world.reads = true
@@ -206,15 +232,79 @@ describe('sending', () => {
   })
 })
 
+describe('looking', () => {
+  it('waits until the page is in sight', async () => {
+    const { world, talk, write, status } = await open()
+    let show = () => {}
+    world.next = [lost]
+    world.seen = () => new Promise((done) => (show = done))
+    const id = write()
+    const sent = talk.send(id)
+    await settle()
+    expect([world.asked, status(id)]).toEqual([1, 'looking'])
+    world.seen = () => Promise.resolve()
+    show()
+    await sent
+    expect([world.asked, status(id)]).toEqual([4, 'missing'])
+  })
+
+  it('ends with the page, and the next one goes on', async () => {
+    const { world, talk, write, status, add, drafts } = await open()
+    world.next = [lost]
+    world.meanwhile = () => talk.stop()
+    const id = write()
+    await talk.send(id)
+    // Also what's looked for again and again.
+    await talk.refresh()
+    await settle()
+    expect([world.asked, status(id)]).toEqual([3, 'looking'])
+    world.meanwhile = () => {}
+    add('Why?', place(3))
+    talk.start()
+    await settle()
+    expect([world.writes, drafts.list()]).toEqual([1, []])
+  })
+})
+
 describe('other changes', () => {
   it('edits and answers', async () => {
-    const { talk, add, write, bodies, world } = await open()
+    const { talk, add, write, bodies, world, drafts } = await open()
     const { id: discussion, comments } = add('Tpyo', null)
     await talk.refresh()
     world.next = [(done) => (done(), lost())]
     await talk.send(write({ kind: 'edit', discussion, comment: comments[0].id, body: 'Typo' }))
     await talk.send(write({ kind: 'reply', discussion, body: 'Yes' }))
     expect(bodies()).toEqual(['Typo|Yes'])
+    // Once more, also when that isn't answered.
+    world.next = [(done) => (done(), lost())]
+    await talk.send(write({ kind: 'edit', discussion, comment: comments[0].id, body: 'Typos' }))
+    expect([bodies(), drafts.list()]).toEqual([['Yes|Typos'], []])
+  })
+
+  it('resolve at once, and go back with the reason when that fails', async () => {
+    const { talk, add, world } = await open()
+    add('Why?', null)
+    await talk.refresh()
+    const first = () => talk.snapshot().list!.discussions[0]
+    world.next = [refused('No.')]
+    const resolving = talk.resolve(first(), true)
+    expect(first().resolved).toBe(true)
+    await resolving
+    expect([first().resolved, talk.snapshot().problems.get('t1')?.said]).toEqual([false, 'No.'])
+    world.next = [(done) => (done(), lost())]
+    await talk.resolve(first(), true)
+    expect([first().resolved, talk.snapshot().problems.size]).toEqual([true, 0])
+  })
+
+  it('delete a comment, and the discussion with its last one', async () => {
+    const { talk, add, bodies, world } = await open()
+    const added = add('Why?', null)
+    await talk.refresh()
+    world.next = [lost]
+    await talk.erase(added, added.comments[0])
+    expect([bodies(), talk.snapshot().problems.size]).toEqual([['Why?'], 1])
+    await talk.erase(added, added.comments[0])
+    expect(bodies()).toEqual([])
   })
 
   it('aren’t undone by an answer from before them', async () => {

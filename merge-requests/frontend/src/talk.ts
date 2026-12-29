@@ -1,4 +1,4 @@
-import { findArrived, sameBefore } from './arrived'
+import { findArrived, findTried, sameBefore, sameText } from './arrived'
 import { ask, readComment, readDiscussion, readDiscussions, type Answered, type At, type Comment, type Discussion, type Discussions, type Failed } from './discussions'
 import type { Draft, Drafts } from './drafts'
 
@@ -19,10 +19,23 @@ export type TalkState = {
   /** Why the last asking failed. */
   problem: Failed | null
   sending: ReadonlyMap<string, Status>
+  /** What went wrong with resolving or deleting, by the discussion. */
+  problems: ReadonlyMap<string, { said: string; connect: string | null }>
 }
 
-export type Clock = { now: () => number; wait: (ms: number) => Promise<void> }
-const clock: Clock = { now: () => Date.now(), wait: (ms) => new Promise((done) => setTimeout(done, ms)) }
+export type Clock = {
+  now: () => number
+  wait: (ms: number) => Promise<void>
+  /** Waits until the page is in sight. */
+  seen: () => Promise<void>
+}
+const clock: Clock = {
+  now: () => Date.now(),
+  wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+  async seen() {
+    while (document.hidden) await new Promise((done) => document.addEventListener('visibilitychange', done, { once: true }))
+  },
+}
 
 /** When to look for a comment that wasn't answered: at once, and as it can arrive late, again. */
 const LOOK_AFTER_MS = [0, 3000, 8000]
@@ -32,8 +45,11 @@ const LOOK_AGAIN_MS = 5000
 
 /** The discussions of an opened merge request, and everything that's sent to them. */
 export class Talk {
-  private state: TalkState = { list: null, problem: null, sending: new Map() }
+  private state: TalkState = { list: null, problem: null, sending: new Map(), problems: new Map() }
+  /** As answered, without what's only shown already. */
   private list: Discussions | null = null
+  private readonly resolving = new Map<string, boolean>()
+  private readonly erasing = new Set<string>()
   /** Comments that drafts became. */
   private readonly taken = new Set<string>()
   /** Drafts that this page didn't send itself. */
@@ -94,12 +110,22 @@ export class Talk {
 
   /** Sends a draft, once. One that may have arrived already is looked for first. */
   async send(id: string) {
-    const draft = this.drafts.get(id)
+    let draft = this.drafts.get(id)
     if (!draft?.body.trim() || !this.list) return
     const status = statusOf(this.state, draft)
     if (status?.kind === 'sending' || status?.kind === 'looking') return
-    if (draft.sent && !(await this.look(id, [0]))) return
     const before = draft.sent?.before ?? sameBefore(draft, this.list.discussions)
+    if (draft.sent || draft.tried) {
+      this.drafts.put({ ...draft, sent: draft.sent ?? { at: this.clock.now(), before } })
+      if (!(await this.look(id, [0]))) return
+      const late = findTried(draft, this.list.discussions, this.taken)
+      if (late) {
+        this.taken.add(late.comment.id)
+        if (sameText(late.comment.body, draft.body)) return this.done(id)
+        // The comment is there with the earlier text, so it gets the new one.
+        draft = { ...draft, kind: 'edit', discussion: late.discussion, comment: late.comment.id, tried: undefined }
+      }
+    }
     this.fromElsewhere.delete(id)
     this.drafts.put({ ...draft, sent: { at: this.clock.now(), before } })
     this.mark(id, { kind: 'sending' })
@@ -120,8 +146,41 @@ export class Talk {
   /** The user goes on writing a draft that was sent, but isn't there. */
   reopen(id: string) {
     const draft = this.drafts.get(id)
-    if (draft?.sent) this.drafts.put({ ...draft, sent: null })
+    if (draft?.sent) {
+      const { sent, body, tried = [] } = draft
+      // Another new text for a comment does no harm.
+      this.drafts.put({ ...draft, sent: null, ...(draft.kind !== 'edit' && { tried: [...tried, { ...sent, body }] }) })
+    }
     this.mark(id, null)
+  }
+
+  /** Says whether that worked. */
+  async resolve(discussion: Discussion, resolved: boolean): Promise<boolean> {
+    const { id } = discussion
+    if (this.resolving.has(id)) return true
+    this.resolving.set(id, resolved)
+    this.show({ problems: without(this.state.problems, id) })
+    const answer = await ask(this.at, path(id), readDiscussion, { method: 'PUT', body: { resolved } })
+    this.changes++
+    if (answer.ok) this.replace(id, () => answer.value)
+    else if (answer.unsure) await this.refresh()
+    this.resolving.delete(id)
+    this.settled(id, answer, () => this.find(id)?.resolved === resolved)
+    return !this.state.problems.has(id)
+  }
+
+  async erase(discussion: Discussion, comment: Comment) {
+    const { id } = discussion
+    if (this.erasing.has(comment.id)) return
+    this.erasing.add(comment.id)
+    this.show({ problems: without(this.state.problems, id) })
+    const answer = await ask(this.at, path(id, comment.id), () => null, { method: 'DELETE' })
+    this.changes++
+    const left = (found: Discussion) => found.comments.filter((it) => it.id !== comment.id)
+    if (answer.ok) this.replace(id, (found) => ({ ...found, comments: left(found) }))
+    else if (answer.unsure) await this.refresh()
+    this.erasing.delete(comment.id)
+    this.settled(id, answer, () => !this.find(id)?.comments.some((it) => it.id === comment.id))
   }
 
   private post(draft: Draft): Promise<Answered<Discussion | Comment>> {
@@ -156,6 +215,12 @@ export class Talk {
     let looked = false
     for (const ms of after) {
       if (ms) await this.clock.wait(ms)
+      await this.clock.seen()
+      if (this.stopped) {
+        // Whoever shows the discussions next looks for it.
+        this.mark(id, null)
+        return false
+      }
       looked = await this.refresh()
       if (!this.drafts.get(id)) return false
     }
@@ -191,6 +256,7 @@ export class Talk {
     if (this.lookingAgain) return
     this.lookingAgain = true
     await this.clock.wait(LOOK_AGAIN_MS)
+    await this.clock.seen()
     this.lookingAgain = false
     if (!this.stopped) await this.refresh()
   }
@@ -207,6 +273,12 @@ export class Talk {
     this.show({ sending })
   }
 
+  private settled(id: string, answer: Answered<unknown>, done: () => boolean) {
+    if (answer.ok || (answer.unsure && done())) return this.show({})
+    const { said, connect } = answer
+    this.show({ problems: without(this.state.problems, id).set(id, { said, connect }) })
+  }
+
   private find(id: string) {
     return this.list?.discussions.find((it) => it.id === id)
   }
@@ -214,20 +286,30 @@ export class Talk {
   private replace(id: string, change: (found: Discussion) => Discussion) {
     if (!this.list) return
     const discussions = this.list.discussions.map((it) => (it.id === id ? change(it) : it))
-    this.list = { ...this.list, discussions }
+    this.list = { ...this.list, discussions: discussions.filter(({ comments }) => comments.length > 0) }
   }
 
   private show(more: Partial<TalkState>) {
-    this.state = { ...this.state, ...more, list: this.list }
+    this.state = { ...this.state, ...more, list: this.list && { ...this.list, discussions: this.list.discussions.flatMap(this.ahead) } }
     this.listeners.forEach((listener) => listener())
   }
+
+  /** The discussion as it will be once what's on its way is done. */
+  private readonly ahead = (discussion: Discussion): Discussion[] => {
+    const resolved = this.resolving.get(discussion.id) ?? discussion.resolved
+    const comments = discussion.comments.filter(({ id }) => !this.erasing.has(id))
+    if (resolved === discussion.resolved && comments.length === discussion.comments.length) return [discussion]
+    return comments.length > 0 ? [{ ...discussion, resolved, comments }] : []
+  }
 }
+
+const LOOKING: Status = { kind: 'looking' }
 
 /** How it stands with the draft. Null while it's being written. */
 export function statusOf({ sending }: TalkState, draft: Draft): Status | null {
   const status = sending.get(draft.id) ?? null
   // Without one of its own, another tab is sending it, or an earlier page did.
-  if (draft.sent) return status ?? { kind: 'looking' }
+  if (draft.sent) return status ?? LOOKING
   return status?.kind === 'refused' ? status : null
 }
 
