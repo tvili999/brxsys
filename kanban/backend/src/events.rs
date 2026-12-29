@@ -3,8 +3,11 @@
 //! Every change goes through a [`Change`]: its writes and its events are one transaction, and the
 //! events are broadcast only once it's committed, so watchers never see a change that didn't
 //! happen.
+//!
+//! Changes are made one at a time, in the order they came. Nothing slow, such as a call to another
+//! package, belongs inside one: it would hold up all the others.
 
-use std::{convert::Infallible, time::Duration};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -16,7 +19,10 @@ use futures_util::{Stream, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, Sqlite, SqliteConnection, Transaction};
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::{
+    Mutex, OwnedMutexGuard,
+    broadcast::{self, error::RecvError},
+};
 
 use crate::{
     AppState,
@@ -68,24 +74,30 @@ impl From<EventRow> for Event {
     }
 }
 
-/// The channel events go out on once committed.
+/// The channel events go out on once committed, and the turn changes wait for.
 #[derive(Clone)]
-pub struct Events(broadcast::Sender<Event>);
+pub struct Events {
+    sender: broadcast::Sender<Event>,
+    turn: Arc<Mutex<()>>,
+}
 
 impl Events {
     pub fn new() -> Self {
-        Self(broadcast::channel(512).0)
+        Self {
+            sender: broadcast::channel(512).0,
+            turn: Arc::default(),
+        }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
-        self.0.subscribe()
+        self.sender.subscribe()
     }
 
     fn publish(&self, events: Vec<Event>) {
         for event in events {
             tracing::debug!(id = event.id, kind = event.kind, "event");
             // No receivers is fine: nobody's watching.
-            let _ = self.0.send(event);
+            let _ = self.sender.send(event);
         }
     }
 }
@@ -108,16 +120,26 @@ pub struct Change {
     pub actor: String,
     actor_id: Option<i64>,
     via: Option<Via>,
+    /// Held until the change is committed or dropped.
+    _turn: OwnedMutexGuard<()>,
 }
 
 impl Change {
+    /// Waits for the changes before it, then starts one.
     pub async fn begin(state: &AppState, user: &User) -> Result<Self, ApiError> {
+        // Waiting here and not in SQLite keeps the pool's connections free for reads.
+        let turn = state.events.turn.clone().lock_owned().await;
         Ok(Self {
-            tx: state.db.begin().await?,
+            // Takes the write lock before anything is read. A transaction that has read already
+            // doesn't get to wait for it: SQLite fails its first write at once when another
+            // connection is writing, or has written since (e.g. the automations, which also write
+            // outside of changes).
+            tx: state.db.begin_with("BEGIN IMMEDIATE").await?,
             events: Vec::new(),
             actor: user.name.clone(),
             actor_id: user.id,
             via: user.via.clone(),
+            _turn: turn,
         })
     }
 

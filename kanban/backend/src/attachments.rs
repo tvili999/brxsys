@@ -260,9 +260,7 @@ async fn store(
         size,
     } = upload;
     let mut change = Change::begin(&state, &user).await?;
-    // The write first, only if the task is still there: a transaction that reads first can't take
-    // the write lock while another upload holds it (SQLite gives up at once instead of waiting
-    // out the busy timeout), so parallel uploads would fail with "database is locked".
+    // Only if the task is still there.
     let attachment: Attachment = sqlx::query_as(
         "INSERT INTO attachments (task_id, filename, content_type, size, uploaded_by)
          SELECT id, ?, ?, ?, ? FROM tasks WHERE id = ? RETURNING *",
