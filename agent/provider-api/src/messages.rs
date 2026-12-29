@@ -26,6 +26,20 @@ pub struct MessagesRequest {
     /// request left off, but must answer the same without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The `session` of the conversation this new one starts from (since 1.3): `messages` begins
+    /// with that conversation, or an earlier state of it, and goes on differently. A provider may
+    /// use it to reuse what the model has read there, but must answer the same without it, never
+    /// changes the original, and doesn't wait for it: both may run at the same time.
+    ///
+    /// - It counts only until this `session` has its first answer. From then on the branch is a
+    ///   conversation of its own.
+    /// - The model, the system prompt and the tools must be the original's for its prompt cache to
+    ///   be reused. The effort may differ.
+    /// - `messages` is a conversation like any other, so when the original is in the middle of tool
+    ///   calls, either it ends before them, or the message after them has a `tool_result` for each
+    ///   (e.g. saying that the call is still running).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_of: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,6 +289,8 @@ mod tests {
         assert_eq!(request.messages[0].content.len(), 3);
         assert_eq!(request.messages[0].text(), "a\n\nb");
         assert!(request.tools.is_empty() && request.session.is_none());
+        assert_eq!(request.branch_of, None);
+        assert!(serde_json::to_value(&request).unwrap().get("branch_of").is_none());
 
         let event = Event::Stop {
             reason: StopReason::EndTurn,

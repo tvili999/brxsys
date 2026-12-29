@@ -309,6 +309,7 @@ impl Run {
             tools: Vec::new(),
             // A one-off: nothing for the provider to continue.
             session: None,
+            branch_of: None,
         };
         let summary = tokio::select! {
             summary = summarize(&context.providers, &request.provider, &body) => summary,

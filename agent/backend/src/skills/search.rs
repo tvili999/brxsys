@@ -99,6 +99,7 @@ async fn search(
         tools: vec![view_tool()],
         // Lets the provider go on from one round to the next.
         session: Some(format!("agent-skill-search-{}", caller.session)),
+        branch_of: None,
     };
 
     for _ in 0..MAX_ROUNDS {

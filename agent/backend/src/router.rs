@@ -728,6 +728,7 @@ mod tests {
             messages: vec![],
             tools: vec![],
             session: None,
+            branch_of: None,
         };
         let providers = &agent.state.providers;
         let (served, answer) = providers.answer(ROUTES, &request, None).await.unwrap();

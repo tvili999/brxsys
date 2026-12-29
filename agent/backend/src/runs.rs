@@ -888,6 +888,7 @@ impl Run {
                 tools: toolset.definitions(),
                 // Lets the provider continue its own session for this one.
                 session: Some(format!("agent-session-{session}")),
+                branch_of: None,
             };
             let tier = match &routing {
                 Some(routing) => Some(routing.tier(&context.db, round == 0).await),

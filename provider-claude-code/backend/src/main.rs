@@ -5,6 +5,8 @@ mod messages;
 mod models;
 mod spa;
 mod system;
+#[cfg(test)]
+mod tests;
 
 use std::{env, net::SocketAddr, path::PathBuf, sync::Arc};
 
