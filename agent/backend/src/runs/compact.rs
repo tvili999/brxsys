@@ -263,7 +263,8 @@ pub fn has_news(messages: &[Message]) -> bool {
         .any(|message| !is_compaction(message))
 }
 
-fn is_compaction(message: &Message) -> bool {
+/// Whether it holds the summary of a compaction.
+pub fn is_compaction(message: &Message) -> bool {
     message.content.as_array().is_some_and(|blocks| {
         blocks
             .iter()

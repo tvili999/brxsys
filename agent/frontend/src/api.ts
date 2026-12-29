@@ -283,7 +283,53 @@ export type Settings = {
    * last). Kept while no provider offers it, and skipped meanwhile. Its effort is null for the
    * model's default. */
   default_model: ModelChoice | null
+  /** The model of the voice panel, for everyone; null for the small model of the session's provider,
+   * at its lowest effort. */
+  voice_model: ModelChoice | null
 }
+
+/** What a call of the voice model is for: answering the user, or rewriting the draft. */
+export type VoicePurpose = 'reply' | 'draft'
+
+/** Something that happened in a session's voice conversation (see `voice.rs`), with its place in the
+ * order and its time. */
+export type VoiceEvent = { id: number; at: string } & (
+  | { kind: 'heard'; key: string; text: string; language: string }
+  | { kind: 'turn_ended' }
+  /** `through` is the last phrase it reads, by its event. */
+  | {
+      kind: 'call_started'
+      purpose: VoicePurpose
+      through: number
+      provider: string | null
+      model: string | null
+      effort: Effort | null
+    }
+  | { kind: 'first_text'; call: number; purpose: VoicePurpose }
+  | {
+      kind: 'call_finished'
+      call: number
+      purpose: VoicePurpose
+      text: string
+      served_by: ServedBy
+      usage: Usage | null
+    }
+  | { kind: 'call_cancelled'; call: number; purpose: VoicePurpose; text: string }
+  | { kind: 'call_failed'; call: number; purpose: VoicePurpose; text: string; error: string }
+  /** The draft, as the user or a send left it, and the last phrase that's in it. */
+  | { kind: 'edited'; text: string; through: number }
+  | { kind: 'sent'; text: string; through: number }
+)
+
+/** What the stream of a voice conversation sends: its events, and between them the text the calls
+ * write (`whole`: all of it so far). `ready` comes once everything stored did. */
+export type VoiceStreamEvent =
+  | ({ type: 'event' } & VoiceEvent)
+  | { type: 'text'; call: number; text: string; whole: boolean }
+  | { type: 'ready' }
+
+/** What the user chose in the voice panel, on all their devices. */
+export type VoicePreferences = { language: 'hu' | 'en' | null; audio_notice_seen: boolean }
 
 /** A sound of the user's own: its id (another once it's replaced) and its file's name. */
 export type CustomSound = { id: number; name: string }
@@ -350,9 +396,9 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown })
   return (response.status === 204 ? undefined : await response.json()) as T
 }
 
-/** A run's server-sent events, as they come. Ends after `done`; throws `ConnectionLost` when the
- * stream breaks off before it, or nothing (not even a keep-alive) comes for `SILENCE_MS`. */
-async function* runEvents(response: Response, onActivity?: () => void): AsyncGenerator<RunEvent> {
+/** Server-sent events, as they come. It doesn't end by itself: it throws `ConnectionLost` when the
+ * stream breaks off, or nothing (not even a keep-alive) comes for `SILENCE_MS`. */
+async function* serverEvents<T extends { type: string }>(response: Response, onActivity?: () => void): AsyncGenerator<T> {
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''
   let silent = false
@@ -385,9 +431,7 @@ async function* runEvents(response: Response, onActivity?: () => void): AsyncGen
           else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
         }
         if (!type || data.length === 0) continue
-        const event = { type, ...JSON.parse(data.join('\n')) } as RunEvent
-        yield event
-        if (event.type === 'done') return
+        yield { type, ...JSON.parse(data.join('\n')) } as T
       }
     }
   } finally {
@@ -396,6 +440,25 @@ async function* runEvents(response: Response, onActivity?: () => void): AsyncGen
     void reader.cancel().catch(() => {})
   }
   throw new ConnectionLost(silent ? 'the connection went silent' : 'the connection broke off')
+}
+
+/** A run's events. Ends after `done`; throws `ConnectionLost` when the stream breaks off before it. */
+async function* runEvents(response: Response, onActivity?: () => void): AsyncGenerator<RunEvent> {
+  for await (const event of serverEvents<RunEvent>(response, onActivity)) {
+    yield event
+    if (event.type === 'done') return
+  }
+}
+
+/** Sends JSON that's to arrive even if the page goes away meanwhile, when it's small enough. */
+function sendKept(path: string, method: string, json: unknown) {
+  const body = JSON.stringify(json)
+  return request<void>(path, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body,
+    keepalive: new Blob([body]).size <= KEEPALIVE_MAX_BYTES,
+  })
 }
 
 export const api = {
@@ -509,14 +572,34 @@ export const api = {
     request<{ text: string }>(sessionId === null ? 'draft' : `sessions/${sessionId}/draft`),
   /** Saves with `keepalive` when the text is small enough, so it still goes out while the page
    * unloads (the browser lets such requests carry at most 64 KiB, all of them together). */
-  saveDraft: (sessionId: number | null, text: string) => {
-    const body = JSON.stringify({ text })
-    return request<void>(sessionId === null ? 'draft' : `sessions/${sessionId}/draft`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body,
-      keepalive: new Blob([body]).size <= KEEPALIVE_MAX_BYTES,
-    })
+  saveDraft: (sessionId: number | null, text: string) =>
+    sendKept(sessionId === null ? 'draft' : `sessions/${sessionId}/draft`, 'PUT', { text }),
+
+  /** The voice conversation beside a session. */
+  voice: {
+    /** Its events after the one given, or from where the draft written now starts, then as they
+     * happen. */
+    events: async (sessionId: number, after: number | undefined, { signal, onActivity }: StreamOptions = {}) =>
+      serverEvents<VoiceStreamEvent>(
+        await call(`sessions/${sessionId}/voice/events${after === undefined ? '' : `?after=${after}`}`, { signal }),
+        onActivity,
+      ),
+    /** A phrase the user said; sent again with the same key, it's kept once. */
+    heard: (sessionId: number, phrase: { key: string; text: string; language: string }) =>
+      sendKept(`sessions/${sessionId}/voice/heard`, 'POST', phrase),
+    /** The user goes on speaking: cancels the calls that run. */
+    cancel: (sessionId: number) => request<void>(`sessions/${sessionId}/voice/cancel`, { method: 'POST' }),
+    /** The user's turn is over: starts the calls there's something to do for. */
+    turn: (sessionId: number) => request<void>(`sessions/${sessionId}/voice/turn`, { method: 'POST' }),
+    /** The draft as the user edited it; `base` is the event that set the one they edited. */
+    saveDraft: (sessionId: number, text: string, base: number | null) =>
+      sendKept(`sessions/${sessionId}/voice/draft`, 'PUT', { text, base }),
+    /** Sends the draft as the user's message, as `enqueue` does. */
+    send: (sessionId: number, model: ModelChoice) =>
+      request<{ item: Queued; sent: boolean }>(`sessions/${sessionId}/voice/send`, { method: 'POST', json: model }),
+    preferences: () => request<VoicePreferences>('voice/preferences'),
+    prefer: (changes: { language?: 'hu' | 'en'; audio_notice_seen?: boolean }) =>
+      request<VoicePreferences>('voice/preferences', { method: 'PATCH', json: changes }),
   },
 
   /** The sounds the user chose; each change gives them as they are after it. */

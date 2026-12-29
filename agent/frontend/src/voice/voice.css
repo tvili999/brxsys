@@ -1,0 +1,268 @@
+/* The voice panel: the subagents' panel (see chat.css) with the draft and the reply at the top, and
+   what's heard at the bottom. */
+.voice-panel {
+  flex-basis: clamp(340px, 38%, 440px);
+}
+
+.voice-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--bx-text-h3);
+}
+
+.voice-languages {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border-radius: var(--bx-radius-pill);
+  background: var(--bx-surface-2);
+}
+
+.voice-language {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 28px;
+  border-radius: var(--bx-radius-pill);
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-tiny);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.voice-language input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.voice-language:has(:checked) {
+  background: var(--bx-surface);
+  color: var(--bx-accent-text);
+  box-shadow: var(--bx-shadow);
+}
+
+.voice-language:has(:focus-visible) {
+  outline: 2px solid var(--bx-accent);
+}
+
+.voice-body {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 2px 12px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.voice-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  margin: 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+}
+
+.voice-hint {
+  color: var(--bx-text-3);
+  font-size: var(--bx-text-tiny);
+  font-weight: 400;
+}
+
+.voice-draft {
+  display: block;
+  width: 100%;
+  max-height: 45dvh;
+  margin: 4px 0 16px;
+  padding: 13px 15px;
+  border: 1px solid var(--bx-line);
+  border-radius: 14px;
+  outline: 0;
+  background: transparent;
+  color: var(--bx-text);
+  font: inherit;
+  font-size: var(--bx-text-lead);
+  line-height: 23px;
+  resize: none;
+}
+
+.voice-draft::placeholder {
+  color: var(--bx-text-3);
+  opacity: 1;
+}
+
+.voice-draft:focus {
+  border-color: var(--bx-accent);
+}
+
+.voice-draft--writing {
+  color: var(--bx-text-2);
+}
+
+.voice-reply {
+  font-size: var(--bx-text-lead);
+  line-height: 23px;
+}
+
+.voice-reply p {
+  margin: 0 0 10px;
+  white-space: pre-line;
+}
+
+.voice-reply ul {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.voice-reply li {
+  position: relative;
+  padding-inline-start: 17px;
+}
+
+.voice-reply li::before {
+  position: absolute;
+  top: 8px;
+  inset-inline-start: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bx-accent);
+  content: '';
+}
+
+.voice-banner {
+  margin: 8px 0;
+}
+
+.voice-footer {
+  flex: none;
+  padding-top: 8px;
+}
+
+.voice-heard {
+  max-height: min(132px, 20dvh);
+  margin: 2px 0 12px;
+  overflow-y: auto;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.voice-heard p {
+  margin: 0;
+}
+
+.voice-interim {
+  color: var(--bx-text-3);
+}
+
+.voice-note {
+  margin: 0 0 10px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.voice-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.voice-listening {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  height: 46px;
+  padding: 0 16px 0 14px;
+  border: 0;
+  border-radius: var(--bx-radius-pill);
+  background: var(--bx-surface-2);
+  color: var(--bx-text-2);
+  font: inherit;
+  font-weight: 600;
+}
+
+.voice-listening .lucide {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+
+.voice-listening--on {
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+}
+
+.voice-listening--stopped {
+  cursor: pointer;
+}
+
+.voice-wave {
+  display: none;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  height: 18px;
+  overflow: hidden;
+}
+
+.voice-listening--on .voice-wave {
+  display: flex;
+}
+
+.voice-wave i {
+  flex: none;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--bx-accent);
+  animation: voice-wave 900ms ease-in-out infinite alternate;
+}
+
+@keyframes voice-wave {
+  from {
+    transform: scaleY(0.4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-wave i {
+    animation: none;
+  }
+}
+
+.voice-send {
+  height: 46px;
+  border-radius: var(--bx-radius-pill);
+}
+
+/* A phone on its side: the draft gets the room, and what's heard its last line. */
+@media (height < 420px) {
+  .voice-heard {
+    max-height: 22px;
+    margin-bottom: 8px;
+  }
+}
+
+/* iOS zooms in on a focused field under 16px. */
+@media (width < 640px), (pointer: coarse) {
+  .voice-draft {
+    font-size: 16px;
+  }
+
+  .voice-language {
+    min-width: 44px;
+    height: 36px;
+  }
+}

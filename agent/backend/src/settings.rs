@@ -1,7 +1,8 @@
 //! The agent's own settings, the same for every user: the subagent limits (see `agents.rs`), how
-//! long temporary sessions are kept (see `sessions::remove_expired`) and the model new sessions
-//! start with (see `automations::choose_model` and the chat page). Any signed-in user may read and
-//! change them, as the system tells packages who the user is but not whether they're an admin.
+//! long temporary sessions are kept (see `sessions::remove_expired`), the model new sessions start
+//! with (see `automations::choose_model` and the chat page) and the voice panel's (see `voice.rs`).
+//! Any signed-in user may read and change them, as the system tells packages who the user is but not
+//! whether they're an admin.
 
 use axum::{Json, Router, extract::State, routing::get};
 use brxsys_provider_api::Effort;
@@ -18,8 +19,9 @@ const FIELDS: [(&str, i64, i64); 3] = [
     ("temporary_session_days", 1, 90),
 ];
 
-/// The setting that isn't a limit: the default model, an object or null.
+/// The settings that aren't limits: models, each an object or null.
 const DEFAULT_MODEL: &str = "default_model";
+const VOICE_MODEL: &str = "voice_model";
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -33,6 +35,9 @@ pub struct Settings {
     /// they start with the model their user used last. Kept while its provider doesn't offer it,
     /// and skipped meanwhile. Its effort is null for the model's default.
     pub default_model: Option<ModelChoice>,
+    /// The model of the voice panel, for everyone; null for the small model of the session's
+    /// provider, at its lowest effort. Its effort is null for the model's default.
+    pub voice_model: Option<ModelChoice>,
 }
 
 #[derive(FromRow)]
@@ -43,12 +48,15 @@ struct Row {
     default_provider: Option<String>,
     default_model: Option<String>,
     default_effort: Option<String>,
+    voice_provider: Option<String>,
+    voice_model: Option<String>,
+    voice_effort: Option<String>,
 }
 
-/// A default model as `PATCH /settings` takes it.
+/// A model as `PATCH /settings` takes it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DefaultModel {
+struct WantedModel {
     provider: String,
     model: String,
     #[serde(default)]
@@ -63,24 +71,25 @@ pub fn router() -> Router<AppState> {
 pub async fn load(db: &SqlitePool) -> Result<Settings, ApiError> {
     let row: Row = sqlx::query_as(
         "SELECT max_subagents_per_session, max_subagents, temporary_session_days,
-                default_provider, default_model, default_effort
+                default_provider, default_model, default_effort,
+                voice_provider, voice_model, voice_effort
          FROM settings WHERE id = 1",
     )
     .fetch_one(db)
     .await?;
-    let default_model = match (row.default_provider, row.default_model) {
-        (Some(provider), Some(model)) => Some(ModelChoice {
-            provider: Some(provider),
-            model: Some(model),
-            effort: row.default_effort,
-        }),
-        _ => None,
+    let choice = |provider: Option<String>, model: Option<String>, effort| {
+        (provider.is_some() && model.is_some()).then_some(ModelChoice {
+            provider,
+            model,
+            effort,
+        })
     };
     Ok(Settings {
         max_subagents_per_session: row.max_subagents_per_session,
         max_subagents: row.max_subagents,
         temporary_session_days: row.temporary_session_days,
-        default_model,
+        default_model: choice(row.default_provider, row.default_model, row.default_effort),
+        voice_model: choice(row.voice_provider, row.voice_model, row.voice_effort),
     })
 }
 
@@ -89,8 +98,9 @@ async fn show(_user: User, State(state): State<AppState>) -> Result<Json<Setting
 }
 
 /// Changes the settings given; the others stay. Each limit is a whole number of at least 1, the
-/// days from 1 to 90; the default model one a provider offers now (with an effort the model takes,
-/// or none), or null for none. A bad value or an unknown field is a 400, and changes nothing.
+/// days from 1 to 90; the default and the voice model ones a provider offers now (with an effort
+/// the model takes, or none), or null for none. A bad value or an unknown field is a 400, and changes
+/// nothing.
 async fn update(
     _user: User,
     State(state): State<AppState>,
@@ -103,7 +113,10 @@ async fn update(
     };
     if let Some(unknown) = fields
         .keys()
-        .find(|key| *key != DEFAULT_MODEL && !FIELDS.iter().any(|(name, ..)| name == key))
+        .find(|key| {
+            ![DEFAULT_MODEL, VOICE_MODEL].contains(&key.as_str())
+                && !FIELDS.iter().any(|(name, ..)| name == key)
+        })
     {
         return Err(ApiError::BadRequest(format!(
             "there's no setting called {unknown}"
@@ -127,24 +140,23 @@ async fn update(
     let per_session = value("max_subagents_per_session")?;
     let total = value("max_subagents")?;
     let days = value("temporary_session_days")?;
-    let default_model = match fields.get(DEFAULT_MODEL) {
-        None => None,
-        Some(Value::Null) => Some(None),
-        Some(value) => {
-            let wanted = DefaultModel::deserialize(value).map_err(|_| {
-                ApiError::BadRequest(format!(
-                    "{DEFAULT_MODEL} must be null or an object of provider, model and effort"
-                ))
-            })?;
-            let providers = state.providers.list().await;
-            Some(Some(offered(&providers, &wanted)?))
-        }
-    };
+    let default_model = wanted_model(&state, DEFAULT_MODEL, fields.get(DEFAULT_MODEL)).await?;
+    let voice_model = wanted_model(&state, VOICE_MODEL, fields.get(VOICE_MODEL)).await?;
     let mut tx = state.db.begin().await?;
     if let Some(choice) = default_model {
-        let choice = choice.unwrap_or_default();
         sqlx::query(
             "UPDATE settings SET default_provider = ?, default_model = ?, default_effort = ?
+             WHERE id = 1",
+        )
+        .bind(choice.provider)
+        .bind(choice.model)
+        .bind(choice.effort)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if let Some(choice) = voice_model {
+        sqlx::query(
+            "UPDATE settings SET voice_provider = ?, voice_model = ?, voice_effort = ?
              WHERE id = 1",
         )
         .bind(choice.provider)
@@ -169,10 +181,29 @@ async fn update(
     Ok(Json(load(&state.db).await?))
 }
 
-/// The default model wanted, if a provider offers it now: the provider has the model, and the
+/// The model a change sets the setting `name` to: `None` to leave it, an empty choice for null.
+async fn wanted_model(
+    state: &AppState,
+    name: &str,
+    value: Option<&Value>,
+) -> Result<Option<ModelChoice>, ApiError> {
+    let wanted = match value {
+        None => return Ok(None),
+        Some(Value::Null) => return Ok(Some(ModelChoice::default())),
+        Some(value) => WantedModel::deserialize(value).map_err(|_| {
+            ApiError::BadRequest(format!(
+                "{name} must be null or an object of provider, model and effort"
+            ))
+        })?,
+    };
+    let providers = state.providers.list().await;
+    offered(&providers, &wanted).map(Some)
+}
+
+/// The model wanted, if a provider offers it now: the provider has the model, and the
 /// model takes the effort (none, or empty, for the model's default).
-fn offered(providers: &[Provider], wanted: &DefaultModel) -> Result<ModelChoice, ApiError> {
-    let DefaultModel {
+fn offered(providers: &[Provider], wanted: &WantedModel) -> Result<ModelChoice, ApiError> {
+    let WantedModel {
         provider,
         model,
         effort,
@@ -233,11 +264,13 @@ mod tests {
                 max_subagents: 6,
                 temporary_session_days: 3,
                 default_model: None,
+                voice_model: None,
             }
         );
         sqlx::query(
             "UPDATE settings SET max_subagents_per_session = 1, max_subagents = 9, \
-             temporary_session_days = 30, default_provider = 'p', default_model = 'm'",
+             temporary_session_days = 30, default_provider = 'p', default_model = 'm', \
+             voice_provider = 'p', voice_model = 'v', voice_effort = 'low'",
         )
         .execute(&pool)
         .await
@@ -255,6 +288,11 @@ mod tests {
                     provider: Some("p".into()),
                     model: Some("m".into()),
                     effort: None,
+                }),
+                voice_model: Some(ModelChoice {
+                    provider: Some("p".into()),
+                    model: Some("v".into()),
+                    effort: Some("low".into()),
                 }),
             }
         );
@@ -284,7 +322,7 @@ mod tests {
                 model("plain", vec![]),
             ],
         }];
-        let wanted = |provider: &str, model: &str, effort: Option<&str>| DefaultModel {
+        let wanted = |provider: &str, model: &str, effort: Option<&str>| WantedModel {
             provider: provider.into(),
             model: model.into(),
             effort: effort.map(Into::into),
@@ -306,7 +344,7 @@ mod tests {
             offered(&providers, &wanted("p", "plain", Some(" "))).unwrap(),
             chosen("p", "plain", None)
         );
-        let refused = |wanted: DefaultModel| match offered(&providers, &wanted) {
+        let refused = |wanted: WantedModel| match offered(&providers, &wanted) {
             Err(ApiError::BadRequest(message)) => message,
             other => panic!("{other:?}"),
         };
