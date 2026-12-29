@@ -1,0 +1,17 @@
+# The build context is the repo root: send only what the release image needs.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!ui-kit
+!client
+!merge-requests/provider-api
+!mock-gitlab/Cargo.toml
+!mock-gitlab/src
+!review-gitlab/backend
+!review-gitlab/frontend
+
+**/node_modules
+**/dist
+**/target
+**/.env

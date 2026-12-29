@@ -13,6 +13,7 @@ cd mock-gitlab && docker compose up -d --build
 It needs the `brxsys` network of the other dev setups (`docker network create brxsys`, once). From
 this machine it's at http://localhost:8929, and from the containers on that network at
 `http://mock-gitlab:8929`. With a Rust toolchain, `cargo run` does the same without Docker.
+A crate's own tests can run it too, with `router` of the library.
 
 ```sh
 curl -H 'PRIVATE-TOKEN: mock-anna' http://localhost:8929/api/v4/user

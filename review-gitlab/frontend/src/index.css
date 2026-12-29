@@ -1,0 +1,202 @@
+/* The package's two pages. Tokens, base styles and components come from @brxsys/ui-kit. */
+
+.address {
+  overflow-wrap: anywhere;
+}
+
+.form-actions,
+.card-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.form-actions {
+  justify-content: flex-end;
+}
+
+/* Inside the system's settings column, which already sets the margins. A little room is kept for
+   the cards' shadows, which the frame would cut off. */
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 2px 2px 16px;
+  overflow-wrap: anywhere;
+}
+
+.settings-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.settings-top p {
+  margin: 0;
+  color: var(--bx-text-2);
+}
+
+.settings-top .bx-button {
+  flex: none;
+}
+
+.settings > .bx-spinner {
+  align-self: center;
+  margin: 40px;
+}
+
+.server-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.form-test {
+  margin-right: auto;
+}
+
+.test-answer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -8px 0 0;
+  color: var(--bx-green);
+  font-size: var(--bx-text-small);
+}
+
+.test-answer svg {
+  width: 15px;
+  height: 15px;
+}
+
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--bx-line);
+}
+
+.account-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.account-note {
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.account-note--soon {
+  color: var(--bx-peach);
+}
+
+.connect-label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+}
+
+.connect-error {
+  margin: 8px 0 0;
+  color: var(--bx-rose);
+  font-size: var(--bx-text-small);
+}
+
+.connect-hint {
+  margin: 8px 0 20px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-caption);
+}
+
+.connect-hint p {
+  margin: 0 0 4px;
+}
+
+.connect-hint a {
+  margin-left: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.connect-hint a svg {
+  width: 12px;
+  height: 12px;
+  margin-left: 5px;
+  vertical-align: -1px;
+}
+
+/* In the viewer's place. */
+.connecting body {
+  background: var(--bx-surface-2);
+}
+
+.connect-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100dvh;
+  padding: 24px 16px;
+}
+
+.connect-card {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  padding: 26px 28px 28px;
+}
+
+.connect-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+}
+
+.connect-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.connect-card h1 {
+  margin: 0 0 6px;
+  font-size: var(--bx-text-h2);
+  overflow-wrap: anywhere;
+}
+
+.connect-about {
+  margin: 0 0 22px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.connect-why {
+  margin: 0 0 6px;
+  color: var(--bx-peach);
+  font-weight: 600;
+}
+
+@media (width < 640px) {
+  .settings-top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .connect-page {
+    padding: 16px;
+  }
+
+  .connect-card {
+    padding: 22px 20px;
+  }
+}
