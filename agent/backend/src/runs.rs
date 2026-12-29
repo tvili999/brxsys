@@ -30,6 +30,8 @@
 //! cancelled (see `Tools::give_up`), so that e.g. a command in a shell ends too.
 
 mod compact;
+#[allow(dead_code)] // Until the voice panel branches from a session.
+mod trunk;
 
 pub use compact::{MARKER as COMPACTION, has_news, is_compaction};
 
@@ -38,7 +40,10 @@ use compact::Trigger;
 use std::{
     collections::{BTreeMap, HashMap},
     convert::Infallible,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -190,6 +195,8 @@ const MAX_ACTIVITY_CHARS: usize = 200;
 
 pub struct Runs {
     active: Mutex<HashMap<i64, Arc<Run>>>,
+    /// Counts the runs that started: each one's number.
+    started: AtomicU64,
     /// Counts the runs that ended, for whoever waits for one to (see [`Runs::ended`]).
     ended: watch::Sender<u64>,
     /// Held while a subagent is started, so two starts don't both fit in the last free place.
@@ -212,6 +219,7 @@ impl Default for Runs {
     fn default() -> Self {
         Self {
             active: Mutex::default(),
+            started: AtomicU64::new(0),
             ended: watch::Sender::new(0),
             subagent_starts: tokio::sync::Mutex::new(()),
             queue: tokio::sync::Mutex::new(()),
@@ -222,13 +230,15 @@ impl Default for Runs {
 
 /// What a run asks its model with, the same in all its requests. A request that begins as the run's
 /// do, with the same of this, is read from the provider's cache.
-struct Setup {
-    system: String,
-    toolset: Toolset,
+pub struct Setup {
+    pub provider: String,
+    pub model: String,
+    pub system: String,
+    pub toolset: Toolset,
     /// Of the model, as its provider says it is: how many tokens its context holds, and whether it sees
     /// images.
     window: Option<u64>,
-    vision: bool,
+    pub vision: bool,
 }
 
 impl Setup {
@@ -260,6 +270,8 @@ impl Setup {
             .ok()
             .flatten();
         Self {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
             system: approvals.system_prompt(&skills, parent, session, username.as_deref()),
             toolset,
             window: answers.as_ref().and_then(|model| model.context_window),
@@ -270,6 +282,10 @@ impl Setup {
 
 struct Run {
     session: i64,
+    /// Tells it from the session's other runs.
+    number: u64,
+    /// What it asks its model with, once that's looked up; never for one that only compacts.
+    setup: OnceLock<Arc<Setup>>,
     /// The session that started this one, for a subagent.
     parent: Option<i64>,
     /// Where the parent's run is found.
@@ -510,6 +526,8 @@ impl Runs {
         let (events, receiver) = broadcast::channel(1024);
         let run = Arc::new(Run {
             session: request.session,
+            number: self.started.fetch_add(1, Ordering::Relaxed),
+            setup: OnceLock::new(),
             parent: request.parent,
             runs: Arc::downgrade(self),
             // Known from the start, so a page attaching at once sees it.
@@ -846,16 +864,19 @@ impl Run {
 
     async fn answer_rounds(&self, context: &Context, request: Request) -> Outcome {
         let session = request.session;
-        let setup = Setup::new(
-            context,
-            session,
-            request.parent,
-            request.user,
-            &request.provider,
-            &request.model,
-            request.approvals,
-        )
-        .await;
+        let setup = Arc::new(
+            Setup::new(
+                context,
+                session,
+                request.parent,
+                request.user,
+                &request.provider,
+                &request.model,
+                request.approvals,
+            )
+            .await,
+        );
+        let _ = self.setup.set(Arc::clone(&setup));
         // The window of the model that answers, for its replies' context size.
         let window = setup.window;
         let toolset = &setup.toolset;
@@ -1282,6 +1303,22 @@ pub fn add_thinking(reply: &mut Vec<ContentBlock>, thinking: &str) {
         Some(ContentBlock::Thinking { thinking: last }) => last.push_str(thinking),
         _ => reply.push(ContentBlock::Thinking { thinking: thinking.to_owned() }),
     }
+}
+
+/// The results of a reply's calls (the call, its content, and whether it failed) as the message that
+/// the provider gets, with their images.
+pub async fn results_message(
+    images: &mut Loader<'_>,
+    results: &[(String, Vec<Block>, bool)],
+) -> Result<ProviderMessage, String> {
+    let mut content: Value = results
+        .iter()
+        .map(|(id, content, is_error)| tool_result(id, content, *is_error))
+        .collect();
+    images.resolve(&mut content).await;
+    let content = serde_json::from_value(content)
+        .map_err(|err| format!("the tool results couldn't be read: {err}"))?;
+    Ok(ProviderMessage { role: Role::User, content })
 }
 
 /// A tool call in one line: its name and its input, cut short.

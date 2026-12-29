@@ -91,9 +91,9 @@ pub struct Session {
     /// Unset until chosen.
     #[serde(flatten)]
     #[sqlx(flatten)]
-    model: ModelChoice,
+    pub model: ModelChoice,
     /// How readily its agent asks for approval: `normal` or `relaxed`.
-    approvals: String,
+    pub approvals: String,
     created_at: String,
     updated_at: String,
     /// How full its context is, as its last measured reply left it.
@@ -124,7 +124,7 @@ pub struct Session {
     saved_at: Option<String>,
     /// For an auto model (see `router.rs`): the tier its requests go to (null until the first),
     /// and the one the user chose for the next request, until it's made.
-    phase: Option<String>,
+    pub phase: Option<String>,
     next_phase: Option<String>,
     /// When a temporary session will be deleted if nothing happens in it; null for a saved one and
     /// for a subagent, which goes with its parent.

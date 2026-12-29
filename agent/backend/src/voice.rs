@@ -2380,7 +2380,19 @@ struct Preferences {
     own_voice: bool,
 }
 
-#[derive(Serialize, FromRow, Default)]
+/// Whom the user talks with.
+#[derive(Serialize, Deserialize, sqlx::Type, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(rename_all = "lowercase")]
+enum TalkWith {
+    /// A separate model, which gets excerpts of the session.
+    #[default]
+    Model,
+    /// The session itself, in a branch of it (see `branch.rs`).
+    Session,
+}
+
+#[derive(Serialize, FromRow)]
 struct Own {
     /// The language they speak: `hu` or `en`; null until they choose.
     language: Option<String>,
@@ -2388,6 +2400,21 @@ struct Own {
     audio_notice_seen: bool,
     /// Whether the answers are read aloud.
     speak: bool,
+    talk_with: TalkWith,
+    /// The effort at which the session itself answers; a level the provider API knows.
+    session_effort: String,
+}
+
+impl Default for Own {
+    fn default() -> Self {
+        Self {
+            language: None,
+            audio_notice_seen: false,
+            speak: false,
+            talk_with: TalkWith::default(),
+            session_effort: Effort::Low.as_str().into(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -2395,13 +2422,16 @@ struct Prefer {
     language: Option<String>,
     audio_notice_seen: Option<bool>,
     speak: Option<bool>,
+    talk_with: Option<TalkWith>,
+    session_effort: Option<String>,
     #[serde(default)]
     voices: tts::Choices,
 }
 
 async fn own_preferences(db: &SqlitePool, user: User) -> Result<Own, ApiError> {
     let own: Option<Own> = sqlx::query_as(
-        "SELECT language, audio_notice_seen, speak FROM voice_preferences WHERE user_id = ?",
+        "SELECT language, audio_notice_seen, speak, talk_with, session_effort
+         FROM voice_preferences WHERE user_id = ?",
     )
     .bind(user.0)
     .fetch_optional(db)
@@ -2442,20 +2472,28 @@ async fn prefer(
     if let Some(language) = &body.language {
         check_language(language)?;
     }
+    if body.session_effort.as_deref().is_some_and(|effort| Effort::parse(effort).is_none()) {
+        return Err(ApiError::BadRequest("invalid session_effort: not an effort level".into()));
+    }
     tts::check(state.providers.system_api(), &body.voices).await?;
     let mut tx = state.db.begin().await?;
     sqlx::query(
-        "INSERT INTO voice_preferences (user_id, language, audio_notice_seen, speak)
-         VALUES (?1, ?2, COALESCE(?3, 0), COALESCE(?4, 0))
+        "INSERT INTO voice_preferences
+             (user_id, language, audio_notice_seen, speak, talk_with, session_effort)
+         VALUES (?1, ?2, COALESCE(?3, 0), COALESCE(?4, 0), COALESCE(?5, 'model'), COALESCE(?6, 'low'))
          ON CONFLICT (user_id) DO UPDATE SET
              language = COALESCE(?2, language),
              audio_notice_seen = COALESCE(?3, audio_notice_seen),
-             speak = COALESCE(?4, speak)",
+             speak = COALESCE(?4, speak),
+             talk_with = COALESCE(?5, talk_with),
+             session_effort = COALESCE(?6, session_effort)",
     )
     .bind(user.0)
     .bind(body.language)
     .bind(body.audio_notice_seen)
     .bind(body.speak)
+    .bind(body.talk_with)
+    .bind(body.session_effort)
     .execute(&mut *tx)
     .await?;
     for (language, choice) in body.voices {

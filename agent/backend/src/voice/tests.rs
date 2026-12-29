@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::*;
+
+
 use crate::automations::tests::Agent;
 
 /// A session of user 1's on the fake provider, that nothing was said in.
@@ -667,7 +669,7 @@ async fn refuses_others_and_bad_calls() {
         get(1).await,
         json!({
             "language": null, "audio_notice_seen": false, "speak": false, "voices": browser,
-            "own_voice": false,
+            "talk_with": "model", "session_effort": "low", "own_voice": false,
         })
     );
     for change in [
@@ -682,7 +684,7 @@ async fn refuses_others_and_bad_calls() {
         get(1).await,
         json!({
             "language": "hu", "audio_notice_seen": true, "speak": true, "voices": browser,
-            "own_voice": false,
+            "talk_with": "model", "session_effort": "low", "own_voice": false,
         })
     );
     assert_eq!(get(2).await["language"], Value::Null);
