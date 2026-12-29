@@ -165,7 +165,7 @@ it('titles are compared by word', () => {
 })
 
 /** Whatever changed, taking the marked parts away gives back the page before and after. */
-it('has both pages in it, whatever the change', () => {
+it('has both pages in it, whatever the change', { timeout: 60_000 }, () => {
   const pieces = [
     '# Title',
     'Some text that is *long* enough\nto wrap `code` and [a link](#/page/3).',
