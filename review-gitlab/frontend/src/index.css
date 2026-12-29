@@ -45,6 +45,56 @@
   margin: 40px;
 }
 
+.server-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.form-test {
+  margin-right: auto;
+}
+
+.test-answer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -8px 0 0;
+  color: var(--bx-green);
+  font-size: var(--bx-text-small);
+}
+
+.test-answer svg {
+  width: 15px;
+  height: 15px;
+}
+
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--bx-line);
+}
+
+.account-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.account-note {
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.account-note--soon {
+  color: var(--bx-peach);
+}
+
 .connect-label {
   display: block;
   margin-bottom: 8px;
