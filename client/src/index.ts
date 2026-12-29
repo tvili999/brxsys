@@ -45,4 +45,12 @@ export {
   type UiResizeMessage,
 } from './protocol'
 export { createSession, type Session, type SessionOptions, type SessionState } from './session'
+export { Resampler } from './resample'
+export {
+  listen,
+  type ListenOptions,
+  type Listening,
+  type SpeechEvent,
+  type SpeechProblem,
+} from './speech'
 export { getUi, type Ui } from './ui'

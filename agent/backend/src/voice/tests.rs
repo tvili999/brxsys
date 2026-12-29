@@ -218,6 +218,21 @@ async fn keeps_a_phrase_once() {
     assert_eq!(stored(&agent, other).await.len(), 1);
 }
 
+/// A recognizer that knows several languages may not tell which it heard: then the calls aren't told
+/// one either.
+#[tokio::test]
+async fn takes_a_phrase_of_no_known_language() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let body = json!({ "key": "k", "text": "say it" });
+    assert_eq!(post(&agent, id, "heard", Some(body)).await.0, StatusCode::NO_CONTENT);
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    assert!(events[0].data.0.get("language").is_none());
+    let system = request(&agent, id, Purpose::Draft).await.system.unwrap();
+    assert!(!system.contains("The speech recognition is set to"), "{system}");
+}
+
 /// A failed rewrite keeps the last draft, and is tried again alone.
 #[tokio::test]
 async fn a_failed_call_keeps_the_draft() {
@@ -497,7 +512,7 @@ async fn tells_what_happened_from_the_start() {
     let agent = Agent::new().await;
     let id = session(&agent, "voice").await;
     let timing = json!({
-        "waited": 20, "speech_start": 2700, "speech_end": null, "left_out": 1,
+        "waited": 20, "speech_start": 2700, "speech_end": null, "took": 410, "left_out": 1,
         "interims": [{ "before": 1500, "text": "say" }, { "before": 300, "text": "say won" }],
     });
     let body = json!({ "key": "k", "text": "say one", "language": "en", "timing": timing });

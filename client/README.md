@@ -190,3 +190,26 @@ button.onclick = () =>
   page for the file in a new tab (`/pages/<viewer>/view?src=…&name=…&type=…`, also
   `fileViewerPage`); without a viewer installed it downloads the file. Call it from a click, so
   the browser allows the new tab.
+
+## Listening to the microphone
+
+`listen` sends what the microphone hears to a speech-to-text provider (a package with the label
+`"brxsys.stt-provider": "1"`, see `provider-stt/provider-api`) and tells what it understood:
+
+```ts
+import { listen } from '@brxsys/client'
+
+const listening = listen({
+  url: 'api/voice/listen', // your backend, which passes it on, or a provider's own `stt/v1/listen`
+  token: session.token,
+  start: { model: 'a-model' },
+  onEvent: (event) => {
+    if (event.type === 'phrase') console.log(event.text, event.start, event.end, event.took)
+  },
+  onEnd: (problem) => {}, // once; null when it was stopped, else why it ended
+})
+listening.stop() // the microphone is off at once, and the last phrases still come
+```
+
+The events are the provider API's, with their times by the page's clock. Browsers give the microphone
+only to pages on HTTPS or localhost. Nothing is recorded: the sound goes out as it comes.

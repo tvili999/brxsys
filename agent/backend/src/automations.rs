@@ -448,6 +448,8 @@ pub(crate) mod tests {
     /// summarizing `which model`, it says the model it is. Writing the draft of a voice conversation
     /// (see `voice.rs`), it lists the phrases, or fails after the phrase `fail` and never finishes
     /// after `hang`. Its file store has two files, [`DOCX`] and [`PNG`].
+    /// The speech-to-text provider `hears` says how much audio it got (see [`fake_listen`]); `deaf`
+    /// doesn't answer.
     pub(crate) async fn fake_system() -> String {
         let fake = Router::new()
             .route(
@@ -486,6 +488,11 @@ pub(crate) mod tests {
                             { "name": "showy", "kind": "package" },
                             { "name": "mute", "kind": "package" },
                         ])
+                    } else if label.starts_with("brxsys.stt-provider=") {
+                        json!([
+                            { "name": "hears", "kind": "package" },
+                            { "name": "deaf", "kind": "package" },
+                        ])
                     } else {
                         json!([])
                     })
@@ -515,6 +522,16 @@ pub(crate) mod tests {
                     StatusCode::NO_CONTENT
                 }),
             )
+            .route(
+                "/pkg/hears/stt/v1/models",
+                get(|| async {
+                    Json(json!({ "name": "Hears", "models": [{
+                        "id": "counts", "name": "Counts", "languages": ["en", "hu"],
+                        "interim": false,
+                    }] }))
+                }),
+            )
+            .route("/pkg/hears/stt/v1/listen", get(fake_listen))
             .route(
                 "/pkg/showy/ai/v1/ui",
                 get(|| async {
@@ -891,6 +908,55 @@ pub(crate) mod tests {
             }
             _ => None,
         }
+    }
+
+    /// Listens with any model: it's ready at once, then answers each message of audio with a phrase
+    /// about it. `refuses` ends with an error, and `breaks` without one.
+    async fn fake_listen(
+        headers: axum::http::HeaderMap,
+        upgrade: axum::extract::WebSocketUpgrade,
+    ) -> axum::response::Response {
+        use axum::extract::ws::Message;
+        if headers.get("authorization").is_none_or(|token| token != "Bearer token") {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        upgrade.on_upgrade(|mut socket| async move {
+            let Some(Ok(Message::Text(start))) = socket.recv().await else {
+                return;
+            };
+            let start: Value = serde_json::from_str(&start).unwrap();
+            let model = start["model"].as_str().unwrap();
+            if model == "refuses" {
+                let message = "there's no model refuses";
+                let error = json!({ "type": "error", "code": "unknown_model", "message": message });
+                let _ = socket.send(Message::text(error.to_string())).await;
+                return;
+            }
+            let _ = socket.send(Message::text(r#"{"type":"ready"}"#)).await;
+            if model == "breaks" {
+                return;
+            }
+            let phrase = |text: String| {
+                let phrase = json!({
+                    "type": "phrase", "text": text, "start": 0, "end": 1, "took": 1, "last": true,
+                });
+                Message::text(phrase.to_string())
+            };
+            while let Some(Ok(message)) = socket.recv().await {
+                let text = match message {
+                    Message::Binary(audio) => {
+                        let language = start["language"].as_str().unwrap();
+                        format!("{} bytes for {model} in {language}", audio.len())
+                    }
+                    _ => "the last".into(),
+                };
+                let last = text == "the last";
+                let _ = socket.send(phrase(text)).await;
+                if last {
+                    return;
+                }
+            }
+        })
     }
 
     pub(crate) struct Agent {

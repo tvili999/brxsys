@@ -49,9 +49,10 @@ const MAX_CALL_MS = 125_000
 export const seconds = (ms: number) => `${(Math.max(0, ms) / 1000).toFixed(1)} s`
 
 /** How a phrase's voice became text, with only what's known of it. */
-function phraseTiming({ speech_start, speech_end, interims }: VoiceTiming): string {
+function phraseTiming({ speech_start, speech_end, took, interims }: VoiceTiming): string {
+  const recognized = took === undefined ? '' : `, recognized in ${took} ms`
   if (speech_start !== null && speech_end !== null) {
-    return `${seconds(speech_start - speech_end)} of voice, text after ${seconds(speech_end)}`
+    return `${seconds(speech_start - speech_end)} of voice, text after ${seconds(speech_end)}${recognized}`
   }
   if (speech_end !== null) return `text ${seconds(speech_end)} after the voice`
   if (speech_start !== null) return `text ${seconds(speech_start)} after the voice began`
@@ -59,7 +60,7 @@ function phraseTiming({ speech_start, speech_end, interims }: VoiceTiming): stri
 }
 
 /** A phrase's bars, by its final text's time (or by now, for one that's still being said). */
-function phraseBars(final: number, { speech_start, speech_end, interims }: VoiceTiming, over: boolean): Bar[] {
+function phraseBars(final: number, { speech_start, speech_end, took, interims }: VoiceTiming, over: boolean): Bar[] {
   const bars: Bar[] = []
   const end = over ? final : null
   const first = interims.at(0)?.before
@@ -73,7 +74,9 @@ function phraseBars(final: number, { speech_start, speech_end, interims }: Voice
   const text = first ?? speech_end ?? (over ? 0 : null)
   if (text !== null) {
     const from = final - text
-    const waiting = speech_end === null ? undefined : { from: Math.max(from, final - speech_end), to: end }
+    let waiting = speech_end === null ? undefined : { from: Math.max(from, final - speech_end), to: end }
+    // It waited for the pause, for what came before it and on the way; the rest is recognizing.
+    if (waiting && took !== undefined) waiting = { ...waiting, to: Math.max(waiting.from, final - took) }
     bars.push({ lane: 'text', look: 'text', from, to: end, waiting })
   }
   return bars

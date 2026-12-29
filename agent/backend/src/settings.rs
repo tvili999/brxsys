@@ -1,6 +1,7 @@
 //! The agent's own settings, the same for every user: the subagent limits (see `agents.rs`), how
 //! long temporary sessions are kept (see `sessions::remove_expired`), the model new sessions start
-//! with (see `automations::choose_model` and the chat page) and the voice panel's (see `voice.rs`).
+//! with (see `automations::choose_model` and the chat page), the voice panel's (see `voice.rs`) and
+//! what turns speech into text there (see `stt.rs`).
 //! Any signed-in user may read and change them, as the system tells packages who the user is but not
 //! whether they're an admin.
 
@@ -10,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, SqlitePool};
 
-use crate::{AppState, error::ApiError, providers::Provider, sessions::ModelChoice, user::User};
+use crate::{
+    AppState, error::ApiError, providers::Provider, sessions::ModelChoice, stt, user::User,
+};
 
 /// The limits' names, as the API takes them, with the least and the most each may be.
 const FIELDS: [(&str, i64, i64); 3] = [
@@ -22,6 +25,7 @@ const FIELDS: [(&str, i64, i64); 3] = [
 /// The settings that aren't limits: models, each an object or null.
 const DEFAULT_MODEL: &str = "default_model";
 const VOICE_MODEL: &str = "voice_model";
+const SPEECH_TO_TEXT: &str = "speech_to_text";
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -38,6 +42,18 @@ pub struct Settings {
     /// The model of the voice panel, for everyone; null for the small model of the session's
     /// provider, at its lowest effort. Its effort is null for the model's default.
     pub voice_model: Option<ModelChoice>,
+    /// What turns speech into text in the voice panel, for everyone; null for the browser's own
+    /// recognizer. Kept while its provider isn't there: the panel then says so.
+    pub speech_to_text: Option<Recognizer>,
+}
+
+/// A model of a speech-to-text provider (see `stt.rs`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Recognizer {
+    /// The package's name.
+    pub provider: String,
+    pub model: String,
 }
 
 #[derive(FromRow)]
@@ -51,6 +67,8 @@ struct Row {
     voice_provider: Option<String>,
     voice_model: Option<String>,
     voice_effort: Option<String>,
+    stt_provider: Option<String>,
+    stt_model: Option<String>,
 }
 
 /// A model as `PATCH /settings` takes it.
@@ -72,7 +90,7 @@ pub async fn load(db: &SqlitePool) -> Result<Settings, ApiError> {
     let row: Row = sqlx::query_as(
         "SELECT max_subagents_per_session, max_subagents, temporary_session_days,
                 default_provider, default_model, default_effort,
-                voice_provider, voice_model, voice_effort
+                voice_provider, voice_model, voice_effort, stt_provider, stt_model
          FROM settings WHERE id = 1",
     )
     .fetch_one(db)
@@ -90,6 +108,10 @@ pub async fn load(db: &SqlitePool) -> Result<Settings, ApiError> {
         temporary_session_days: row.temporary_session_days,
         default_model: choice(row.default_provider, row.default_model, row.default_effort),
         voice_model: choice(row.voice_provider, row.voice_model, row.voice_effort),
+        speech_to_text: row
+            .stt_provider
+            .zip(row.stt_model)
+            .map(|(provider, model)| Recognizer { provider, model }),
     })
 }
 
@@ -99,7 +121,7 @@ async fn show(_user: User, State(state): State<AppState>) -> Result<Json<Setting
 
 /// Changes the settings given; the others stay. Each limit is a whole number of at least 1, the
 /// days from 1 to 90; the default and the voice model ones a provider offers now (with an effort
-/// the model takes, or none), or null for none. A bad value or an unknown field is a 400, and changes
+/// the model takes, or none), or null for none; the speech recognizer likewise. A bad value or an unknown field is a 400, and changes
 /// nothing.
 async fn update(
     _user: User,
@@ -114,7 +136,7 @@ async fn update(
     if let Some(unknown) = fields
         .keys()
         .find(|key| {
-            ![DEFAULT_MODEL, VOICE_MODEL].contains(&key.as_str())
+            ![DEFAULT_MODEL, VOICE_MODEL, SPEECH_TO_TEXT].contains(&key.as_str())
                 && !FIELDS.iter().any(|(name, ..)| name == key)
         })
     {
@@ -142,6 +164,10 @@ async fn update(
     let days = value("temporary_session_days")?;
     let default_model = wanted_model(&state, DEFAULT_MODEL, fields.get(DEFAULT_MODEL)).await?;
     let voice_model = wanted_model(&state, VOICE_MODEL, fields.get(VOICE_MODEL)).await?;
+    let speech_to_text = match fields.get(SPEECH_TO_TEXT) {
+        None => None,
+        Some(value) => Some(wanted_recognizer(&state, value).await?),
+    };
     let mut tx = state.db.begin().await?;
     if let Some(choice) = default_model {
         sqlx::query(
@@ -164,6 +190,14 @@ async fn update(
         .bind(choice.effort)
         .execute(&mut *tx)
         .await?;
+    }
+    if let Some(choice) = speech_to_text {
+        let (provider, model) = choice.map(|c| (c.provider, c.model)).unzip();
+        sqlx::query("UPDATE settings SET stt_provider = ?, stt_model = ? WHERE id = 1")
+            .bind(provider)
+            .bind(model)
+            .execute(&mut *tx)
+            .await?;
     }
     sqlx::query(
         "UPDATE settings SET
@@ -198,6 +232,38 @@ async fn wanted_model(
     };
     let providers = state.providers.list().await;
     offered(&providers, &wanted).map(Some)
+}
+
+/// The speech recognizer a change chooses, if its provider offers it now; `None` for the browser's.
+async fn wanted_recognizer(
+    state: &AppState,
+    value: &Value,
+) -> Result<Option<Recognizer>, ApiError> {
+    let Some(wanted) = Option::<Recognizer>::deserialize(value).map_err(|_| {
+        ApiError::BadRequest(format!(
+            "{SPEECH_TO_TEXT} must be null or an object of provider and model"
+        ))
+    })?
+    else {
+        return Ok(None);
+    };
+    let providers = stt::list(state.providers.system_api()).await;
+    let Some(found) = providers.iter().find(|p| p.id == wanted.provider) else {
+        return Err(ApiError::BadRequest(format!(
+            "there's no speech-to-text provider {} with a model now",
+            wanted.provider
+        )));
+    };
+    if !found.models.iter().any(|model| model.id == wanted.model) {
+        let ids: Vec<&str> = found.models.iter().map(|model| &*model.id).collect();
+        return Err(ApiError::BadRequest(format!(
+            "{} has no model {}; its models are: {}",
+            found.name,
+            wanted.model,
+            ids.join(", ")
+        )));
+    }
+    Ok(Some(wanted))
 }
 
 /// The model wanted, if a provider offers it now: the provider has the model, and the
@@ -265,12 +331,14 @@ mod tests {
                 temporary_session_days: 3,
                 default_model: None,
                 voice_model: None,
+                speech_to_text: None,
             }
         );
         sqlx::query(
             "UPDATE settings SET max_subagents_per_session = 1, max_subagents = 9, \
              temporary_session_days = 30, default_provider = 'p', default_model = 'm', \
-             voice_provider = 'p', voice_model = 'v', voice_effort = 'low'",
+             voice_provider = 'p', voice_model = 'v', voice_effort = 'low', \
+             stt_provider = 's', stt_model = 'r'",
         )
         .execute(&pool)
         .await
@@ -293,6 +361,10 @@ mod tests {
                     provider: Some("p".into()),
                     model: Some("v".into()),
                     effort: Some("low".into()),
+                }),
+                speech_to_text: Some(Recognizer {
+                    provider: "s".into(),
+                    model: "r".into(),
                 }),
             }
         );

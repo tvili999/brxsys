@@ -1,5 +1,5 @@
 /** Turning speech into text: the interface the voice panel uses, and the browser's own recognition
- * behind it. Another recognizer only needs to do what `Recognizer` says. */
+ * behind it. The other one is a speech-to-text provider's (see `provider.ts`). */
 
 export type Language = 'hu' | 'en'
 
@@ -8,20 +8,43 @@ export type Language = 'hu' | 'en'
  * - `no-microphone`: there's none, or it can't be used;
  * - `network`: the recognition service can't be reached;
  * - `no-service`: the browser has no recognition service that works;
- * - `language`: the service doesn't know the language. */
-export type Problem = 'refused' | 'no-microphone' | 'network' | 'no-service' | 'language'
+ * - `language`: the service doesn't know the language;
+ * - `insecure`: the browser gives microphones only to pages on HTTPS or localhost;
+ * - `lost`: the connection to the backend broke;
+ * - `provider`: the chosen provider or its model can't listen, or gave up; a message says why;
+ * - `setting`: what's chosen in the settings couldn't be read; a message says why. */
+export type Problem =
+  | 'refused'
+  | 'no-microphone'
+  | 'network'
+  | 'no-service'
+  | 'language'
+  | 'insecure'
+  | 'lost'
+  | 'provider'
+  | 'setting'
+
+/** When a phrase was said (as `Date.now()`), how long recognizing it took, in ms, and whether it's the
+ * last one of its stretch of speech: without a pause, a long one is cut. */
+export type PhraseTimes = { start: number; end: number; took: number; last: boolean }
 
 export type RecognizerEvents = {
   /** What's being said, as understood so far: it may still change. Empty once it's final. */
   onInterim: (text: string) => void
-  /** A phrase that won't change any more, and the language it was understood in. */
-  onPhrase: (text: string, language: Language) => void
-  /** The user started or stopped speaking. Not every recognizer tells, nor for every phrase. */
-  onSpeech: (speaking: boolean) => void
+  /** A phrase that won't change any more, and the language it was understood in, if that's known. A
+   * recognizer that knows the times also tells of speech it understood nothing of: the text is empty
+   * then. */
+  onPhrase: (text: string, language: Language | null, times?: PhraseTimes) => void
+  /** The user started or stopped speaking. Not every recognizer tells, nor for every phrase. One that
+   * knows better than from when it tells says when it was. */
+  onSpeech: (speaking: boolean, at?: number) => void
+  /** Whether there's speech whose text is still to come: the user's turn isn't over. Not every
+   * recognizer tells. */
+  onPending: (pending: boolean) => void
   /** Whether it hears the user now. */
   onListening: (listening: boolean) => void
   /** It stopped by itself, and stays stopped until it's started again. */
-  onProblem: (problem: Problem) => void
+  onProblem: (problem: Problem, message?: string) => void
 }
 
 /** Listens from `start` until `stop`, however long the pauses. Every word understood comes in a
@@ -31,7 +54,8 @@ export interface Recognizer {
   start: (language: Language) => void
   /** Stops, and resolves once the last phrase has come. */
   stop: () => Promise<void>
-  /** Stops at once, for a page that goes away: the last phrase comes before it returns. */
+  /** Stops at once, for a page that goes away: what's understood of the last phrase comes before it
+   * returns. */
   abort: () => void
 }
 
