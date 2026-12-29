@@ -23,6 +23,14 @@ describe('parseRoute', () => {
     expect(parseRoute('#/board/3/task/7/execution/12/40')).toMatchObject({ tab: 'execution', run: 12, step: 40 })
   })
 
+  it('reads a tab of another package', () => {
+    expect(parseRoute('#/board/3/task/7/view/merge-requests/review')).toMatchObject({ task: 7, tab: 'view/merge-requests/review' })
+    expect(parseRoute('#/board/3/task/7/view/dev_a.b/x_1/more')).toMatchObject({ tab: 'view/dev_a.b/x_1' })
+    for (const part of ['view', 'view/', 'view/a', 'view/a/', 'view//b', 'view/a%2Fb/c', 'views/a/b']) {
+      expect(parseRoute(`#/board/3/task/7/${part}`)).toMatchObject({ tab: 'comments' })
+    }
+  })
+
   it('opens what is nearest for what it does not know', () => {
     expect(parseRoute('#/board/3/task/7/files')).toMatchObject({ task: 7, tab: 'comments' })
     expect(parseRoute('#/board/3/task/7/executions/12')).toMatchObject({ task: 7, tab: 'comments' })
@@ -53,6 +61,7 @@ describe('routeHash', () => {
       { board: 3, task: 7, tab: 'comments' },
       { board: 3, task: 7, tab: 'activity' },
       { board: 3, task: 7, tab: 'execution' },
+      { board: 3, task: 7, tab: 'view/demo_app/demo' },
       { board: 3, task: 7, tab: 'execution', run: 12 },
       { board: 3, task: 7, tab: 'execution', run: 12, step: 40 },
     ]

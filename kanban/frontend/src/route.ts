@@ -2,13 +2,19 @@ import { useCallback, useEffect, useState } from 'react'
 
 /** The task page's tabs, in their order. The first is the one a task opens with. */
 export const TABS = ['comments', 'activity', 'execution'] as const
-export type Tab = (typeof TABS)[number]
+export type OwnTab = (typeof TABS)[number]
+/** Another package's page as a tab, by its place in the address: `view/<package>/<name>`. */
+export type ViewTab = `view/${string}/${string}`
+export type Tab = OwnTab | ViewTab
+
+export const isViewTab = (tab: Tab): tab is ViewTab => tab.startsWith('view/')
 
 /**
  * Where the page is. The shell keeps it in its URL.
  * - A board: `#/board/<id>`.
  * - A task: `#/board/<id>/task/<id>/<tab>`, and in the execution tab `/<run id>[/<step id>]` after
- *   it. Links from before the tabs end at the task's id.
+ *   it. Links from before the tabs end at the task's id. A tab from another package is
+ *   `view/<package>/<name>`.
  * - A board's automations: `#/board/<id>/automations[/<column id>]`.
  */
 export type Route = {
@@ -36,7 +42,8 @@ export function parseRoute(hash: string): Route {
   }
   if (route.task === null) return route
   const [, name, run, step] = (match?.[3] ?? '').split('/')
-  route.tab = TABS.find((tab) => tab === name) ?? TABS[0]
+  const isView = name === 'view' && /^[\w.-]+$/.test(run ?? '') && /^[\w-]+$/.test(step ?? '')
+  route.tab = isView ? `view/${run}/${step}` : (TABS.find((tab) => tab === name) ?? TABS[0])
   if (route.tab === 'execution') {
     route.run = idOf(run)
     route.step = route.run === null ? null : idOf(step)

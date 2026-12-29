@@ -185,6 +185,7 @@ Checks: `cargo test` and `cargo clippy --all-targets` in `backend/`; `npx tsc -b
 | `brxsys.ai-tools` | Tools for the agent, seen as `<package>_<tool>`. See `agent/tool-api`. | `environment`, `wiki` |
 | `brxsys.ai-skills` | Skills (`SKILL.md`) for the agent, seen as `<package>/<skill>`. See `agent/tool-api`. | `agent`, `kanban`, `scripts`, `vault`, `wiki` |
 | `brxsys.ai-ui` | UIs the agent shows in its replies: a page inline or as a block, which can take an answer. See `agent/tool-api`, and [`client`](client/README.md#uis-in-the-agents-chat) for the page. | `demo-app`, `vault` |
+| `brxsys.task-view` | Pages shown as tabs of the kanban's tasks, on those that have the metadata they need. See [`kanban/task-view-api`](kanban/task-view-api/README.md). | `demo-app` |
 | `brxsys.environment-provider` | Environments for the environment core. See [`environment/provider-api`](environment/provider-api/README.md). | `environment-incus`, `environment-remote` |
 | `brxsys.embedding-provider` | Embedding models for other packages: `GET` models, `POST` texts to get their vectors. See `provider-embeddings/provider-api`. | `provider-embeddings` |
 | `brxsys.stt-provider` | Speech to text for other packages: `GET` models, and a WebSocket that takes the audio as it's spoken and answers with its phrases, of one voice only if it's given a sample. See `provider-stt/provider-api`. | `provider-stt` |

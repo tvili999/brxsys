@@ -16,6 +16,7 @@ mod settings;
 mod skills;
 mod spa;
 mod system;
+mod task_views;
 mod tasks;
 mod types;
 mod user;
@@ -34,6 +35,8 @@ pub struct AppState {
     /// The data dir, where attachments' files are kept.
     pub files: Arc<PathBuf>,
     pub automations: Arc<automations::Automations>,
+    /// The tabs other packages add to tasks.
+    pub views: task_views::TaskViews,
 }
 
 fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
@@ -94,6 +97,7 @@ async fn main() {
             scripts::Scripts::from_env(),
             env::var("BRXSYS_PKG_NAME").unwrap_or_else(|_| "kanban".into()),
         )),
+        views: task_views::TaskViews::default(),
     };
 
     let listener = tokio::net::TcpListener::bind(addr)
@@ -102,6 +106,7 @@ async fn main() {
     tracing::info!(%addr, ?static_dir, ?data_dir, "listening");
     tokio::spawn(system::register_pages());
     tokio::spawn(automations::Automations::follow(state.clone()));
+    tokio::spawn(state.views.clone().follow());
 
     axum::serve(listener, app(state, static_dir))
         .with_graceful_shutdown(shutdown_signal())

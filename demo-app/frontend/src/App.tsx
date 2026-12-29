@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ModalPage } from './ModalPage'
 import { ModalsDemo } from './ModalsDemo'
 import { session } from './session'
+import { TaskViewPage } from './TaskViewPage'
 import { FormUi } from './ui/FormUi'
 import { ValueUi } from './ui/ValueUi'
 
@@ -17,10 +18,13 @@ const isModal = () => /\/modal\/?$/.test(window.location.pathname)
 /** The pages shown as UIs in the agent's chat (`/ui/value`, `/ui/form`). */
 const isValueUi = () => /\/ui\/value\/?$/.test(window.location.pathname)
 const isFormUi = () => /\/ui\/form\/?$/.test(window.location.pathname)
+/** The page shown as a tab of the kanban's tasks (`/task`). */
+const isTaskView = () => /\/task\/?$/.test(window.location.pathname)
 
 export default function App() {
   if (isValueUi()) return <ValueUi />
   if (isFormUi()) return <FormUi />
+  if (isTaskView()) return <TaskViewPage />
   if (isModals()) return <ModalsDemo />
   if (isModal()) return <ModalPage />
   return <Home />

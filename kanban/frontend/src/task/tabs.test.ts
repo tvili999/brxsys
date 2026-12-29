@@ -1,17 +1,21 @@
 import { expect, it } from 'vitest'
+import type { Tab } from '../route'
 import { runDot, tabForKey } from './tabs'
 
+const TABS: Tab[] = ['comments', 'activity', 'execution', 'view/demo_app/demo']
+
 it('goes round the tabs with the arrows', () => {
-  expect(tabForKey('comments', 'ArrowRight')).toBe('activity')
-  expect(tabForKey('execution', 'ArrowRight')).toBe('comments')
-  expect(tabForKey('activity', 'ArrowLeft')).toBe('comments')
-  expect(tabForKey('comments', 'ArrowLeft')).toBe('execution')
+  expect(tabForKey(TABS, 'comments', 'ArrowRight')).toBe('activity')
+  expect(tabForKey(TABS, 'execution', 'ArrowRight')).toBe('view/demo_app/demo')
+  expect(tabForKey(TABS, 'view/demo_app/demo', 'ArrowRight')).toBe('comments')
+  expect(tabForKey(TABS, 'activity', 'ArrowLeft')).toBe('comments')
+  expect(tabForKey(TABS, 'comments', 'ArrowLeft')).toBe('view/demo_app/demo')
 })
 
 it('goes to the ends with Home and End, and nowhere with other keys', () => {
-  expect(tabForKey('activity', 'Home')).toBe('comments')
-  expect(tabForKey('activity', 'End')).toBe('execution')
-  expect(tabForKey('activity', 'Enter')).toBeNull()
+  expect(tabForKey(TABS, 'activity', 'Home')).toBe('comments')
+  expect(tabForKey(TABS, 'activity', 'End')).toBe('view/demo_app/demo')
+  expect(tabForKey(TABS, 'activity', 'Enter')).toBeNull()
 })
 
 it('has a dot for a latest run that is running or failed', () => {

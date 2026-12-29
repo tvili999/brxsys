@@ -107,6 +107,19 @@ export type TaskDetail = TypeLook & {
   flag: string | null
 }
 
+/** A page of another package that tasks can have as a tab (see kanban/task-view-api). */
+export type PackageView = {
+  package: string
+  name: string
+  title: string
+  icon: string
+  path: string
+  /** The metadata a task must have for it. */
+  needs: string[]
+  /** It has the whole page while it's open. */
+  wide: boolean
+}
+
 export type RunStatus = 'running' | 'succeeded' | 'failed' | 'stopped'
 /** queued: waits for a free agent; waiting: its agent stopped without reporting (e.g. asks). */
 export type StepStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'stopped'
@@ -334,6 +347,9 @@ export const api = {
     request<void>(`tasks/${taskId}/metadata/${encodeURIComponent(name)}`, { method: 'PUT', json: { value } }),
   removeMetadata: (taskId: number, name: string) => del(`tasks/${taskId}/metadata/${encodeURIComponent(name)}`),
 
+  /** Null while the kanban doesn't know them, right after it started. */
+  taskViews: () => request<PackageView[] | null>('task-views'),
+
   runs: (taskId: number) => request<Run[]>(`tasks/${taskId}/runs`),
   /** A run with its pipeline, which the task's list leaves out. */
   run: (id: number) => request<Run & { pipeline: RunPipeline }>(`runs/${id}`),
@@ -422,6 +438,8 @@ export type StreamMessage =
   /** The stream is up: anything from now on comes through it. Reload. */
   | { type: 'ready' }
   | { type: 'event'; event: BoardEvent }
+  /** The tabs other packages add to tasks changed. */
+  | { type: 'views' }
   /** Events were missed: reload. */
   | { type: 'resync' }
 
@@ -459,7 +477,7 @@ export async function watch(
             retryMs = 1000
             onStatus(true)
             onMessage({ type: 'ready' })
-          } else if (type === 'resync') onMessage({ type: 'resync' })
+          } else if (type === 'resync' || type === 'views') onMessage({ type })
           else if (type === 'event') onMessage({ type: 'event', event: JSON.parse(data.join('\n')) })
         }
       }

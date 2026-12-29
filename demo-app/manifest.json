@@ -3,5 +3,5 @@
   "version": "0.1.0",
   "icon": "icon.svg",
   "port": 8080,
-  "labels": { "brxsys.ai-ui": "1" }
+  "labels": { "brxsys.ai-ui": "1", "brxsys.task-view": "1" }
 }

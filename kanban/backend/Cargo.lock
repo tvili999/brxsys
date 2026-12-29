@@ -134,6 +134,7 @@ name = "brxsys-kanban"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "brxsys-task-view-api",
  "brxsys-tool-api",
  "futures-util",
  "getrandom 0.4.3",
@@ -150,6 +151,13 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "brxsys-task-view-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
