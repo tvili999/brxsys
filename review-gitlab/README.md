@@ -18,6 +18,11 @@ The merge request, its `versions` and its `diffs`, with all their pages. A versi
 or that stopped being it meanwhile, is read from `versions/:id`. Files that GitLab leaves out as
 `too_large` or `collapsed` are passed on as too large.
 
+The commits are in `commits`, and those of an older version in `versions/:id`. Neither says how many
+lines a commit added and removed, so the viewer asks for one commit at a time, which has its `stats`. A
+commit's files are its `diff`. It's asked for only by its whole hash, as GitLab would take the name of a
+branch too.
+
 Every request has a time limit, and everything for one answer has 45 seconds, as the viewer waits a
 minute. A list is read up to 100 pages and 64 MB, and is too large beyond that. Within the time, what
 can pass by itself is tried again: no connection, errors of the server, and rate limits.
