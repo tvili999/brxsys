@@ -1,0 +1,111 @@
+/* App-specific layout. Tokens, base styles and components come from @brxsys/ui-kit. */
+
+/* Inside the system's settings column, which already sets the margins. A little room is kept for
+   the cards' shadows, which the iframe would cut off at its edges. */
+.settings {
+  padding: 2px 2px 16px;
+}
+
+/* Errors can quote long URLs: they wrap instead of widening the page. */
+.settings .bx-banner-text {
+  overflow-wrap: anywhere;
+}
+
+.voices-error {
+  margin-top: var(--bx-space-4);
+}
+
+.voices-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--bx-space-2);
+  margin-top: var(--bx-space-4);
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.voices {
+  margin: var(--bx-space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.voice {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px 0;
+  border-top: 1px solid var(--bx-line);
+}
+
+.voice:last-child {
+  padding-bottom: 0;
+}
+
+.voice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bx-space-2) 14px;
+}
+
+/* On phones the actions move under the text when they don't fit beside it. */
+.voice-text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.voice-name {
+  margin: 0;
+  font-size: var(--bx-text-lead);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.voice-description {
+  margin: 2px 0 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.voice-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.voice-progress {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.voice-progress progress {
+  flex: 1;
+  min-width: 0;
+  height: 7px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--bx-surface-3);
+  overflow: hidden;
+  appearance: none;
+}
+
+.voice-progress progress::-webkit-progress-bar {
+  background: var(--bx-surface-3);
+}
+
+.voice-progress progress::-webkit-progress-value {
+  border-radius: 4px;
+  background: var(--bx-accent);
+  transition: width 0.3s;
+}
+
+.voice-progress progress::-moz-progress-bar {
+  border-radius: 4px;
+  background: var(--bx-accent);
+}
