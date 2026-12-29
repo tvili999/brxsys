@@ -11,6 +11,7 @@ import { FilesPanel } from './FilesPanel'
 import { Header } from './Header'
 import { MoveDialog } from './MoveDialog'
 import { FlagNotice, WaitingNotice } from './Notices'
+import { PipelinePanel } from './PipelinePanel'
 import type { Picked } from './shown'
 import { Subtasks } from './Subtasks'
 import { TaskTabs } from './TaskTabs'
@@ -26,6 +27,8 @@ type Props = {
   live: boolean
   /** Bumped when something may have changed it, to reload. */
   version: number
+  /** Bumped when its board's pipelines may have changed. */
+  pipelineVersion: number
   tab: Tab
   onTab: (tab: Tab) => void
   /** The run and step picked in the Execution tab. */
@@ -36,6 +39,8 @@ type Props = {
   /** The task is on another board than the page's: go there. */
   onBoard: (board: number, task: number) => void
   onDeleted: (board: number) => void
+  /** To a column's pipeline in the board's automations. */
+  onPipeline: (board: number, column: number) => void
 }
 
 /** A task as a page: header, description, subtasks and tabs, and a rail of its details. */
@@ -47,7 +52,8 @@ export function TaskPage({ taskId, version, onBoard, ...rest }: Props) {
     window.scrollTo?.(0, 0)
   }, [taskId])
 
-  if (!task) return <div className="task-page task-page--loading" aria-busy="true" />
+  // Another task's runs mustn't be taken for this one's.
+  if (task?.id !== taskId) return <div className="task-page task-page--loading" aria-busy="true" />
   return <LoadedPage page={{ ...page, task }} {...rest} />
 }
 
@@ -56,7 +62,7 @@ type LoadedProps = Omit<Props, 'taskId' | 'version' | 'onBoard'> & {
 }
 
 /** The page of a loaded task. Opening another one removes it, with the drafts in it. */
-function LoadedPage({ page, boards, me, live, tab, onTab, picked, onPick, onBack, onOpen, onDeleted }: LoadedProps) {
+function LoadedPage({ page, boards, me, live, tab, onTab, picked, onPick, onBack, onOpen, onDeleted, pipelineVersion, onPipeline }: LoadedProps) {
   const { task } = page
   const links = useLinks(page)
   const [dialog, setDialog] = useState<'move' | 'delete' | null>(null)
@@ -79,6 +85,7 @@ function LoadedPage({ page, boards, me, live, tab, onTab, picked, onPick, onBack
         <aside className="task-rail" aria-label="Details">
           <DetailsPanel page={page} links={links} board={board?.name ?? task.board_name} onOpen={onOpen} onMove={() => setDialog('move')} />
           <DependenciesPanel task={task} links={links} onOpen={onOpen} />
+          <PipelinePanel task={task} version={pipelineVersion} onEdit={() => onPipeline(task.board_id, task.column_id)} />
           <FilesPanel page={page} />
           <Button size="sm" variant="ghost" icon={<Trash2 />} className="rail-delete" onClick={() => setDialog('delete')}>
             Delete {task.type_name.toLowerCase()}

@@ -76,9 +76,10 @@ export function useRoute() {
       setRoute(next)
     }
   }, [])
-  // A link without a tab, or with an unknown one, gets the address of the tab it opened.
+  // A link without a tab, or with an unknown one, gets the address of the tab it opened. From the
+  // address: the page's own effects, which run first, may have gone on from `route`.
   useEffect(() => {
-    if (route.task !== null) navigate(route, true)
+    if (route.task !== null) navigate(parseRoute(window.location.hash), true)
   }, [route, navigate])
   return [route, navigate] as const
 }

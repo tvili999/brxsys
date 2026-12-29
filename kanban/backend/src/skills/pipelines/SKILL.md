@@ -116,13 +116,17 @@ user would see them, with the placeholders) instead of an agent session.
 ## Reading runs: why did it fail?
 
 - `GET $K/tasks/<task>/runs` lists the task's runs, newest first. `GET $K/runs/<run>` returns
-  one run.
+  one run, with its `pipeline`.
 - **A run has:** `status` (`running`, `succeeded`, `failed` or `stopped`), a `reason`, the
   `column_name` it started in, the `username` whose sessions it uses, and `steps`.
 - **Each step has:** `name`, `round` (which time this step ran in the run), `status` (`queued`,
   `running`, `waiting`, `succeeded`, `failed` or `stopped`), `kind` (`agent` or `script`),
   `session_id`, `session_removed`, a script step's `script_package` and `script_run_id`, and the
   `summary` (the agent's report, or the script run's status, exit code and output).
+- **A run's `pipeline`** is the copy it started with (`nodes` and `edges` as above), whatever became
+  of the column's since. A step's `node_id` is its node's `id`, and move nodes also have
+  `target_column_name`, what their column was called. The list of runs leaves it out, as the
+  prompts make it big.
 - The task's `flag` (in `GET $K/tasks/<id>`) says why its last run failed.
 
 How to read a run:

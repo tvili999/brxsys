@@ -86,6 +86,10 @@ pub struct Node {
     /// The column a `move` node moves the task to; `None` until it's picked, or once the column
     /// is deleted.
     pub target_column_id: Option<i64>,
+    /// What that column was called, in a run's copy only: the column may be gone by the time
+    /// someone looks at the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_column_name: Option<String>,
 }
 
 #[derive(FromRow)]
@@ -175,11 +179,43 @@ pub async fn of_column(conn: &mut SqliteConnection, column_id: i64) -> Result<Pi
                 y: row.y,
                 config: serde_json::from_str(&row.config).unwrap_or_else(|_| json!({})),
                 target_column_id: row.target_column_id,
+                target_column_name: None,
             })
             .collect(),
         edges,
         updated_at,
     })
+}
+
+/// Fills in what the columns of a run's move nodes are called, where its copy doesn't say yet. One
+/// that's gone is named by its deletion's event.
+pub async fn name_targets(
+    conn: &mut SqliteConnection,
+    pipeline: &mut Pipeline,
+) -> Result<(), ApiError> {
+    for node in &mut pipeline.nodes {
+        let Some(target) = node.target_column_id else {
+            continue;
+        };
+        if node.target_column_name.is_some() {
+            continue;
+        }
+        node.target_column_name = sqlx::query_scalar("SELECT name FROM columns WHERE id = ?")
+            .bind(target)
+            .fetch_optional(&mut *conn)
+            .await?;
+        if node.target_column_name.is_none() {
+            let deletion: Option<String> = sqlx::query_scalar(
+                "SELECT summary FROM events
+                 WHERE kind = 'column.deleted' AND json_extract(data, '$.column_id') = ?",
+            )
+            .bind(target)
+            .fetch_optional(&mut *conn)
+            .await?;
+            node.target_column_name = deletion.as_deref().and_then(boards::deleted_name);
+        }
+    }
+    Ok(())
 }
 
 /// Every column's pipeline on a board, in the columns' order.
@@ -465,6 +501,7 @@ async fn save(
             y: input.y.clamp(-MAX_COORD, MAX_COORD),
             config,
             target_column_id,
+            target_column_name: None,
         });
     }
     let starts = nodes.iter().filter(|node| node.kind == "start").count();

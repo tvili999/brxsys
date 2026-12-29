@@ -406,6 +406,12 @@ async fn move_column(
     Ok(Json(columns))
 }
 
+/// The column's name in the summary of its `column.deleted` event.
+pub fn deleted_name(summary: &str) -> Option<String> {
+    let name = summary.strip_prefix("deleted the column “")?;
+    Some(name.strip_suffix('”')?.to_owned())
+}
+
 /// Deletes an empty column; a board keeps at least one.
 async fn delete_column(
     user: User,
