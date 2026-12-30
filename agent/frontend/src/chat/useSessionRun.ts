@@ -36,8 +36,8 @@ export type Live = {
   current: string | null
   /** Results of the reply's calls that finished, by call id, until they're stored. */
   results: Record<string, ToolResultBlock>
-  /** The latest state of each subagent the run started, by session id; kept after it, for the
-   * ones that ended with it. */
+  /** The latest state of each subagent that told the run how it goes, by session id; kept after
+   * it, for the ones that ended by then. */
   subagents: Record<number, SubagentState>
   /** The newest message the last run knew of; a newer one makes its error out of date. */
   newest: number
@@ -389,7 +389,8 @@ export function useSessionRun(
             link.resumable = true
             if (reconnected) {
               replyHeard = false
-              // The run tells the reply so far, its calls and what waits again, from where it is.
+              // The run tells the reply so far, its calls, its subagents and what waits again, from
+              // where it is. It may be a later run: a subagent that ended before it isn't told of.
               updateRun(session, (run) => ({
                 ...run,
                 compacting: false,
@@ -397,6 +398,7 @@ export function useSessionRun(
                 results: NO_RESULTS,
                 current: null,
                 approval: null,
+                subagents: NO_SUBAGENTS,
                 reconnecting: false,
               }))
             }

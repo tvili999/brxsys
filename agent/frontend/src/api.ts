@@ -234,7 +234,7 @@ export type RunEvent =
   | { type: 'tool_result'; id: string; content: (TextBlock | ImageBlock)[]; is_error: boolean }
   /** How full the context is now: after a reply that said what it took, or a compaction. */
   | ({ type: 'usage' } & ContextSize)
-  /** One of the subagents the run started changed: it started, called a tool, waits for an
+  /** One of the session's subagents changed: it started, called a tool, waits for an
    * approval or got one, or ended. A page attaching mid-run gets each one's latest. */
   | ({ type: 'subagent' } & SubagentState)
   | { type: 'error'; message: string }
