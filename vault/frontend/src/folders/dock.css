@@ -25,6 +25,18 @@
   border: 1px solid var(--bx-line);
 }
 
+.top-level-drop {
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--bx-accent);
+  color: var(--bx-accent-text);
+  font-weight: 600;
+}
+
+.top-level-drop--over {
+  background: var(--bx-accent-soft);
+}
+
 .selection-count {
   flex: 1;
   font-weight: 600;

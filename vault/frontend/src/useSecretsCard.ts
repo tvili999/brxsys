@@ -1,13 +1,18 @@
 import { useToast } from '@brxsys/ui-kit'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Entry } from './api'
+import { nameOf } from './folders/dragging'
 import type { FolderAction } from './folders/FolderMenu'
 import { countOf, movedTo, type Place } from './folders/moving'
 import { focusRow, folderRow, secretRow } from './folders/rows'
 import type { FolderNode } from './folders/tree'
+import { useDrag } from './folders/useDrag'
 import { useFolderDialogs } from './folders/useFolderDialogs'
 import { useMoveSecrets } from './folders/useMoveSecrets'
 import type { Vault } from './useVault'
+
+const SUCCESS_SHOWN_MS = 3_000
+const FAILURE_SHOWN_MS = 10_000
 
 const rowsOf = (secrets: Entry[]) => secrets.map(({ id }) => secretRow(id))
 
@@ -50,6 +55,18 @@ export function useSecretsCard(vault: Vault) {
     },
   })
 
+  const drag = useDrag({
+    tree,
+    selected: selection.selected,
+    reload: vault.load,
+    onMoved: (dragged, place) => {
+      toast({ message: movedTo(nameOf(dragged), place), duration: SUCCESS_SHOWN_MS })
+      if (dragged.kind === 'secrets' && dragged.secrets.some(selection.has)) selection.clear()
+    },
+    onFailed: (dragged, reason) =>
+      toast({ tone: 'rose', message: `Couldn’t move ${nameOf(dragged)}: ${reason}`, duration: FAILURE_SHOWN_MS }),
+  })
+
   const pick = (action: FolderAction, shown: FolderNode) => {
     const folder = tree.byId.get(shown.id) ?? shown
     if (action === 'new-secret') vault.newEntry(folder.id)
@@ -61,6 +78,7 @@ export function useSecretsCard(vault: Vault) {
     treeRef,
     dialogs,
     move,
+    drag,
     pick,
     clearSelection: () => {
       selection.clear()

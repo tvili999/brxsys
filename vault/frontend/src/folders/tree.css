@@ -35,6 +35,17 @@
   background: var(--bx-accent-soft);
 }
 
+.tree-row--dragged {
+  opacity: 0.45;
+}
+
+.tree-row--drop,
+.tree-row--drop:hover {
+  outline: 1.5px dashed var(--bx-accent);
+  outline-offset: -1.5px;
+  background: var(--bx-accent-soft);
+}
+
 .tree-row > .tree-check {
   position: absolute;
   top: 10px;

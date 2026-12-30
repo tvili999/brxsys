@@ -5,6 +5,7 @@ import type { Entry } from '../api'
 import { ScopePill } from '../ScopePill'
 import { folderRow, moveWithKey, secretRow } from './rows'
 import type { FolderNode, Tree } from './tree'
+import type { Drag } from './useDrag'
 import './tree.css'
 
 type Actions = {
@@ -14,6 +15,7 @@ type Actions = {
   isSelected: (entry: Entry) => boolean
   onSelect: (entry: Entry) => void
   folderMenu: (folder: FolderNode) => ReactNode
+  drag: Drag
 }
 
 const indented = (depth: number) => ({ '--depth': depth }) as CSSProperties
@@ -57,7 +59,16 @@ function FolderItem({ folder, depth, ...actions }: { folder: FolderNode; depth: 
   const isEmpty = folder.folders.length + folder.entries.length === 0
   return (
     <li>
-      <div className="tree-row" style={indented(depth)}>
+      <div
+        className={cx(
+          'tree-row',
+          actions.drag.isDragged(folder) && 'tree-row--dragged',
+          actions.drag.isOver(folder) && 'tree-row--drop',
+        )}
+        style={indented(depth)}
+        {...actions.drag.folderSource(folder)}
+        {...actions.drag.target(folder)}
+      >
         <button
           type="button"
           className="tree-button tree-folder"
@@ -97,7 +108,15 @@ function SecretItem({ entry, depth, ...actions }: { entry: Entry; depth: number 
   const selected = actions.isSelected(entry)
   return (
     <li>
-      <div className={cx('tree-row', selected && 'tree-row--selected')} style={indented(depth)}>
+      <div
+        className={cx(
+          'tree-row',
+          selected && 'tree-row--selected',
+          actions.drag.isDragged(entry) && 'tree-row--dragged',
+        )}
+        style={indented(depth)}
+        {...actions.drag.secretSource(entry)}
+      >
         <Checkbox
           className="tree-check"
           aria-label={`Select ${entry.name}`}
