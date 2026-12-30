@@ -8,8 +8,9 @@ use serde::Deserialize;
 use crate::{
     AppState, address,
     error::{Path, Query, Refusal},
-    gitlab::Failure,
-    reviews::{Asked, Diff, Opened, open, with_names},
+    gitlab::{Failure, Session},
+    reviews::{Asked, Diff, Opened, open, refusal, with_names},
+    store::Server,
     user::User,
 };
 
@@ -37,10 +38,11 @@ async fn commit(
     Query(asked): Query<Asked>,
 ) -> Result<Json<Commit>, Refusal> {
     let opened = open(user, &state, &asked.url).await?;
-    let found = opened.commit(&id).await;
+    let repository = opened.repository();
+    let found = repository.commit(&id).await;
     found
-        .map(Json)
-        .map_err(|failure| opened.commit_refusal(&id, failure))
+        .map(|found| Json(found.commit()))
+        .map_err(|failure| repository.refusal(&id, &failure))
 }
 
 async fn commit_files(
@@ -50,25 +52,70 @@ async fn commit_files(
     Query(asked): Query<Asked>,
 ) -> Result<Json<Files>, Refusal> {
     let opened = open(user, &state, &asked.url).await?;
-    let found = opened.commit_files(id.clone()).await;
+    let repository = opened.repository();
+    let found = repository.files(&id).await;
     found
         .map(Json)
-        .map_err(|failure| opened.commit_refusal(&id, failure))
+        .map_err(|failure| repository.refusal(&id, &failure))
 }
 
 const SHORT_ID: usize = 8;
 
-fn is_whole_id(id: &str) -> bool {
+pub fn is_whole_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-impl Opened<'_> {
+pub struct Repository<'a> {
+    pub server: &'a Server,
+    pub session: &'a Session<'a>,
+    pub project: &'a str,
+}
+
+impl Repository<'_> {
+    pub fn url(&self, rest: &[&str]) -> Url {
+        let parts = ["projects", self.project, "repository"];
+        self.session.url(&[&parts, rest].concat())
+    }
+
     fn commit_url(&self, id: &str, rest: &[&str]) -> Result<Url, Failure> {
         if !is_whole_id(id) {
             return Err(Failure::NotFound);
         }
-        let parts = ["projects", &self.at.project, "repository", "commits", id];
-        Ok(self.session.url(&[&parts, rest].concat()))
+        Ok(self.url(&[&["commits", id], rest].concat()))
+    }
+
+    pub async fn commit(&self, id: &str) -> Result<Listed, Failure> {
+        self.session.get(&self.commit_url(id, &[])?).await
+    }
+
+    pub async fn files(&self, id: &str) -> Result<Files, Failure> {
+        let url = with_names(self.commit_url(id, &["diff"])?);
+        let diffs: Vec<Diff> = self.session.list(&url).await?;
+        Ok(Files {
+            version: id.to_owned(),
+            files: diffs.into_iter().map(Diff::file).collect(),
+            incomplete: false,
+        })
+    }
+
+    pub fn refusal(&self, id: &str, failure: &Failure) -> Refusal {
+        if *failure != Failure::NotFound {
+            return refusal(self.server, failure);
+        }
+        let short: String = id.chars().take(SHORT_ID).collect();
+        let name = address::short(&self.server.address);
+        let error = format!("{name} has no commit {short} that your account can see.");
+        Refusal::new(StatusCode::NOT_FOUND, error)
+    }
+}
+
+impl Opened<'_> {
+    fn repository(&self) -> Repository<'_> {
+        Repository {
+            server: &self.server,
+            session: &self.session,
+            project: &self.at.project,
+        }
     }
 
     async fn commits(&self, asked: &str) -> Result<Commits, Failure> {
@@ -92,31 +139,6 @@ impl Opened<'_> {
             commits: newest_first.into_iter().rev().map(Listed::commit).collect(),
         })
     }
-
-    async fn commit(&self, id: &str) -> Result<Commit, Failure> {
-        let found: Listed = self.session.get(&self.commit_url(id, &[])?).await?;
-        Ok(found.commit())
-    }
-
-    async fn commit_files(&self, id: String) -> Result<Files, Failure> {
-        let url = with_names(self.commit_url(&id, &["diff"])?);
-        let diffs: Vec<Diff> = self.session.list(&url).await?;
-        Ok(Files {
-            version: id,
-            files: diffs.into_iter().map(Diff::file).collect(),
-            incomplete: false,
-        })
-    }
-
-    fn commit_refusal(&self, id: &str, failure: Failure) -> Refusal {
-        if failure != Failure::NotFound {
-            return self.refusal(failure);
-        }
-        let short: String = id.chars().take(SHORT_ID).collect();
-        let name = address::short(&self.server.address);
-        let error = format!("{name} has no commit {short} that your account can see.");
-        Refusal::new(StatusCode::NOT_FOUND, error)
-    }
 }
 
 #[derive(Deserialize)]
@@ -125,7 +147,7 @@ struct WithCommits {
 }
 
 #[derive(Deserialize)]
-struct Listed {
+pub struct Listed {
     id: String,
     author_name: String,
     authored_date: String,
@@ -140,7 +162,7 @@ struct Stats {
 }
 
 impl Listed {
-    fn commit(self) -> Commit {
+    pub fn commit(self) -> Commit {
         Commit {
             id: self.id,
             author: self.author_name,
