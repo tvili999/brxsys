@@ -6,8 +6,12 @@
 //! who knows its name, and is never listed.
 //!
 //! - `GET /api/v1/entries`: what there is, without values.
-//! - `GET /api/v1/entries/{name}`: an entry, with its text values; files only described.
-//! - `GET /api/v1/entries/{name}/{field}`: one field: the value as plain text, or the file.
+//! - `GET /api/v1/entries/{name}`: an entry, with its text values and current one-time codes; files
+//!   only described.
+//! - `GET /api/v1/entries/{name}/{field}`: one field: the value as plain text, or the file. For a
+//!   one-time code it's the current one, and `X-Code-Expires-In` says for how many seconds.
+//!
+//! Nothing here answers a one-time code's setup key.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -24,10 +28,12 @@ use crate::{
     AppState,
     entries::{download, store},
     error::ApiError,
-    store::{Body, Field, Kind, Store},
+    store::{Body, Kind, Store},
     temporary::{PREFIX, short_name},
     user::{Caller, User},
 };
+
+const CODE_EXPIRES_IN: &str = "x-code-expires-in";
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -70,7 +76,6 @@ async fn list(
                     .body
                     .fields
                     .into_iter()
-                    .map(Field::with_code_unsupported)
                     .map(|field| ListedField {
                         name: field.name,
                         kind: field.kind,
@@ -92,8 +97,8 @@ struct Read {
     /// When a temporary entry deletes itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     expires_at: Option<String>,
-    /// By name, so `jq -r .fields.token` gets one: text and secret fields as their value, file
-    /// fields as what the file is (read it on its own).
+    /// By name, so `jq -r .fields.token` gets one: text and secret fields as their value, one-time
+    /// codes as the current one, file fields as what the file is (read it on its own).
     fields: BTreeMap<String, FieldValue>,
 }
 
@@ -123,13 +128,14 @@ async fn entry(
         .into_iter()
         .filter(|field| !field.is_unknown())
         .map(|field| {
-            let value = match field.file {
-                Some(file) => FieldValue::File {
+            let value = match (field.file, field.totp) {
+                (Some(file), _) => FieldValue::File {
                     file: file.name,
                     content_type: file.content_type,
                     size: file.size,
                 },
-                None => FieldValue::Text(field.value.unwrap_or_default()),
+                (None, Some(totp)) => FieldValue::Text(totp.current_code().code),
+                (None, None) => FieldValue::Text(field.value.unwrap_or_default()),
             };
             (field.name, value)
         })
@@ -144,8 +150,8 @@ async fn entry(
     }))
 }
 
-/// One field: a value as plain text (as it is, without a newline added), or a file as it was
-/// uploaded.
+/// One field: a value or the current one-time code as plain text (as it is, without a newline
+/// added), or a file as it was uploaded.
 async fn field(
     State(state): State<AppState>,
     caller: Caller,
@@ -167,22 +173,25 @@ async fn field(
     };
     field.ensure_readable()?;
     tracing::info!(%caller, entry = log_name, field = field.name, "read a field");
-    Ok(match field.file {
-        Some(file) => {
-            let content = if temporary {
-                let content = store.temporary.file(&file).await;
-                content.map_err(|err| missing(err, &name))?
-            } else {
-                store.file(&file).await?
-            };
-            download(file, content)
-        }
-        None => (
-            [(header::CONTENT_TYPE, "text/plain; charset=utf-8".to_owned())],
-            field.value.unwrap_or_default(),
-        )
-            .into_response(),
-    })
+    if let Some(totp) = field.totp {
+        let issued = totp.current_code();
+        let expires_in = [(CODE_EXPIRES_IN, issued.expires_in.to_string())];
+        return Ok((expires_in, plain_text(issued.code)).into_response());
+    }
+    if let Some(file) = field.file {
+        let content = if temporary {
+            let content = store.temporary.file(&file).await;
+            content.map_err(|err| missing(err, &name))?
+        } else {
+            store.file(&file).await?
+        };
+        return Ok(download(file, content));
+    }
+    Ok(plain_text(field.value.unwrap_or_default()))
+}
+
+fn plain_text(text: String) -> Response {
+    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response()
 }
 
 /// An entry a name led to, ordinary or temporary.
@@ -217,7 +226,7 @@ pub async fn find(store: &Store, user: Option<User>, name: &str) -> Result<Found
                     name: entry.name,
                     shared: true,
                     folder: None,
-                    body: entry.body.with_codes_unsupported(),
+                    body: entry.body,
                     expires_at: Some(entry.expires_at),
                 });
             }
@@ -235,7 +244,7 @@ pub async fn find(store: &Store, user: Option<User>, name: &str) -> Result<Found
         name: entry.name,
         shared: entry.owner.is_none(),
         folder: entry.folder_path,
-        body: entry.body.with_codes_unsupported(),
+        body: entry.body,
         expires_at: None,
     })
 }

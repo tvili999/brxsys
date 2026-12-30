@@ -266,9 +266,6 @@ async fn create_with_key(
                     err.column()
                 ))
             })?;
-            if input.fields.iter().any(FieldInput::is_one_time_code) {
-                return Err(bad("a one-time code can only be saved in the vault's page"));
-            }
             input.create(&state).await?
         }
     };
