@@ -20,13 +20,20 @@ use brxsys_review_provider_api::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    merging::{self, Changes},
     projects,
     samples::{self, ADDRESS, Behaviour, HOST, Sample},
     user::User,
 };
 
-/// The users with a connected account.
-type Accounts = Arc<Mutex<HashSet<i64>>>;
+#[derive(Default)]
+pub struct Memory {
+    /// The users with a connected account.
+    accounts: Mutex<HashSet<i64>>,
+    pub changes: Mutex<Changes>,
+}
+
+pub type Shared = Arc<Memory>;
 
 pub struct Refusal(StatusCode, Error);
 
@@ -42,6 +49,13 @@ impl Refusal {
                 outdated: false,
             },
         )
+    }
+
+    pub fn outdated() -> Self {
+        let error = "There’s a newer version, so nothing was done.";
+        let mut refusal = Self::new(StatusCode::CONFLICT, error);
+        refusal.1.outdated = true;
+        refusal
     }
 }
 
@@ -59,11 +73,12 @@ pub fn router() -> Router {
         .route(COMMITS_PATH, get(commits))
         .route(COMMIT_PATH, get(commit))
         .route(COMMIT_FILES_PATH, get(commit_files))
+        .merge(merging::router())
         .merge(projects::router())
         .route("/api/health", get(StatusCode::OK))
         .route("/api/samples", get(list))
         .route("/api/account", get(account).put(connect).delete(disconnect))
-        .with_state(Accounts::default())
+        .with_state(Shared::default())
 }
 
 async fn provider(_user: User) -> Json<Provider> {
@@ -73,57 +88,57 @@ async fn provider(_user: User) -> Json<Provider> {
         projects: true,
         discussions: false,
         commits: true,
-        merging: false,
+        merging: true,
     })
 }
 
 #[derive(Deserialize)]
-struct Asked {
-    url: String,
+pub struct Asked {
+    pub url: String,
 }
 
 async fn review(
     user: User,
-    State(accounts): State<Accounts>,
+    State(memory): State<Shared>,
     Query(asked): Query<Asked>,
 ) -> Result<Json<Review>, Refusal> {
-    Ok(Json(find(user, &accounts, &asked.url).await?.review()))
+    Ok(Json(find(user, &memory, &asked.url).await?.review()))
 }
 
 /// Samples have only their newest version, so that's what is answered whichever was asked for.
 async fn files(
     user: User,
-    State(accounts): State<Accounts>,
+    State(memory): State<Shared>,
     Query(asked): Query<Asked>,
 ) -> Result<Json<Files>, Refusal> {
-    Ok(Json(find(user, &accounts, &asked.url).await?.files()))
+    Ok(Json(find(user, &memory, &asked.url).await?.files()))
 }
 
 async fn commits(
     user: User,
-    State(accounts): State<Accounts>,
+    State(memory): State<Shared>,
     Query(asked): Query<Asked>,
 ) -> Result<Json<Commits>, Refusal> {
-    Ok(Json(find(user, &accounts, &asked.url).await?.commits()))
+    Ok(Json(find(user, &memory, &asked.url).await?.commits()))
 }
 
 async fn commit(
     user: User,
-    State(accounts): State<Accounts>,
+    State(memory): State<Shared>,
     Path(id): Path<String>,
     Query(asked): Query<Asked>,
 ) -> Result<Json<Commit>, Refusal> {
-    let sample = find(user, &accounts, &asked.url).await?;
+    let sample = find(user, &memory, &asked.url).await?;
     sample.commit(&id).map(Json).ok_or_else(no_commit)
 }
 
 async fn commit_files(
     user: User,
-    State(accounts): State<Accounts>,
+    State(memory): State<Shared>,
     Path(id): Path<String>,
     Query(asked): Query<Asked>,
 ) -> Result<Json<Files>, Refusal> {
-    let sample = find(user, &accounts, &asked.url).await?;
+    let sample = find(user, &memory, &asked.url).await?;
     sample.commit_files(&id).map(Json).ok_or_else(no_commit)
 }
 
@@ -133,12 +148,12 @@ fn no_commit() -> Refusal {
 }
 
 /// The sample at the address, once it has behaved as it's made to.
-async fn find(User(user): User, accounts: &Accounts, url: &str) -> Result<Sample, Refusal> {
+pub async fn find(User(user): User, memory: &Memory, url: &str) -> Result<Sample, Refusal> {
     let number = samples::number_in(url).ok_or_else(|| {
         let error = format!("That isn’t the address of a merge request at {HOST}.");
         Refusal::new(StatusCode::BAD_REQUEST, error)
     })?;
-    let sample = samples::all()
+    let mut sample = samples::all()
         .into_iter()
         .find(|sample| sample.number == number)
         .ok_or_else(|| {
@@ -152,7 +167,7 @@ async fn find(User(user): User, accounts: &Accounts, url: &str) -> Result<Sample
             let error = format!("{HOST} doesn’t answer.");
             return Err(Refusal::new(StatusCode::BAD_GATEWAY, error));
         }
-        Behaviour::NeedsAccount if !accounts.lock().unwrap().contains(&user) => {
+        Behaviour::NeedsAccount if !memory.accounts.lock().unwrap().contains(&user) => {
             return Err(Refusal(
                 StatusCode::FORBIDDEN,
                 Error {
@@ -165,6 +180,7 @@ async fn find(User(user): User, accounts: &Accounts, url: &str) -> Result<Sample
         }
         Behaviour::NeedsAccount => {}
     }
+    memory.changes.lock().unwrap().put_on(&mut sample, user);
     Ok(sample)
 }
 
@@ -188,17 +204,17 @@ struct Account {
     connected: bool,
 }
 
-async fn account(User(user): User, State(accounts): State<Accounts>) -> Json<Account> {
-    let connected = accounts.lock().unwrap().contains(&user);
+async fn account(User(user): User, State(memory): State<Shared>) -> Json<Account> {
+    let connected = memory.accounts.lock().unwrap().contains(&user);
     Json(Account { connected })
 }
 
-async fn connect(User(user): User, State(accounts): State<Accounts>) -> StatusCode {
-    accounts.lock().unwrap().insert(user);
+async fn connect(User(user): User, State(memory): State<Shared>) -> StatusCode {
+    memory.accounts.lock().unwrap().insert(user);
     StatusCode::NO_CONTENT
 }
 
-async fn disconnect(User(user): User, State(accounts): State<Accounts>) -> StatusCode {
-    accounts.lock().unwrap().remove(&user);
+async fn disconnect(User(user): User, State(memory): State<Shared>) -> StatusCode {
+    memory.accounts.lock().unwrap().remove(&user);
     StatusCode::NO_CONTENT
 }
