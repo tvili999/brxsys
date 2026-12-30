@@ -31,9 +31,9 @@ const IMAGE_CHARS: usize = 1_500 * IN_CHARS / TOKENS;
 /// Starts the note, with its number for `{number}`.
 const HEADER: &str = "[Note {number}, of folded work. The user's messages and your answers from it are \
 above, word for word. Your reasoning, the tool calls and their results are gone from this conversation, \
-and this note is what you wrote down of them. What it doesn't say, you don't know any more: look it up \
-again rather than guess, where it was or with work_read (note {number}), and read a file again before \
-you change it.]";
+and this note is what you wrote down of them. What it doesn't say, you don't know any more, not even a \
+unit or a currency: look it up again rather than guess, where it was or with work_read (note {number}), \
+and read a file again before you change it.]";
 
 #[derive(Serialize, FromRow, Clone, Debug)]
 pub struct Fold {
