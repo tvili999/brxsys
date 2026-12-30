@@ -3,8 +3,10 @@ import { ArrowRight, ExternalLink, GitBranch } from '@brxsys/ui-kit/icons'
 import type { Files, Review, ReviewState } from './contract'
 import { countLines } from './files'
 import { LineCounts } from './LineCounts'
+import { MergeControls, MergeNotes } from './MergeControls'
 import { Switch } from './Switch'
 import type { Layout } from './useLayout'
+import type { MergingView } from './useMerging'
 
 const STATES = {
   open: { label: 'Open', tone: 'green' },
@@ -17,6 +19,8 @@ type SummaryProps = {
   review: Review
   files: Files | null
   providerName: string
+  merging: MergingView
+  small: boolean
   titled: boolean
   /** Null when there's nothing to choose. */
   layout: Layout | null
@@ -24,8 +28,8 @@ type SummaryProps = {
 }
 
 /** What the merge request is, in a line. */
-export function Summary({ review, files, providerName, titled, layout, onLayout }: SummaryProps) {
-  const { label, tone } = STATES[review.state]
+export function Summary({ review, files, providerName, merging, small, titled, layout, onLayout }: SummaryProps) {
+  const { label, tone } = STATES[merging.isMerged ? 'merged' : review.state]
   return (
     <header className="summary">
       {titled && (
@@ -62,7 +66,9 @@ export function Summary({ review, files, providerName, titled, layout, onLayout 
             onChange={onLayout}
           />
         )}
+        <MergeControls view={merging} review={review} service={providerName} hasRoom={!small} />
       </div>
+      <MergeNotes view={merging} review={review} service={providerName} hasRoom={!small} />
     </header>
   )
 }

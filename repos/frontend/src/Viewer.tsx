@@ -13,7 +13,7 @@ type ViewerProps = {
 
 /** The merge request at an address, or why it isn't shown. */
 export function Viewer({ address, commit, onCommit, inTask = false }: ViewerProps) {
-  const { shown, outdated, updating, retry, connect, update } = useReview(system, address)
+  const { shown, outdated, updating, retry, connect, update, lookAgain } = useReview(system, address)
   switch (shown.state) {
     case 'loading':
       return <Loading />
@@ -32,6 +32,8 @@ export function Viewer({ address, commit, onCommit, inTask = false }: ViewerProp
           onCommit={onCommit}
           onConnect={connect}
           titled={!inTask}
+          lookAgain={lookAgain}
+          showNewer={update}
           news={outdated ? { coming: updating, show: update } : null}
         />
       )

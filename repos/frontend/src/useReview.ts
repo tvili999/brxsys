@@ -16,6 +16,7 @@ export function useReview(system: System, address: string) {
   const [updating, setUpdating] = useState(false)
   /** Counts the openings: only the last one's answer is taken. */
   const opening = useRef(0)
+  const isUpdating = useRef(false)
 
   const open = useCallback(async () => {
     const mine = ++opening.current
@@ -28,6 +29,7 @@ export function useReview(system: System, address: string) {
     })
     setOutdated(false)
     setUpdating(false)
+    isUpdating.current = false
   }, [system, address])
 
   /** The answers on their way don't matter any more. */
@@ -46,8 +48,8 @@ export function useReview(system: System, address: string) {
   }, [shown])
 
   const provider = shown.state === 'ready' ? shown.provider : null
-  useWhileVisible(ASK_AGAIN_MS, async () => {
-    if (!provider) return
+  const lookAgain = useCallback(async () => {
+    if (!provider || isUpdating.current) return
     const mine = opening.current
     const review = await askAgain(system, provider, address)
     if (!review || mine !== opening.current) return
@@ -59,7 +61,14 @@ export function useReview(system: System, address: string) {
       return { ...now, review: { ...review, version: now.review.version } }
     })
     setOutdated(review.version !== version.current)
-  })
+  }, [system, provider, address])
+  useWhileVisible(ASK_AGAIN_MS, lookAgain)
+
+  const update = useCallback(() => {
+    setUpdating(true)
+    isUpdating.current = true
+    void open()
+  }, [open])
 
   return {
     shown,
@@ -76,9 +85,7 @@ export function useReview(system: System, address: string) {
       setShown({ state: 'connect', provider, page })
     },
     /** Shows the newer changes, with the old ones there until they've come. */
-    update() {
-      setUpdating(true)
-      void open()
-    },
+    update,
+    lookAgain,
   }
 }
