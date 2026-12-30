@@ -8,7 +8,7 @@ export type Filter = { state: ListedState; search: string }
 
 export const EVERY_OPEN_ONE: Filter = { state: 'open', search: '' }
 
-export type ListedReview = Omit<Review, 'version'> & { updatedAt: string | null; comments: number | null }
+export type ListedReview = Omit<Review, 'version'> & { updatedAt: string | null; comments: number | null; isFromFork: boolean }
 
 export type ReviewPage = { reviews: ListedReview[]; next: string | null }
 
@@ -22,7 +22,7 @@ export function eachOnce(reviews: ListedReview[]): ListedReview[] {
 function readListed(data: unknown): ListedReview {
   const from = fields(data)
   const updatedAt = typeof from.updated_at === 'string' && !Number.isNaN(Date.parse(from.updated_at)) ? from.updated_at : null
-  return { ...readAbout(from), updatedAt, comments: count(from.comments) }
+  return { ...readAbout(from), updatedAt, comments: count(from.comments), isFromFork: from.from_fork === true }
 }
 
 export function readReviewPage(data: unknown): ReviewPage {

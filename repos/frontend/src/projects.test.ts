@@ -29,7 +29,7 @@ describe('a project', () => {
 })
 
 describe('the hosts', () => {
-  const known = (pkg: string, projects: boolean, ...addresses: string[]): Known => ({ pkg, name: pkg, addresses, projects, reviews: true, discussions: false, commits: false, merging: false })
+  const known = (pkg: string, projects: boolean, ...addresses: string[]): Known => ({ pkg, name: pkg, addresses, projects, reviews: true, graph: false, discussions: false, commits: false, merging: false })
 
   it('are those of the providers that have projects, each once', () => {
     const all = [known('b', true, 'https://b.example.com/', 'https://a.example.com/git/'), known('c', true, 'https://b.example.com/'), known('d', false, 'https://d.example.com/')]

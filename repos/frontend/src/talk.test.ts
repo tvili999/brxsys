@@ -57,7 +57,7 @@ function provider() {
         return behaviour ? behaviour(done) : Response.json(done())
       },
     },
-    provider: { pkg: 'git', name: 'Git', addresses: [], projects: true, reviews: true, discussions: true, commits: true, merging: false },
+    provider: { pkg: 'git', name: 'Git', addresses: [], projects: true, reviews: true, graph: false, discussions: true, commits: true, merging: false },
     address: 'https://git.example.com/1',
   }
   let now = 1_000_000

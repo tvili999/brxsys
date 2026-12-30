@@ -4,7 +4,7 @@ import { OpenProject } from './openProject'
 
 const address = 'https://git.example.com/example/shop'
 const settle = () => new Promise((done) => setTimeout(done, 5))
-const known: Known = { pkg: 'git', name: 'Git', addresses: ['https://git.example.com/'], projects: true, reviews: true, discussions: false, commits: false, merging: false }
+const known: Known = { pkg: 'git', name: 'Git', addresses: ['https://git.example.com/'], projects: true, reviews: true, graph: false, discussions: false, commits: false, merging: false }
 
 function world(provider: Partial<Known> = {}, guessed: Known | null = null) {
   const world = { packages: ['git'] as string[] | null, asked: [] as string[], projectStatus: 200 }
