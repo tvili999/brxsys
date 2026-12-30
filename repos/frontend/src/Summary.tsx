@@ -74,7 +74,7 @@ export function Summary({ review, files, providerName, merging, small, titled, b
   )
 }
 
-function FilesCount({ files: { files, incomplete } }: { files: Files }) {
+export function FilesCount({ files: { files, incomplete } }: { files: Files }) {
   return (
     <>
       <span className="summary-count">

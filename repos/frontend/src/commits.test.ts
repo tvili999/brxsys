@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readCommits, stepFrom, whatIsShown, writtenAt, type Commit } from './commits'
+import { readCommits, stepFrom, whatIsShown, writtenAt, writtenOn, type Commit } from './commits'
 import { Nonsense } from './contract'
 
 const commit = (id: string): Commit => ({ id, author: 'Anna', created_at: '2026-05-04T08:15:00Z', message: id, added: null, removed: null })
@@ -62,4 +62,6 @@ it('says the year only when it isn’t this one', () => {
   expect(writtenAt('2026-05-04T08:15:00Z', now)).not.toContain('2026')
   expect(writtenAt('2024-05-04T08:15:00Z', now)).toContain('2024')
   expect(writtenAt('soon', now)).toBe(null)
+  expect(writtenOn('2026-05-04T12:15:00Z', now)).toBe('May 4')
+  expect(writtenOn('2024-05-04T12:15:00Z', now)).toBe('May 4, 2024')
 })

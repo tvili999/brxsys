@@ -50,9 +50,15 @@ export function stepFrom(shown: Shown, commits: Commit[] | null, by: 1 | -1): St
   return { to: number === 0 ? null : commits[number - 1].id }
 }
 
-export function writtenAt(at: string, now = new Date()): string | null {
+const CLOCK = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const
+
+export const writtenAt = (at: string, now = new Date()) => said(at, now, CLOCK)
+
+export const writtenOn = (at: string, now = new Date()) => said(at, now, {})
+
+function said(at: string, now: Date, clock: Partial<typeof CLOCK>): string | null {
   const time = new Date(at)
   if (Number.isNaN(time.getTime())) return null
   const year = time.getFullYear() === now.getFullYear() ? undefined : 'numeric'
-  return time.toLocaleString('en-US', { year, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  return time.toLocaleString('en-US', { year, month: 'short', day: 'numeric', ...clock })
 }
