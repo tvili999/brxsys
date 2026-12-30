@@ -8,10 +8,10 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{DefaultBodyLimit, Path, State, rejection::JsonRejection},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use regex::Regex;
@@ -44,6 +44,7 @@ static NAME: LazyLock<Regex> =
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/entries", get(list).post(create))
+        .route("/entries/move", post(move_to_folder))
         .route("/entries/{id}", axum::routing::put(update).delete(delete))
         .route("/entries/{id}/fields/{field}", get(field))
         .layer(DefaultBodyLimit::max(MAX_BODY))
@@ -160,6 +161,33 @@ async fn update(
     tracing::info!(user = user.0, name = entry.name, "changed an entry");
     // Whether it's overridden is up to the list.
     Ok(Json(view(entry, false)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveInput {
+    ids: HashSet<String>,
+    #[serde(default)]
+    folder_id: Patch<i64>,
+}
+
+async fn move_to_folder(
+    State(state): State<AppState>,
+    user: User,
+    input: Result<Json<MoveInput>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Json(MoveInput { ids, folder_id }) = input?;
+    let Patch::Set(folder) = folder_id else {
+        return Err(bad("folder_id says where to: a folder, or null for none"));
+    };
+    if ids.is_empty() {
+        return Err(bad("there's nothing to move"));
+    }
+    store(&state)?
+        .move_all_to_folder(user, &ids, folder)
+        .await?;
+    tracing::info!(user = user.0, count = ids.len(), folder, "moved entries");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete(

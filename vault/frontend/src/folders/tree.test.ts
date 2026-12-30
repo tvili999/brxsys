@@ -1,23 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Entry, Folder } from '../api'
-import { buildTree, canMoveInto, folderChoices, withAncestors, type FolderNode, type Tree } from './tree'
-
-const folder = (id: number, name: string, parent_id: number | null = null): Folder => ({ id, name, parent_id })
-const entry = (name: string, folder_id: number | null = null): Entry => ({
-  id: name,
-  name,
-  shared: true,
-  overridden: false,
-  folder_id,
-  description: '',
-  fields: [],
-  created_at: '',
-  updated_at: '',
-})
-const show = ({ folders, entries }: Tree | FolderNode): unknown[] => [
-  ...folders.map((node) => ({ [node.name]: show(node) })),
-  ...entries.map(({ name }) => name),
-]
+import { entry, folder, show } from './samples'
+import { buildTree, canMoveInto, folderChoices, withAncestors } from './tree'
 
 const FOLDERS = [folder(1, 'work'), folder(2, 'Staging', 1), folder(3, 'Home'), folder(4, 'Old', 2)]
 

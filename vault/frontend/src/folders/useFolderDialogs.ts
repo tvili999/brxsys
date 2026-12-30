@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { api, errorMessage, type Folder } from '../api'
+import { createFolder, moveFolder } from './requests'
 import { folderRow } from './rows'
 import type { FolderNode } from './tree'
 
@@ -9,7 +10,7 @@ export type FolderDialog =
 
 type Options = {
   reload: () => Promise<void>
-  onDone: (row: string | null, openedFolder: FolderNode | null) => void
+  onDone: (row: string | null, openedFolder: FolderNode | null, isNew: boolean) => void
 }
 
 export function useFolderDialogs({ reload, onDone }: Options) {
@@ -18,16 +19,16 @@ export function useFolderDialogs({ reload, onDone }: Options) {
   const [error, setError] = useState<string | null>(null)
   const running = useRef(false)
 
-  const run = async (change: () => Promise<{ row: string | null; opens: FolderNode | null }>) => {
+  const run = async (change: () => Promise<{ row: string | null; opens: FolderNode | null; isNew?: boolean }>) => {
     if (running.current) return
     running.current = true
     setBusy(true)
     setError(null)
     try {
-      const { row, opens } = await change()
+      const { row, opens, isNew = false } = await change()
       await reload()
       setDialog(null)
-      onDone(row, opens)
+      onDone(row, opens, isNew)
     } catch (err) {
       setError(errorMessage(err))
       await reload()
@@ -36,9 +37,6 @@ export function useFolderDialogs({ reload, onDone }: Options) {
       setBusy(false)
     }
   }
-
-  const patch = (folder: FolderNode, body: { name: string } | { parent_id: number | null }) =>
-    api<Folder>(`folders/${folder.id}`, { method: 'PATCH', body })
 
   return {
     dialog,
@@ -53,18 +51,17 @@ export function useFolderDialogs({ reload, onDone }: Options) {
     },
     create: (name: string, parent: FolderNode | null) =>
       run(async () => {
-        const body = { name, parent_id: parent?.id ?? null }
-        const created = await api<Folder>('folders', { method: 'POST', body })
-        return { row: folderRow(created.id), opens: parent }
+        const created = await createFolder(name, parent)
+        return { row: folderRow(created.id), opens: parent, isNew: true }
       }),
     rename: (folder: FolderNode, name: string) =>
       run(async () => {
-        await patch(folder, { name })
+        await api<Folder>(`folders/${folder.id}`, { method: 'PATCH', body: { name } })
         return { row: folderRow(folder.id), opens: null }
       }),
     move: (folder: FolderNode, parent: FolderNode | null) =>
       run(async () => {
-        await patch(folder, { parent_id: parent?.id ?? null })
+        await moveFolder(folder, parent)
         return { row: folderRow(folder.id), opens: parent }
       }),
     remove: (folder: FolderNode) =>
