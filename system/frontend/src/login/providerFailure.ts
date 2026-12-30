@@ -62,7 +62,9 @@ export function providerFailureText(
     case 'not_connected':
       return {
         title: "Your account isn't connected yet",
-        nextStep: `Sign in with your password and connect ${providerName} in Settings > Account. Then try again.`,
+        nextStep: passwordInstead
+          ? `Sign in with your password and connect ${providerName} in Settings > Account. Then try again.`
+          : 'Only connected accounts can sign in, and password login is off. Ask whoever runs this system for access.',
       }
     case 'admin_not_connected':
       return {

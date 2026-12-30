@@ -33,6 +33,15 @@ describe('providerFailureText', () => {
     )
   })
 
+  it("doesn't send an account that isn't connected to a password login that is off", () => {
+    expect(providerFailureText('not_connected', withPassword).nextStep).toContain(
+      'Sign in with your password',
+    )
+    const { nextStep } = providerFailureText('not_connected', withoutPassword)
+    expect(nextStep).toContain('password login is off')
+    expect(nextStep).not.toContain('Sign in with your password')
+  })
+
   it('says where the admin connects the account', () => {
     expect(providerFailureText('admin_not_connected', withPassword).nextStep).toContain(
       'connects Authentik in Settings > Account',

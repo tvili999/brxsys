@@ -15,6 +15,7 @@ export type Account = {
   username: string
   provider: IdentityProvider | null
   connection: Connection | null
+  passwordLoginOffWaitsFor: string | null
 }
 
 export function disconnectLockText(lock: DisconnectLock, providerName: string): string {
@@ -22,7 +23,7 @@ export function disconnectLockText(lock: DisconnectLock, providerName: string): 
     case 'no_password':
       return `You can't disconnect it: you have no password, so ${providerName} is your only way to sign in.`
     case 'password_login_off':
-      return `You can't disconnect it while password login is off: the admin could no longer sign in. Password login is turned on again on the server.`
+      return `You can't disconnect it while password login is off: you could no longer sign in. Password login is turned on again on the server.`
   }
 }
 
@@ -44,9 +45,15 @@ export type AccountAnswer = {
     connected_at: string
     disconnect_lock: DisconnectLock | null
   } | null
+  password_login_off_waits_for: string | null
 }
 
-export function accountFrom({ username, provider, connection }: AccountAnswer): Account {
+export function accountFrom({
+  username,
+  provider,
+  connection,
+  password_login_off_waits_for,
+}: AccountAnswer): Account {
   return {
     username,
     provider,
@@ -55,5 +62,6 @@ export function accountFrom({ username, provider, connection }: AccountAnswer): 
       connectedAt: connection.connected_at,
       disconnectLock: connection.disconnect_lock,
     },
+    passwordLoginOffWaitsFor: password_login_off_waits_for,
   }
 }
