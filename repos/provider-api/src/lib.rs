@@ -25,6 +25,10 @@ pub const COMMENTS_PATH: &str = "/review/v1/discussions/{discussion}/comments";
 /// The user's own: `PUT` a [`Text`] to change it, which answers the [`Comment`], and `DELETE`.
 pub const COMMENT_PATH: &str = "/review/v1/discussions/{discussion}/comments/{comment}";
 
+pub const COMMITS_PATH: &str = "/review/v1/commits";
+pub const COMMIT_PATH: &str = "/review/v1/commits/{commit}";
+pub const COMMIT_FILES_PATH: &str = "/review/v1/commits/{commit}/files";
+
 pub const PROJECTS_PATH: &str = "/review/v1/projects";
 pub const PROJECT_PATH: &str = "/review/v1/project";
 
@@ -50,6 +54,8 @@ pub struct Provider {
     /// Whether it has the discussions too. Without them the viewer only shows the changes.
     #[serde(default)]
     pub discussions: bool,
+    #[serde(default)]
+    pub commits: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -147,6 +153,24 @@ pub enum Change {
 pub enum NoDiff {
     Binary,
     TooLarge,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Commits {
+    pub version: String,
+    pub commits: Vec<Commit>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Commit {
+    pub id: String,
+    pub author: String,
+    pub created_at: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u32>,
 }
 
 /// Everything that was said about a review, oldest first.
@@ -294,6 +318,7 @@ mod tests {
             provider,
             review,
             files,
+            commits,
             discussions,
             new,
             projects,
@@ -306,6 +331,7 @@ mod tests {
         same::<Provider>(provider);
         same::<Review>(review);
         same::<Files>(files);
+        same::<Commits>(commits);
         same::<Discussions>(discussions);
         same::<NewDiscussion>(new);
         same::<Projects>(projects);
@@ -318,6 +344,13 @@ mod tests {
         let provider = json!({ "name": "Git", "addresses": [] });
         let provider: Provider = serde_json::from_value(provider).unwrap();
         assert!(!provider.projects);
+    }
+
+    #[test]
+    fn a_provider_that_says_nothing_of_commits_has_none() {
+        let provider = json!({ "name": "Git", "addresses": [] });
+        let provider: Provider = serde_json::from_value(provider).unwrap();
+        assert!(!provider.commits);
     }
 
     #[test]

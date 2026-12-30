@@ -23,16 +23,23 @@
 //! round's calls that edit a file move it on to implementing (see `router.rs`).
 //!
 //! A subagent's run (a session with a parent, see `agents.rs`) tells its parent's run how it goes,
-//! as `subagent` events for the parent's page. Stopping a run stops its subagents' runs, and so
-//! does its end. One that knows its parent's conversation asks as its parent (see `side_job.rs`).
+//! as `subagent` events for the parent's page. Stopping a run stops the runs of its session's
+//! subagents, also of those an earlier run started. A run that ends by itself (finished, failed or
+//! at its round limit) leaves them going: the session's later runs hear of them and can wait for
+//! them, and in between the session list tells the page how they are. One that knows its parent's
+//! conversation asks as its parent (see `side_job.rs`).
+//!
+//! A session that works in branches folds its finished work before a run answers (see `fold.rs`).
 //!
 //! A stopped run gives up the tool call it was waiting for, and tells the call's package that it's
 //! cancelled (see `Tools::give_up`), so that e.g. a command in a shell ends too.
 
 mod compact;
+mod fold;
 mod side_job;
 mod trunk;
 
+pub use fold::forget as forget_open_work;
 pub use side_job::{SideJob, Who};
 pub use trunk::{At, Trunk};
 
@@ -45,7 +52,7 @@ use std::{
     convert::Infallible,
     sync::{
         Arc, Mutex, OnceLock, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -62,7 +69,10 @@ use futures_util::{Stream, StreamExt, stream};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
-use tokio::sync::{broadcast, oneshot, watch};
+use tokio::{
+    sync::{broadcast, oneshot, watch},
+    task::AbortHandle,
+};
 
 use crate::{
     AppState, attachments,
@@ -194,6 +204,8 @@ const DECLINED_WITH_MESSAGE: &str =
     "The user declined this call, and said what to do instead in their next message.";
 const NOT_ANSWERED: &str = "The user didn't answer within 10 minutes, so this call didn't run.";
 const SKIPPED: &str = "This call didn't run, as the user declined an earlier one.";
+/// How long [`Runs::end_subagents`] waits for the subagents it stops to end.
+const SUBAGENTS_END_TIMEOUT: Duration = Duration::from_secs(10);
 /// What a subagent's latest tool call is cut to, for its parent's page.
 const MAX_ACTIVITY_CHARS: usize = 200;
 
@@ -207,6 +219,8 @@ pub struct Runs {
     pub subagent_starts: tokio::sync::Mutex<()>,
     /// Held while a queued message is sent, so it's sent once, and in its turn (see `queue.rs`).
     pub queue: tokio::sync::Mutex<()>,
+    /// What writes the notes for folding, by session (see `fold.rs`).
+    folding: Mutex<HashMap<i64, AbortHandle>>,
     /// The voice conversations beside the sessions (see `voice.rs`).
     pub voices: crate::voice::Voices,
 }
@@ -227,6 +241,7 @@ impl Default for Runs {
             ended: watch::Sender::new(0),
             subagent_starts: tokio::sync::Mutex::new(()),
             queue: tokio::sync::Mutex::new(()),
+            folding: Mutex::default(),
             voices: Default::default(),
         }
     }
@@ -257,10 +272,10 @@ impl Setup {
         provider: &str,
         model: &str,
     ) -> Self {
-        let Who { session, parent, branches, approvals } = who;
+        let Who { session, parent, branches, folds, approvals } = who;
         let kit = match parent {
             Some(_) => Kit::Subagent,
-            None => Kit::Session { branches },
+            None => Kit::Session { branches, folds },
         };
         let (toolset, answers) = tokio::join!(
             context.tools.discover(kit),
@@ -308,6 +323,8 @@ struct Run {
     progress: Mutex<Progress>,
     events: broadcast::Sender<RunEvent>,
     stopped: watch::Sender<bool>,
+    /// It can't start subagents any more (see [`Runs::end_subagents`]).
+    subagents_over: AtomicBool,
     /// Where the user's answer goes, for the call that waits for it.
     answer: Mutex<Option<(String, oneshot::Sender<Decision>)>>,
 }
@@ -331,11 +348,14 @@ struct Progress {
     context: Option<ContextSize>,
     /// Why the run's last compaction by itself failed, until one succeeds.
     auto_failed: Option<String>,
+    /// The run folded the session's work.
+    folded: Option<i64>,
     /// How many tool calls the run's replies made, and the latest in one line: what a subagent
     /// tells its parent.
     tool_calls: usize,
     activity: Option<String>,
-    /// The latest state of each subagent the run started, for a page that attaches mid-run.
+    /// The latest state of each subagent that told the run how it goes, for a page that attaches
+    /// mid-run.
     subagents: BTreeMap<i64, Subagent>,
 }
 
@@ -389,8 +409,10 @@ pub enum RunEvent {
     /// How full the session's context is now, after a stored message changed it: a reply that
     /// reported its usage, or a summary (which clears it).
     Usage(ContextSize),
-    /// One of the subagents the run started changed: it started, called a tool, waits for an
-    /// approval or got one, or ended.
+    /// The run folded the work before its message, as the session's fold of this number.
+    Folded { number: i64 },
+    /// One of the session's subagents changed: it started, called a tool, waits for an approval or
+    /// got one, or ended. An earlier run may have started it.
     Subagent(Subagent),
     Error(String),
     /// The session's next queued message started a run of its own, which a page follows next.
@@ -420,6 +442,7 @@ impl RunEvent {
             ),
             Self::Message(message) => ("message", json!({ "message": &**message })),
             Self::Usage(size) => ("usage", json!(size)),
+            Self::Folded { number } => ("folded", json!({ "number": number })),
             Self::Subagent(state) => ("subagent", json!(state)),
             Self::Error(message) => ("error", json!({ "message": message })),
             Self::Next => ("next", json!({})),
@@ -564,10 +587,12 @@ impl Runs {
             }),
             events,
             stopped: watch::Sender::new(false),
+            subagents_over: AtomicBool::new(false),
             answer: Mutex::default(),
         });
         active.insert(request.session, Arc::clone(&run));
         drop(active);
+        self.stop_folding(request.session);
         run.tell_parent(None);
 
         let runs = Arc::clone(self);
@@ -575,7 +600,7 @@ impl Runs {
             let session = request.session;
             sessions::record_start(&context.db, session).await;
             let answers = matches!(request.kind, Kind::Reply);
-            let user = request.user;
+            let (user, effort) = (request.user, request.effort);
             let last_ui = uis::newest(&context.db).await;
             let end = run.answer(&context, request).await;
             // Kept before the run is let go, so whoever sees it isn't running sees how it ended,
@@ -584,9 +609,12 @@ impl Runs {
             if answers && end == Outcome::EndTurn {
                 uis::wait(&context.db, session, last_ui, &run.said()).await;
             }
+            // One it was starting while it was stopped goes too. Before the run is let go, so the
+            // next run's aren't taken for its own.
+            if *run.stopped.borrow() {
+                runs.stop_subagents(session);
+            }
             runs.active.lock().unwrap().remove(&session);
-            // Subagents work for the run: when it's over, nobody waits for them.
-            runs.stop_subagents(session);
             runs.ended.send_modify(|count| *count += 1);
             run.tell_parent(Some(&end));
             if answers {
@@ -596,11 +624,18 @@ impl Runs {
             // failed leaves it to them. Started before `Done`, so a page that follows the run on
             // finds the next one.
             if end == Outcome::EndTurn
-                && crate::queue::drain(&AppState::from(context), session).await.is_some()
+                && crate::queue::drain(&AppState::from(context.clone()), session).await.is_some()
             {
                 let _ = run.events.send(RunEvent::Next);
             }
             let _ = run.events.send(RunEvent::Done);
+            // Only a run that answers looked its setup up.
+            if let Some(setup) = run.setup.get().filter(|setup| setup.branches)
+                && run.parent.is_none()
+                && end.error().is_none()
+            {
+                runs.prepare_fold(context, session, user, Arc::clone(setup), effort);
+            }
         });
         Some(follow(vec![first], receiver))
     }
@@ -641,6 +676,9 @@ impl Runs {
         if let Some(id) = &progress.running {
             catch_up.push(RunEvent::ToolStart { id: id.clone() });
         }
+        if let Some(number) = progress.folded {
+            catch_up.push(RunEvent::Folded { number });
+        }
         if let Some(size) = progress.context {
             catch_up.push(RunEvent::Usage(size));
         }
@@ -667,6 +705,33 @@ impl Runs {
             run.stopped.send_replace(true);
         }
         self.stop_subagents(session);
+    }
+
+    /// Whether the session's run may start subagents: not after [`Runs::end_subagents`]. Asked with
+    /// `subagent_starts` held.
+    pub fn may_start_subagents(&self, session: i64) -> bool {
+        let active = self.active.lock().unwrap();
+        active.get(&session).is_none_or(|run| !run.subagents_over.load(Ordering::Relaxed))
+    }
+
+    /// Stops the session's subagents but not its own run, which can't start any more of them. False
+    /// when one hasn't ended after [`SUBAGENTS_END_TIMEOUT`].
+    pub async fn end_subagents(&self, session: i64) -> bool {
+        {
+            // One that's being started has started by then, and is stopped too.
+            let _starting = self.subagent_starts.lock().await;
+            if let Some(run) = self.active.lock().unwrap().get(&session) {
+                run.subagents_over.store(true, Ordering::Relaxed);
+            }
+        }
+        // Asked before stopping them, so an end isn't missed.
+        let mut ended = self.ended();
+        self.stop_subagents(session);
+        tokio::time::timeout(SUBAGENTS_END_TIMEOUT, async {
+            while self.running_subagents(Some(session)) > 0 && ended.changed().await.is_ok() {}
+        })
+        .await
+        .is_ok()
     }
 
     /// Stops the runs of the session's subagents.
@@ -786,6 +851,7 @@ impl Run {
                 progress.stored.push(Arc::clone(message));
             }
             RunEvent::Usage(size) => progress.context = Some(*size),
+            RunEvent::Folded { number } => progress.folded = Some(*number),
             RunEvent::Compacting => progress.compacting = true,
             RunEvent::Compacted { error } => {
                 progress.compacting = false;
@@ -911,7 +977,7 @@ impl Run {
         }
     }
 
-    async fn answer_rounds(&self, context: &Context, request: Request) -> Outcome {
+    async fn answer_rounds(&self, context: &Context, mut request: Request) -> Outcome {
         let session = request.session;
         let setup = match &request.setup {
             Some(setup) => Arc::clone(setup),
@@ -921,6 +987,10 @@ impl Run {
             }
         };
         let _ = self.setup.set(Arc::clone(&setup));
+        self.settle(context, &mut request, &setup).await;
+        if *self.stopped.borrow() {
+            return Outcome::Stopped;
+        }
         // The window of the model that answers, for its replies' context size.
         let window = setup.window;
         let toolset = &setup.toolset;

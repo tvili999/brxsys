@@ -40,6 +40,7 @@ pub fn router() -> Router<AppState> {
 struct Listed {
     name: String,
     shared: bool,
+    folder: Option<String>,
     description: String,
     fields: Vec<ListedField>,
 }
@@ -64,6 +65,7 @@ async fn list(
             .filter(|entry| seen.insert(entry.name.clone()))
             .map(|entry| Listed {
                 shared: entry.owner.is_none(),
+                folder: entry.folder_path,
                 fields: entry
                     .body
                     .fields
@@ -84,6 +86,7 @@ async fn list(
 struct Read {
     name: String,
     shared: bool,
+    folder: Option<String>,
     description: String,
     /// When a temporary entry deletes itself.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -132,6 +135,7 @@ async fn entry(
     Ok(Json(Read {
         name: entry.name,
         shared: entry.shared,
+        folder: entry.folder,
         description: entry.body.description,
         expires_at: entry.expires_at,
         fields,
@@ -184,6 +188,7 @@ pub struct Found {
     pub id: String,
     pub name: String,
     pub shared: bool,
+    pub folder: Option<String>,
     pub body: Body,
     /// Only a temporary entry has one.
     pub expires_at: Option<String>,
@@ -208,6 +213,7 @@ pub async fn find(store: &Store, user: Option<User>, name: &str) -> Result<Found
                     id: entry.id,
                     name: entry.name,
                     shared: true,
+                    folder: None,
                     body: entry.body,
                     expires_at: Some(entry.expires_at),
                 });
@@ -225,6 +231,7 @@ pub async fn find(store: &Store, user: Option<User>, name: &str) -> Result<Found
         id: entry.id,
         name: entry.name,
         shared: entry.owner.is_none(),
+        folder: entry.folder_path,
         body: entry.body,
         expires_at: None,
     })
@@ -246,12 +253,16 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
-    use crate::store::{Draft, DraftField, Store};
+    use crate::{
+        patch::Patch,
+        store::{Draft, DraftField, Store},
+    };
 
     fn draft(shared: bool, token: &str) -> Draft {
         Draft {
             name: "github".into(),
             shared,
+            folder_id: Patch::Missing,
             description: "GitHub".into(),
             fields: vec![
                 DraftField {

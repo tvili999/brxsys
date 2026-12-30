@@ -8,13 +8,14 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::get,
 };
 use brxsys_review_provider_api::{
-    Error, FILES_PATH, Files, PROVIDER_PATH, Provider, REVIEW_PATH, Review,
+    COMMIT_FILES_PATH, COMMIT_PATH, COMMITS_PATH, Commit, Commits, Error, FILES_PATH, Files,
+    PROVIDER_PATH, Provider, REVIEW_PATH, Review,
 };
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +55,9 @@ pub fn router() -> Router {
         .route(PROVIDER_PATH, get(provider))
         .route(REVIEW_PATH, get(review))
         .route(FILES_PATH, get(files))
+        .route(COMMITS_PATH, get(commits))
+        .route(COMMIT_PATH, get(commit))
+        .route(COMMIT_FILES_PATH, get(commit_files))
         .merge(projects::router())
         .route("/api/health", get(StatusCode::OK))
         .route("/api/samples", get(list))
@@ -67,6 +71,7 @@ async fn provider(_user: User) -> Json<Provider> {
         addresses: vec![ADDRESS.into()],
         projects: true,
         discussions: false,
+        commits: true,
     })
 }
 
@@ -90,6 +95,39 @@ async fn files(
     Query(asked): Query<Asked>,
 ) -> Result<Json<Files>, Refusal> {
     Ok(Json(find(user, &accounts, &asked.url).await?.files()))
+}
+
+async fn commits(
+    user: User,
+    State(accounts): State<Accounts>,
+    Query(asked): Query<Asked>,
+) -> Result<Json<Commits>, Refusal> {
+    Ok(Json(find(user, &accounts, &asked.url).await?.commits()))
+}
+
+async fn commit(
+    user: User,
+    State(accounts): State<Accounts>,
+    Path(id): Path<String>,
+    Query(asked): Query<Asked>,
+) -> Result<Json<Commit>, Refusal> {
+    let sample = find(user, &accounts, &asked.url).await?;
+    sample.commit(&id).map(Json).ok_or_else(no_commit)
+}
+
+async fn commit_files(
+    user: User,
+    State(accounts): State<Accounts>,
+    Path(id): Path<String>,
+    Query(asked): Query<Asked>,
+) -> Result<Json<Files>, Refusal> {
+    let sample = find(user, &accounts, &asked.url).await?;
+    sample.commit_files(&id).map(Json).ok_or_else(no_commit)
+}
+
+fn no_commit() -> Refusal {
+    let error = format!("{HOST} doesn’t have this commit any more.");
+    Refusal::new(StatusCode::NOT_FOUND, error)
 }
 
 /// The sample at the address, once it has behaved as it's made to.

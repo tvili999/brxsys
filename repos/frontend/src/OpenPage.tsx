@@ -6,35 +6,31 @@ import { favoritesOf } from './favorites'
 import { Home } from './home'
 import { browserStorage } from './kept'
 import { lastNumbers } from './numbers'
+import { readHash, writeHash } from './pageHash'
 import { ProjectsPage } from './ProjectsPage'
 import { session, signedInUser, system } from './session'
 import { Viewer } from './Viewer'
-
-/** The page's own address has the merge request's after its `#`. */
-function addressInHash(): string {
-  const hash = window.location.hash.slice(1)
-  try {
-    return decodeURIComponent(hash)
-  } catch {
-    return hash
-  }
-}
 
 const openHome = () => new Home(system, favoritesOf(session.fetch), () => lastNumbers(browserStorage(), signedInUser()))
 
 /** The package's own page: the favorite projects, or the merge request in its address. */
 export function OpenPage() {
-  const [address, setAddress] = useState(addressInHash)
+  const [{ address, commit }, setPlace] = useState(() => readHash(window.location.hash))
   const [home] = useState(openHome)
 
   useEffect(() => {
-    const follow = () => setAddress(addressInHash())
+    const follow = () => setPlace(readHash(window.location.hash))
     window.addEventListener('hashchange', follow)
     return () => window.removeEventListener('hashchange', follow)
   }, [])
 
   const open = (typed: string) => {
-    window.location.hash = encodeURIComponent(typed)
+    window.location.hash = writeHash({ address: typed, commit: null })
+  }
+  const showCommit = (picked: string | null) => {
+    const place = { address, commit: picked }
+    setPlace(place)
+    window.location.hash = writeHash(place)
   }
 
   if (!address) return <ProjectsPage home={home} onOpen={open} />
@@ -50,7 +46,7 @@ export function OpenPage() {
       />
       <AddressForm key={address} address={address} onOpen={open} />
       <Card className="open-card">
-        <Viewer key={address} address={address} />
+        <Viewer key={address} address={address} commit={commit} onCommit={showCommit} />
       </Card>
     </Container>
   )

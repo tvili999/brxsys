@@ -38,6 +38,9 @@ curl -sf -H "$auth" "$api/entries/gitlab-bot" | jq -r .fields.username
 Keep `-f`: without it, curl gives an error's JSON as if it were the value. A 404 is a name that
 isn't there (check the list); a 401 is a missing key.
 
+The list and a whole entry also give `folder`, the path of the folder it's in (e.g.
+`"Work/Staging"`) or null: it only helps to find an entry, which is read by its name alone.
+
 ## Storing a generated secret for a while
 
 A temporary entry deletes itself, after 24 hours by default. Pipe the secret in, so it's never in

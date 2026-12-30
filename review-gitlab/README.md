@@ -18,6 +18,11 @@ The merge request, its `versions` and its `diffs`, with all their pages. A versi
 or that stopped being it meanwhile, is read from `versions/:id`. Files that GitLab leaves out as
 `too_large` or `collapsed` are passed on as too large.
 
+The commits are in `commits`, and those of an older version in `versions/:id`. Neither says how many
+lines a commit added and removed, so the viewer asks for one commit at a time, which has its `stats`. A
+commit's files are its `diff`. It's asked for only by its whole hash, as GitLab would take the name of a
+branch too.
+
 The user's projects are those they're a member of, the 100 most recently active ones that fit the search.
 How many merge requests a project has open is in the `X-Total` of a list of one. GitLab leaves it out
 over 10,000, and refuses the list where merge requests are switched off, and then the number isn't given.

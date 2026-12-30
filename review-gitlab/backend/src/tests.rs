@@ -1,6 +1,7 @@
 //! Tests of the package through its APIs, with the mock GitLab as the server.
 
 mod accounts;
+mod commits;
 mod discussions;
 mod failures;
 mod projects;

@@ -39,6 +39,9 @@ All are under `/review/v1/`, and take and answer JSON.
 | `GET provider` | What the provider is |
 | `GET review?url=<address>` | A review |
 | `GET files?url=<address>&version=<version>` | Its changed files |
+| `GET commits?url=<address>&version=<version>` | Its commits |
+| `GET commits/<id>?url=<address>` | One of them, with its lines counted |
+| `GET commits/<id>/files?url=<address>` | The files that one changed |
 | `GET discussions?url=<address>` | What was said about it, and what the user may do |
 | `POST discussions?url=<address>` | The discussion that was started |
 | `PUT discussions/<id>?url=<address>` with `{ "resolved": true }`, or `false` | The discussion |
@@ -54,7 +57,7 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
 ### The provider
 
 ```json
-{ "name": "GitLab", "addresses": ["https://gitlab.example.com/"], "projects": true, "discussions": true }
+{ "name": "GitLab", "addresses": ["https://gitlab.example.com/"], "projects": true, "discussions": true, "commits": true }
 ```
 
 - `name` is shown as in "Open in GitLab".
@@ -63,6 +66,8 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
   the package that comes first by name. The scheme and the port must be the same.
 - `projects` is left out by a provider that can't list the user's projects. Its projects can't be favorites then.
 - `discussions` is left out by a provider that only shows changes. It's never asked for them then.
+- `commits` is left out by one that can't show the changes of a single commit. The viewer only has all
+  the changes together then.
 - Answer within 10 seconds from what the provider knows, without asking its service. It needs no
   connected account.
 
@@ -125,6 +130,38 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
 - `added` and `removed` are lines, left out when they aren't known.
 - `generated` files start folded. Leave it out if the service doesn't say.
 - `incomplete` is `true` when there are more files than the provider can give.
+
+### The commits
+
+```json
+{
+  "version": "8c1f0f6",
+  "commits": [
+    {
+      "id": "5b0c2d1e8f7a69483726150f4e3d2c1b0a998877",
+      "author": "Anna Example",
+      "created_at": "2026-05-04T08:15:00.000Z",
+      "message": "Start the automation of the stage\n\nA card that enters a stage starts what the stage says.\n\nCo-authored-by: Ben Example <ben@example.com>\n",
+      "added": 1,
+      "removed": 1
+    }
+  ]
+}
+```
+
+- All of them come in one answer, oldest first, so the first one is commit 1. `version` is as with the
+  files.
+- `id` is the whole hash. The viewer shows its first eight characters.
+- `created_at` is when its author made it, in RFC 3339.
+- `message` is the whole message with its title, which is its first line, as it was written. The viewer
+  shows the rest as Markdown, as safely as the comments.
+- `added` and `removed` are left out when only the commit by itself has them. The viewer asks for
+  `commits/<id>` then, a few at a time while its list is open. That answers the same object with
+  them.
+- `commits/<id>/files` answers the same as `files`, with the commit's `id` as the `version`. A merge
+  commit is compared with its first parent.
+- The viewer may show an older version, so answer for a commit that isn't in the newest one too, as long
+  as the service has it. A `404` otherwise.
 
 ### The discussions
 
@@ -297,6 +334,11 @@ The viewer takes the message only from the iframe it shows, on the system's orig
 | `no_diff` | `too_large` and `collapsed` are `too_large`. The `diff` of a `binary` is `Binary files … differ`. | Without a `patch`: `too_large` if it has `changes`, otherwise `binary` |
 | `generated` | `generated_file` | Not told |
 | `incomplete` | The instance's limit of files | Over 3000 files |
+| Commits | `GET …/merge_requests/:iid/commits`, or those in `GET …/versions/:id`. Both are newest first. | `GET …/pulls/:number/commits`, oldest first and at most 250 |
+| A commit's `id`, `author` | `id`, `author_name` | `sha`, `commit.author.name` |
+| Its `created_at`, `message` | `authored_date`, `message` | `commit.author.date`, `commit.message` |
+| Its `added`, `removed` | `stats` of `GET …/repository/commits/:sha`. The lists don't have it. | `stats` of `GET …/commits/:ref`. The list doesn't have it. |
+| A commit's files | `GET …/repository/commits/:sha/diff` with `unidiff`, all pages | `files` of `GET …/commits/:ref`, all pages, at most 3000 |
 | A discussion | `GET …/discussions`, without the notes that are `system` | A thread of `GET …/pulls/:number/comments`, by `in_reply_to_id`. On the whole one: a comment of `GET …/issues/:number/comments`. |
 | `place` | `position`. A line that didn't change needs both its numbers there, which the provider finds in the diff. | `path`, `commit_id`, `side` and `line`, and `start_side` and `start_line` for several: `LEFT` is `old`, `RIGHT` is `new` |
 | `outdated` | The commits in `position` aren't those in `diff_refs` | `line` is `null`. The place is in `original_line` and `original_commit_id`. |

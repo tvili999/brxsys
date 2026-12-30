@@ -1,12 +1,14 @@
 # Repos
 
-Shows a merge request's changed files in a tree, their changes, and what's said about them. Users
+Shows a merge request's changed files in a tree, their changes, and what's said about them, all together
+or commit by commit. Users
 comment on lines or on the whole merge request, answer, and resolve, under their own name. It knows no GitLab and no GitHub: a merge request comes from a provider package, found by
 its label, and the contract of those is in [`provider-api`](provider-api/README.md).
 
 - **In a task of the kanban**, as the tab "Changes" of tasks that have `mr` metadata: the merge request's
   whole address, e.g. `https://gitlab.example.com/group/project/-/merge_requests/41`.
-- **On its own page**, by typing the address. The page's address has it after the `#`, so it can be linked.
+- **On its own page**, by typing the address. The page's address has it after the `#`, with
+  the picked commit, so both can be linked.
 
 The page itself opens with the user's favorite projects from all their git hosts: how many merge
 requests are open in each, and when something last happened there.
@@ -33,11 +35,23 @@ asked again every 30 seconds. Projects are found in the providers whose `project
 | `home.ts`, `favorites.ts`, `hosts.ts`, `numbers.ts` | The favorite projects: the list and its changes, whose host each is at, and their numbers |
 | `picker.ts`, `projects.ts` | The projects to choose from, host by host, and reading what a provider says of them |
 | `diff.ts`, `tree.ts`, `files.ts` | Reading diffs, building the tree, and what's shown of each file |
+| `commits.ts`, `message.ts`, `commitLog.ts` | Reading the commits, their messages as Markdown, and asking for their files and line counts |
+| `pageHash.ts` | What the page's address says after the `#` |
 | `discussions.ts`, `places.ts`, `grouped.ts` | Reading the discussions, and finding where each is: at its lines, or listed as outdated |
 | `kept.ts`, `drafts.ts`, `arrived.ts`, `talk.ts` | Writing: what's kept in the browser, whether a comment arrived, and sending it once |
 | `use*.ts` | What the views show and do: the merge request, its files, its discussions, the tree and the layout |
 | `Lines.tsx` | The lines. All have the same height, so only those near the window are drawn. The browser's own search finds only those. |
 | `keepPlace.ts` | What's being read stays where it is when something comes in above it |
+
+## One commit
+
+- The bar above the files is there when the provider has the commits. A commit's changes are shown like all
+  the changes, but without comments. Drafts stay, and are back with all the changes.
+- What's picked is found in the commits of the version that's shown. When it isn't there, as after a
+  rebase, all the changes are shown, with a note.
+- Line counts that the list of commits lacks are asked for while the list is open, four at a time from the
+  newest.
+- A message is Markdown like a comment. Trailers such as `Co-authored-by` keep their own lines.
 
 ## Comments
 

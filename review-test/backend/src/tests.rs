@@ -2,7 +2,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use brxsys_review_provider_api::{Error, Files, NoDiff, Provider, Review};
+use brxsys_review_provider_api::{Commit, Commits, Error, Files, NoDiff, Provider, Review};
 use serde::de::DeserializeOwned;
 use tower::ServiceExt;
 
@@ -48,6 +48,18 @@ fn files(number: u32) -> String {
     format!("/review/v1/files?url={}&version=1", address(number))
 }
 
+fn commits(number: u32) -> String {
+    format!("/review/v1/commits?url={}&version=1", address(number))
+}
+
+fn commit(number: u32, id: &str) -> String {
+    format!("/review/v1/commits/{id}?url={}", address(number))
+}
+
+fn commit_files(number: u32, id: &str) -> String {
+    format!("/review/v1/commits/{id}/files?url={}", address(number))
+}
+
 fn address(number: u32) -> String {
     format!("https://git.example.com/example/board/-/merge_requests/{number}")
 }
@@ -60,6 +72,9 @@ async fn answers_only_people() {
         "/review/v1/provider",
         &review(41),
         &files(41),
+        &commits(41),
+        &commit(41, "1"),
+        &commit_files(41, "1"),
         "/api/account",
     ] {
         let (status, _) = client.send("GET", path, &for_user).await;
@@ -140,4 +155,41 @@ async fn an_account_is_connected_for_its_user_only() {
         .send("DELETE", "/api/account", &[("x-brxsys-user", "1")])
         .await;
     assert_eq!(client.get::<Error>(&files(44)).await.0, status);
+}
+
+#[tokio::test]
+async fn the_commits_together_change_what_the_merge_request_does() {
+    let client = Client::new();
+    for number in [41, 42, 43, 45, 49] {
+        let (_, all) = client.get::<Files>(&files(number)).await;
+        let (_, listed) = client.get::<Commits>(&commits(number)).await;
+        let mut changed = vec![];
+        for listed in listed.commits {
+            let (_, alone) = client.get::<Commit>(&commit(number, &listed.id)).await;
+            assert_eq!(alone, listed);
+            let (_, found) = client.get::<Files>(&commit_files(number, &listed.id)).await;
+            assert_eq!(found.version, listed.id);
+            let added = found.files.iter().filter_map(|file| file.added).sum();
+            assert_eq!(listed.added, Some(added));
+            changed.extend(found.files);
+        }
+        assert_eq!(changed, all.files, "!{number}");
+    }
+}
+
+#[tokio::test]
+async fn has_a_merge_request_with_over_100_commits_each_with_its_own_id() {
+    let (_, many) = Client::new().get::<Commits>(&commits(49)).await;
+    let mut ids: Vec<_> = many.commits.iter().map(|commit| &commit.id[..8]).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 120);
+}
+
+#[tokio::test]
+async fn a_commit_that_isnt_there_is_missing() {
+    let client = Client::new();
+    for path in [commit(41, "gone"), commit_files(41, "gone")] {
+        assert_eq!(client.get::<Error>(&path).await.0, StatusCode::NOT_FOUND);
+    }
 }
