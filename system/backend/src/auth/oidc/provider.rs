@@ -229,7 +229,7 @@ fn encoded(text: &str) -> String {
     byte_serialize(text.as_bytes()).collect()
 }
 
-fn random_text() -> String {
+pub fn random_text() -> String {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).expect("failed to read OS randomness");
     URL_SAFE_NO_PAD.encode(bytes)

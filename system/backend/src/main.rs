@@ -168,7 +168,7 @@ async fn main() {
             .await
             .expect("failed to load JWT secret"),
     );
-    let oidc = auth::oidc::Oidc::new(db.clone(), Arc::clone(&jwt), provider);
+    let oidc = auth::oidc::Oidc::new(db.clone(), Arc::clone(&jwt), provider, &admin_username);
     let files = files::Files::new(db.clone(), Arc::clone(&jwt), &data_dir)
         .await
         .expect("failed to set up the file store");

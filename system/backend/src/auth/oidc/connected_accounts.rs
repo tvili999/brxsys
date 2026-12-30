@@ -1,4 +1,4 @@
-use sea_query::{Expr, ExprTrait, Iden, Query};
+use sea_query::{Alias, Expr, ExprTrait, Iden, Query};
 use sqlx::{FromRow, SqliteExecutor};
 
 use crate::db::BuildSqlite;
@@ -11,6 +11,13 @@ enum ConnectedAccounts {
     Subject,
     Name,
     ConnectedAt,
+}
+
+#[derive(Iden)]
+enum Users {
+    Table,
+    Id,
+    Username,
 }
 
 #[derive(FromRow)]
@@ -54,6 +61,28 @@ pub async fn of_user(
         .and_where(Expr::col(ConnectedAccounts::UserId).eq(user_id))
         .build_sqlite();
     sqlx::query_as_with(sql, values).fetch_optional(db).await
+}
+
+pub async fn has_username(
+    db: impl SqliteExecutor<'_>,
+    issuer: &str,
+    username: &str,
+) -> Result<bool, sqlx::Error> {
+    let (sql, values) = Query::select()
+        .expr_as(Expr::val(1), Alias::new("found"))
+        .from(ConnectedAccounts::Table)
+        .inner_join(
+            Users::Table,
+            Expr::col((Users::Table, Users::Id))
+                .equals((ConnectedAccounts::Table, ConnectedAccounts::UserId)),
+        )
+        .and_where(Expr::col((ConnectedAccounts::Table, ConnectedAccounts::Issuer)).eq(issuer))
+        .and_where(Expr::col((Users::Table, Users::Username)).eq(username))
+        .build_sqlite();
+    let found: Option<i64> = sqlx::query_scalar_with(sql, values)
+        .fetch_optional(db)
+        .await?;
+    Ok(found.is_some())
 }
 
 pub async fn insert(

@@ -4,18 +4,24 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use super::{
-    super::{AuthState, Jwt},
+    super::{AuthState, Jwt, password},
     connected_accounts::{self, NewAccount},
     failure::ProviderFailure,
-    provider::{Identity, Provider},
+    provider::{Identity, Provider, random_text},
+    username::free_username,
 };
-use crate::{db::utc, error::ApiError, users::User};
+use crate::{
+    db::utc,
+    error::ApiError,
+    users::{self, User},
+};
 
 #[derive(Clone)]
 pub struct Oidc {
     db: SqlitePool,
     jwt: Arc<Jwt>,
     provider: Option<Arc<Provider>>,
+    admin_username: Arc<str>,
 }
 
 impl AuthState for Oidc {
@@ -35,11 +41,17 @@ pub struct Connection {
 }
 
 impl Oidc {
-    pub fn new(db: SqlitePool, jwt: Arc<Jwt>, provider: Option<Provider>) -> Self {
+    pub fn new(
+        db: SqlitePool,
+        jwt: Arc<Jwt>,
+        provider: Option<Provider>,
+        admin_username: &str,
+    ) -> Self {
         Self {
             db,
             jwt,
             provider: provider.map(Arc::new),
+            admin_username: admin_username.into(),
         }
     }
 
@@ -52,11 +64,54 @@ impl Oidc {
         Some(&provider.settings.name)
     }
 
-    pub fn log_in(&self, identity: &Identity) -> ProviderFailure {
-        match identity.is_in_group {
-            Some(false) => ProviderFailure::NotInGroup,
-            _ => ProviderFailure::NotConnected,
+    pub async fn log_in(&self, identity: &Identity) -> Result<User, ApiError> {
+        if identity.is_in_group == Some(false) {
+            return Err(ProviderFailure::NotInGroup.into());
         }
+        if let Some(user) = self.connected_user(identity).await? {
+            return Ok(user);
+        }
+        if identity.is_in_group.is_none() {
+            return Err(ProviderFailure::NotConnected.into());
+        }
+        let Identity { issuer, .. } = identity;
+        if !connected_accounts::has_username(&self.db, issuer, &self.admin_username).await? {
+            return Err(ProviderFailure::AdminNotConnected.into());
+        }
+        self.create_user(identity).await
+    }
+
+    async fn connected_user(&self, identity: &Identity) -> Result<Option<User>, sqlx::Error> {
+        let Identity {
+            issuer, subject, ..
+        } = identity;
+        match connected_accounts::user_of(&self.db, issuer, subject).await? {
+            Some(id) => users::find_by_id(&self.db, id).await,
+            None => Ok(None),
+        }
+    }
+
+    async fn create_user(&self, identity: &Identity) -> Result<User, ApiError> {
+        let unknown_password = password::hash(random_text())
+            .await
+            .map_err(ApiError::internal)?;
+        let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
+        let made_meanwhile =
+            connected_accounts::user_of(&mut *tx, &identity.issuer, &identity.subject).await?;
+        if let Some(id) = made_meanwhile {
+            let user = users::find_by_id(&mut *tx, id).await?;
+            return user.ok_or(ApiError::NotFound);
+        }
+        let username = free_username(&mut tx, &identity.name).await?;
+        let user = users::insert_without_password(&mut *tx, &username, &unknown_password).await?;
+        connected_accounts::insert(&mut *tx, account_of(user.id, identity)).await?;
+        tx.commit().await?;
+        tracing::info!(
+            user = user.id,
+            username,
+            "created a user at their first login"
+        );
+        Ok(user)
     }
 
     pub async fn connect(&self, user_id: i64, identity: &Identity) -> Result<(), ApiError> {

@@ -9,6 +9,7 @@ pub enum ProviderFailure {
     Expired,
     NotInGroup,
     NotConnected,
+    AdminNotConnected,
     BelongsToAnotherUser,
     OtherAccountConnected,
 }
@@ -18,7 +19,10 @@ impl ProviderFailure {
         match self {
             Self::Unreachable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Expired => StatusCode::BAD_REQUEST,
-            Self::InvalidAnswer | Self::NotInGroup | Self::NotConnected => StatusCode::FORBIDDEN,
+            Self::InvalidAnswer
+            | Self::NotInGroup
+            | Self::NotConnected
+            | Self::AdminNotConnected => StatusCode::FORBIDDEN,
             Self::BelongsToAnotherUser | Self::OtherAccountConnected => StatusCode::CONFLICT,
         }
     }
@@ -30,6 +34,7 @@ impl ProviderFailure {
             Self::Expired => "this login took too long, or was started in another browser",
             Self::NotInGroup => "the account isn't in the group that can use this system",
             Self::NotConnected => "the account isn't connected to a user",
+            Self::AdminNotConnected => "the admin's account has to be connected first",
             Self::BelongsToAnotherUser => "the account is connected to another user",
             Self::OtherAccountConnected => "another account is connected already",
         }

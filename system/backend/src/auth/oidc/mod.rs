@@ -7,6 +7,7 @@ mod service;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod username;
 
 use axum::{
     Json, Router,
@@ -28,7 +29,7 @@ pub use provider::{Provider, TIME_LIMIT};
 pub use service::Oidc;
 pub use settings::Settings;
 
-use super::{AuthState, AuthUser, ShellUser};
+use super::{AuthState, AuthUser, LoginResponse, ShellUser};
 use crate::{error::ApiError, users};
 
 pub fn router() -> Router<Oidc> {
@@ -134,6 +135,7 @@ struct Returned {
 #[derive(Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 enum Finished {
+    LoggedIn(LoginResponse),
     Connected,
 }
 
@@ -156,7 +158,10 @@ async fn finish(
             oidc.connect(user_id, &identity).await?;
             Finished::Connected
         }
-        None => return Err(oidc.log_in(&identity).into()),
+        None => {
+            let user = oidc.log_in(&identity).await?;
+            Finished::LoggedIn(LoginResponse::new(oidc.jwt(), user)?)
+        }
     };
     let cookie = pending.removed_cookie();
     Ok((AppendHeaders([(SET_COOKIE, cookie)]), Json(finished)))

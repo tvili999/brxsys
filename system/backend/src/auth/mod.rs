@@ -193,6 +193,13 @@ struct LoginResponse {
     user: users::User,
 }
 
+impl LoginResponse {
+    fn new(jwt: &Jwt, user: users::User) -> Result<Self, ApiError> {
+        let token = jwt.issue(&user).map_err(ApiError::internal)?;
+        Ok(Self { token, user })
+    }
+}
+
 async fn login(
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
@@ -202,8 +209,7 @@ async fn login(
     let valid = password::verify(req.password, hash).await;
     let user = user.filter(|_| valid).ok_or(ApiError::InvalidCredentials)?;
 
-    let token = state.jwt.issue(&user).map_err(ApiError::internal)?;
-    Ok(Json(LoginResponse { token, user }))
+    LoginResponse::new(&state.jwt, user).map(Json)
 }
 
 /// Re-reads the user, so a token for a deleted user stops working here.

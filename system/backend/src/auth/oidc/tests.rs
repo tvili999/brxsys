@@ -1,4 +1,5 @@
 mod connecting;
+mod logging_in;
 #[allow(dead_code)]
 #[path = "../../../examples/mock-idp/main.rs"]
 mod mock_idp;
@@ -36,6 +37,15 @@ struct Answer {
 impl Answer {
     fn failure(&self) -> &str {
         self.body["failure"].as_str().unwrap_or("none")
+    }
+
+    fn user_id(&self) -> i64 {
+        assert_eq!(self.status, StatusCode::OK, "{}", self.body);
+        self.body["user"]["id"].as_i64().unwrap()
+    }
+
+    fn username(&self) -> &str {
+        self.body["user"]["username"].as_str().unwrap()
     }
 }
 
@@ -96,8 +106,12 @@ impl World {
 
     fn restart_with(&mut self, settings: Option<Settings>) {
         let provider = settings.map(|it| Provider::new(it, SHORT_TIME_LIMIT).unwrap());
-        let oidc = Oidc::new(self.db.clone(), Arc::clone(&self.jwt), provider);
+        let oidc = Oidc::new(self.db.clone(), Arc::clone(&self.jwt), provider, "admin");
         self.router = router().with_state(oidc);
+    }
+
+    fn restart_with_group(&mut self, group: Option<&str>) {
+        self.restart_with(Some(settings_for(&self.mock, group)));
     }
 
     async fn send(&self, request: Request<Body>) -> Answer {
@@ -183,6 +197,11 @@ impl World {
         let token = self.token_of("admin").await;
         let connected = self.connect(&token, "alice").await;
         assert_eq!(connected.body, json!({ "outcome": "connected" }));
+    }
+
+    async fn user_count(&self) -> i64 {
+        let count = sqlx::query_scalar("SELECT count(*) FROM users");
+        count.fetch_one(&self.db).await.unwrap()
     }
 
     async fn switch(&self, method: reqwest::Method, failure: &str) {

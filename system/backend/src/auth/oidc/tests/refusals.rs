@@ -3,6 +3,7 @@ use super::*;
 #[tokio::test]
 async fn each_failure_of_the_provider_is_told_and_the_next_try_works() {
     let world = World::new().await;
+    world.connect_admin().await;
     for (switched_on, expected) in [
         ("no_answer", "unreachable"),
         ("server_error", "unreachable"),
@@ -18,19 +19,18 @@ async fn each_failure_of_the_provider_is_told_and_the_next_try_works() {
         world.switch_on(switched_on).await;
         let answer = world.finish(&returned, None).await;
         assert_eq!(answer.failure(), expected, "{switched_on}");
+        assert_eq!(answer.body["token"], Value::Null);
         world.switch_off(switched_on).await;
-        assert_eq!(world.log_in("alice").await.failure(), "not_connected");
+        assert_eq!(world.log_in("alice").await.username(), "admin");
     }
 }
 
 #[tokio::test]
 async fn a_code_works_once() {
     let world = World::new().await;
+    world.connect_admin().await;
     let returned = world.choose("alice", &world.start().await).await;
-    assert_eq!(
-        world.finish(&returned, None).await.failure(),
-        "not_connected"
-    );
+    assert_eq!(world.finish(&returned, None).await.username(), "admin");
     assert_eq!(
         world.finish(&returned, None).await.failure(),
         "invalid_answer"
@@ -40,6 +40,7 @@ async fn a_code_works_once() {
 #[tokio::test]
 async fn only_the_browser_that_started_the_login_can_finish_it() {
     let world = World::new().await;
+    world.connect_admin().await;
     let mine = world.choose("alice", &world.start().await).await;
     let theirs = world.choose("ben", &world.start().await).await;
 
@@ -50,7 +51,7 @@ async fn only_the_browser_that_started_the_login_can_finish_it() {
     };
     assert_eq!(world.finish(&sent_to_me, None).await.failure(), "expired");
 
-    let token = world.jwt.issue_scoped(1, "admin", "demo").unwrap();
+    let token = world.token_of("admin").await;
     for cookie in [
         String::new(),
         "brxsys-oidc=forged".into(),
@@ -63,7 +64,7 @@ async fn only_the_browser_that_started_the_login_can_finish_it() {
         };
         assert_eq!(world.finish(&returned, None).await.failure(), "expired");
     }
-    assert_eq!(world.finish(&mine, None).await.failure(), "not_connected");
+    assert_eq!(world.finish(&mine, None).await.username(), "admin");
 }
 
 #[tokio::test]

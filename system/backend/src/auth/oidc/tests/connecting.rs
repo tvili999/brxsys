@@ -37,7 +37,7 @@ async fn an_account_of_another_user_is_not_connected() {
     let answer = world.connect(&bob, "alice").await;
     assert_eq!(answer.status, StatusCode::CONFLICT);
     assert_eq!(answer.failure(), "belongs_to_another_user");
-    assert_eq!(connection_of(&world, "bob").await, Value::Null);
+    assert_eq!(world.log_in("alice").await.username(), "admin");
 }
 
 #[tokio::test]
