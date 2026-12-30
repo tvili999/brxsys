@@ -35,8 +35,9 @@ export const system: System = {
     if (!response.ok) throw new Error(`the packages can't be listed: ${response.status}`)
     return ((await response.json()) as { name: string }[]).map(({ name }) => name)
   },
-  async ask(pkg, path, timeoutMs, change) {
-    const signal = AbortSignal.timeout(timeoutMs)
+  async ask(pkg, path, timeoutMs, change, given) {
+    const late = AbortSignal.timeout(timeoutMs)
+    const signal = given ? AbortSignal.any([late, given]) : late
     const ask = async () => {
       const headers = new Headers({ Authorization: `Bearer ${await tokenFor(pkg)}` })
       if (change?.body !== undefined) headers.set('Content-Type', 'application/json')

@@ -46,7 +46,7 @@ const problem = async (answers: Record<string, Answer>, value?: string) => {
 }
 
 describe('chooseProvider', () => {
-  const known = (pkg: string, ...addresses: string[]): Known => ({ pkg, name: pkg, addresses, discussions: false })
+  const known = (pkg: string, ...addresses: string[]): Known => ({ pkg, name: pkg, addresses, projects: true, discussions: false })
   const choose = (value: string, ...providers: Known[]) => chooseProvider(new URL(value), providers)?.pkg ?? null
 
   it('goes by the host, the scheme and the port', () => {

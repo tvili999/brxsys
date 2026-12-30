@@ -5,7 +5,7 @@ import { packageUrl } from '@brxsys/client'
 export const PROVIDER_LABEL = 'brxsys.review-provider=1'
 
 /** Without `discussions` it only has the changes. */
-export type Provider = { name: string; addresses: string[]; discussions: boolean }
+export type Provider = { name: string; addresses: string[]; projects: boolean; discussions: boolean }
 
 export type ReviewState = 'open' | 'draft' | 'merged' | 'closed'
 
@@ -56,7 +56,7 @@ export function oneOf<T extends string>(value: unknown, all: readonly T[]): T | 
   return all.find((one) => one === value) ?? null
 }
 
-const count = (value: unknown) => (typeof value === 'number' && value >= 0 ? Math.floor(value) : null)
+export const count = (value: unknown) => (typeof value === 'number' && value >= 0 ? Math.floor(value) : null)
 
 function parseUrl(value: string, base?: string): URL | null {
   try {
@@ -78,6 +78,7 @@ export function readProvider(data: unknown): Provider {
   return {
     name: text(from, 'name'),
     addresses: from.addresses.filter((address) => typeof address === 'string'),
+    projects: from.projects === true,
     discussions: from.discussions === true,
   }
 }
