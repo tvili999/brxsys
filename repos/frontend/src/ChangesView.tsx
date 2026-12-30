@@ -8,6 +8,7 @@ import { CommentsList, type Filter } from './CommentsList'
 import { CommitBar, CommitNotes } from './CommitBar'
 import { CommitCard } from './CommitCard'
 import { CommitChanges } from './CommitChanges'
+import { CommitList } from './CommitList'
 import type { Files, Review } from './contract'
 import { FileCards } from './FileCards'
 import { FilesSheet } from './FilesSheet'
@@ -81,6 +82,7 @@ export function ChangesView({ review, files, provider, address, commit, onCommit
   }
   const pickCommit = (picked: string | null) => {
     flushSync(() => {
+      commits.close()
       if (phone) write(null)
     })
     afterBackEntries(() => commits.pick(picked))
@@ -114,6 +116,8 @@ export function ChangesView({ review, files, provider, address, commit, onCommit
     setSheet(true)
   }
 
+  const commitsPart = commits.oldestFirst && { count: commits.oldestFirst.length, onOpen: commits.open }
+
   return (
     <DeskContext value={desk}>
       <div className="viewer">
@@ -135,7 +139,7 @@ export function ChangesView({ review, files, provider, address, commit, onCommit
         )}
         {commits.has && (
           <div ref={top} className="commit-top">
-            <CommitBar view={{ ...commits, pick: pickCommit }} />
+            <CommitBar view={{ ...commits, pick: pickCommit }} popover={!phone} />
             {shown.kind === 'commit' && <CommitCard key={shown.commit.id} commit={shown.commit} base={desk.base} />}
           </div>
         )}
@@ -146,7 +150,7 @@ export function ChangesView({ review, files, provider, address, commit, onCommit
             key={shown.commit.id}
             found={commits.files}
             onRetry={commits.openFilesAgain}
-            frame={{ layout, small, phone, url: review.url, providerName }}
+            frame={{ layout, small, phone, url: review.url, providerName, commitsPart }}
           />
         )}
         {showsAll && (
@@ -179,12 +183,18 @@ export function ChangesView({ review, files, provider, address, commit, onCommit
             <BottomBar
               files={{ count: items.length, onOpen: () => open('files') }}
               comments={count === null ? null : { count, onOpen: () => open('comments') }}
+              commits={commitsPart}
             />
             <FilesSheet open={sheet} onClose={closeSheet} title={count === null ? `Files ${items.length}` : head}>
               {inPanel(leaving)}
             </FilesSheet>
             {writing && !writing.draft?.sent && <WriteSheet thing={writing} items={items} news={news} />}
           </>
+        )}
+        {phone && commits.oldestFirst && (
+          <FilesSheet open={commits.isOpen} onClose={commits.close} title="Commits">
+            <CommitList oldestFirst={commits.oldestFirst} picked={shown.kind === 'commit' ? shown.commit.id : null} onPick={pickCommit} />
+          </FilesSheet>
         )}
       </div>
     </DeskContext>

@@ -1,9 +1,9 @@
 import { Button } from '@brxsys/ui-kit'
-import { ListTree, MessageSquare } from '@brxsys/ui-kit/icons'
+import { GitCommitHorizontal, ListTree, MessageSquare } from '@brxsys/ui-kit/icons'
 
 type Part = { count: number; onOpen: () => void } | null
 
-export function BottomBar({ files, comments }: { files: Part; comments: Part }) {
+export function BottomBar({ files, comments, commits }: { files: Part; comments: Part; commits: Part }) {
   return (
     <div className="bottom-bar">
       {files && (
@@ -16,6 +16,13 @@ export function BottomBar({ files, comments }: { files: Part; comments: Part }) 
           Comments {comments.count}
         </Button>
       )}
+      {commits && (
+        <Button block icon={<GitCommitHorizontal />} onClick={commits.onOpen}>
+          Commits {commits.count}
+        </Button>
+      )}
     </div>
   )
 }
+
+export type BottomBarPart = Part

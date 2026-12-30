@@ -1,6 +1,6 @@
 import { afterBackEntries, EmptyState } from '@brxsys/ui-kit'
 import { useState } from 'react'
-import { BottomBar } from './BottomBar'
+import { BottomBar, type BottomBarPart } from './BottomBar'
 import type { CommitFiles } from './commitLog'
 import type { Files } from './contract'
 import { FileCards } from './FileCards'
@@ -18,6 +18,7 @@ type Frame = {
   phone: boolean
   url: string
   providerName: string
+  commitsPart: BottomBarPart
 }
 
 export function CommitChanges({ found, onRetry, frame }: { found: CommitFiles | null; onRetry: () => void; frame: Frame }) {
@@ -37,6 +38,7 @@ export function CommitChanges({ found, onRetry, frame }: { found: CommitFiles | 
       ) : (
         <Loading what="Loading the commit’s changes" />
       )}
+      {frame.phone && <BottomBar files={null} comments={null} commits={frame.commitsPart} />}
     </>
   )
 }
@@ -45,7 +47,7 @@ const NOTHING_SAID: null[] = []
 const goNowhere = () => {}
 
 function CommitFilesView({ files, frame }: { files: Files; frame: Frame }) {
-  const { layout, small, phone, url, providerName } = frame
+  const { layout, small, phone, url, providerName, commitsPart } = frame
   const view = useFiles(files.files)
   const [isSheetOpen, setSheetOpen] = useState(false)
   const count = view.items.length
@@ -80,7 +82,7 @@ function CommitFilesView({ files, frame }: { files: Files; frame: Frame }) {
       </div>
       {phone && (
         <>
-          <BottomBar files={{ count, onOpen: () => setSheetOpen(true) }} comments={null} />
+          <BottomBar files={{ count, onOpen: () => setSheetOpen(true) }} comments={null} commits={commitsPart} />
           <FilesSheet open={isSheetOpen} onClose={() => setSheetOpen(false)} title={`Files ${count}`}>
             <FileTree view={view} talks={NOTHING_SAID} onPick={pickInSheet} />
           </FilesSheet>
