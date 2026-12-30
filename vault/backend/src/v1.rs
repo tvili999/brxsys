@@ -120,6 +120,7 @@ async fn entry(
         .body
         .fields
         .into_iter()
+        .filter(|field| !field.is_unknown())
         .map(|field| {
             let value = match field.file {
                 Some(file) => FieldValue::File {
@@ -163,6 +164,7 @@ async fn field(
             "{name} has no field {field_name}"
         )));
     };
+    field.ensure_readable()?;
     tracing::info!(%caller, entry = log_name, field = field.name, "read a field");
     Ok(match field.file {
         Some(file) => {
