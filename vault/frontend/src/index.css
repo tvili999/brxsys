@@ -35,6 +35,25 @@
   color: var(--bx-text-2);
 }
 
+.entry-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  overflow-wrap: anywhere;
+}
+
+.entry-folder > .lucide {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+}
+
+.entry-folder > span {
+  min-width: 0;
+}
+
 .entry-title {
   display: inline-flex;
   align-items: center;
