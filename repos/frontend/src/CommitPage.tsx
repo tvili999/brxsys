@@ -12,22 +12,22 @@ import type { OpenProject } from './openProject'
 import { PROJECTS, type CommitPlace, type Place } from './pageHash'
 import type { ProjectCommits } from './projectCommits'
 import { nameOf } from './projects'
-import { EVERY_OPEN_ONE } from './reviews'
 import { FilesCount } from './Summary'
 import { Switch } from './Switch'
 import { useLayout } from './useLayout'
 
 export function CommitPage({ open, place }: { open: OpenProject; place: CommitPlace }) {
-  const { provider, problem, project, list, commits } = useSyncExternalStore(open.subscribe, open.snapshot)
+  const { provider, problem, project, graph, commits } = useSyncExternalStore(open.subscribe, open.snapshot)
   useEffect(() => open.open(), [open])
-  const toProject: Place = { kind: 'project', project: open.address, filter: list?.snapshot().filter ?? EVERY_OPEN_ONE }
+  const toGraph: Place = { kind: 'graph', project: open.address, branch: graph?.snapshot().branch ?? null }
   return (
     <Container className="open-page">
       <Card className="open-card">
         <Crumbs
           above={[
             { label: 'Projects', to: PROJECTS },
-            { label: project?.name ?? nameOf(open.address), to: toProject },
+            { label: project?.name ?? nameOf(open.address), to: toGraph },
+            { label: 'Graph', to: toGraph },
           ]}
           here={shortId(place.commit)}
         />

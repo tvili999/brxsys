@@ -42,6 +42,23 @@ too (`#project=…&review=…`), so the way back is known after a reload.
   The list never waits for them: without an answer, the rows have no task.
 - It's there for providers whose `reviews` is true.
 
+## A project's graph
+
+The second view of a project, `#project=…&view=graph`, with `branch` when it's of one branch: its branches and
+commits with their lines, as in the Git Graph of VS Code. It's there for providers whose `graph` is true.
+
+- **The provider gives pages of commits, the viewer draws them.** Each row is laid out from the ones above it
+  only, so what's drawn doesn't change when more are loaded. Commits that no branch or tag leads to are left out,
+  such as the trial merges of a git host.
+- The default branch has the left lane to itself. A lane is used again once its line has ended.
+- Every 30 seconds it asks where the branches are, and for the commits only when one of them moved. What's being
+  read stays where it is: the opened commit, or else the first row in sight.
+- When the commits changed under a page, all of them are read again from the start, so none is there twice or left out.
+- The search looks through the loaded commits, by title, author and the start of a hash.
+- A branch's merge request is found by the branch's name among the open ones. Those from forks don't count.
+- A commit's changes have an address of their own, `#project=…&commit=<its whole hash>`, with `file` for one of its
+  files. A merge commit is compared with its first parent.
+
 ## Where things are in `frontend/src`
 
 | | |
@@ -53,6 +70,10 @@ too (`#project=…&review=…`), so the way back is known after a reload.
 | `commits.ts`, `message.ts`, `commitLog.ts` | Reading the commits, their messages as Markdown, and asking for their files and line counts |
 | `pageHash.ts` | What the page's address says after the `#` |
 | `openProject.ts`, `reviewList.ts`, `reviews.ts` | The project that's open, with its merge requests: the pages of the list, asking again, and reading them |
+| `graph.ts`, `history.ts`, `projectCommits.ts` | The graph that's open: its pages, asking again, reading them, and its opened commits |
+| `lanes.ts` | Which lane and colour each commit's line has |
+| `graphPlaces.ts`, `graphDrawing.ts`, `graphSearch.ts` | Where each row is, the lines as SVG, and what the search finds |
+| `useGraphRows.ts` | Which rows are drawn, going through them with the keyboard, and keeping what's being read in place |
 | `tasks.ts` | The tasks of merge requests |
 | `keptRows.ts` | The rows in sight stay where they are when the list changes |
 | `discussions.ts`, `places.ts`, `grouped.ts` | Reading the discussions, and finding where each is: at its lines, or listed as outdated |

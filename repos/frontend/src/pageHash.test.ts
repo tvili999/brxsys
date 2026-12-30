@@ -10,6 +10,8 @@ describe('a page’s address', () => {
       PROJECTS,
       { kind: 'project', project, filter: { state: 'open', search: '' } },
       { kind: 'project', project, filter: { state: 'merged', search: 'a+b & “c”=d#e 100%' } },
+      { kind: 'graph', project, branch: null },
+      { kind: 'graph', project, branch: 'fix/a+b & “c”=d#e' },
       { kind: 'commit', project, commit: 'abc', file: null },
       { kind: 'commit', project, commit: 'abc', file: 'src/a & b/ü?.ts' },
       { kind: 'review', address, commit: null, project },
@@ -31,6 +33,8 @@ describe('a page’s address', () => {
   it('has something to show also when it’s wrong', () => {
     expect(readHash('#project=')).toEqual(PROJECTS)
     expect(readHash('#project=%&state=lost&page=3')).toEqual({ kind: 'project', project: '%', filter: { state: 'open', search: '' } })
+    expect(readHash('#project=a&view=lost&branch=b')).toMatchObject({ kind: 'project' })
+    expect(readHash('#project=a&view=graph&branch=')).toEqual({ kind: 'graph', project: 'a', branch: null })
     expect(readHash(`#project=&review=${address}`)).toMatchObject({ kind: 'review', project: null })
   })
 

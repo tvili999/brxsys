@@ -38,7 +38,7 @@ export function ProjectReviews({ project, list, provider, tasks, filter, onFilte
 
   const isConnecting = !reviews && trouble?.kind === 'connect'
   if (isConnecting && step === null) {
-    return <ConnectFrame pkg={provider.pkg} name={provider.name} page={trouble.page} onConnected={() => project.retryAfterConnecting()} />
+    return <ConnectFrame pkg={provider.pkg} name={provider.name} page={trouble.page} onConnected={() => project.retryAfterConnecting('reviews')} />
   }
   return (
     <section className="reviews" aria-label="Merge requests" aria-busy={step === 'loading'}>
