@@ -29,7 +29,7 @@ export type Clock = {
   /** Waits until the page is in sight. */
   seen: () => Promise<void>
 }
-const clock: Clock = {
+export const clock: Clock = {
   now: () => Date.now(),
   wait: (ms) => new Promise((done) => setTimeout(done, ms)),
   async seen() {
@@ -38,7 +38,7 @@ const clock: Clock = {
 }
 
 /** When to look for a comment that wasn't answered: at once, and as it can arrive late, again. */
-const LOOK_AFTER_MS = [0, 3000, 8000]
+export const LOOK_AFTER_MS = [0, 3000, 8000]
 /** After this long, sending is over in every tab: the viewer's and the provider's limits are shorter. */
 const SENDING_MS = 90_000
 const LOOK_AGAIN_MS = 5000
