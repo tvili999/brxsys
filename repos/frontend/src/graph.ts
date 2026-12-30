@@ -28,6 +28,7 @@ const NOTHING_LOADED = { refs: null, rows: null, next: null, opened: null }
 
 export class Graph {
   scrolledTo = 0
+  gap = 0
   private state: GraphState = { ...NOTHING_LOADED, branch: null, step: null, trouble: null, addingTrouble: null, reviews: new Map(), search: NO_SEARCH }
   private readonly listeners = new Set<() => void>()
   private asking = new AbortController()
@@ -76,6 +77,10 @@ export class Graph {
 
   dropForConnecting() {
     this.show(NOTHING_LOADED)
+  }
+
+  readonly rememberGap = (px: number) => {
+    this.gap = px
   }
 
   readonly toggle = (id: string) => {
