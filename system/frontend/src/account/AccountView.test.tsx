@@ -28,6 +28,7 @@ const notConnected: Account = {
   username: 'anna',
   provider: { name: 'Authentik' },
   connection: null,
+  passwordLoginOffWaitsFor: null,
 }
 
 function connected(disconnectLock: DisconnectLock | null): Account {
@@ -83,10 +84,17 @@ describe('AccountView', () => {
     expect(page).toContain('you have no password')
   })
 
-  it("keeps the admin's account while password login is off, and says why", () => {
+  it('keeps a connected account while password login is off, and says why', () => {
     const { page, disconnect } = shown(connected('password_login_off'))
     expect(disconnect).toEqual({ disabled: true })
     expect(page).toContain('while password login is off')
+  })
+
+  it('says why password login still works although it is turned off', () => {
+    const waiting = shown({ ...notConnected, passwordLoginOffWaitsFor: 'boss' }).page
+    expect(waiting).toContain('Password login still works')
+    expect(waiting).toContain('account (boss) is connected to Authentik')
+    expect(shown(notConnected).page).not.toContain('Password login still works')
   })
 
   it('shows why connecting failed, also next to a connected account', () => {
@@ -117,11 +125,15 @@ describe('accountFrom', () => {
       disconnect_lock: 'no_password' as const,
     }
     const provider = { name: 'Authentik' }
-    expect(accountFrom({ username: 'anna', provider, connection }).connection).toEqual({
+    const answer = { username: 'anna', provider, connection, password_login_off_waits_for: null }
+    expect(accountFrom(answer).connection).toEqual({
       accountName: 'anna.smith',
       connectedAt: '2026-11-12T09:30:00Z',
       disconnectLock: 'no_password',
     })
-    expect(accountFrom({ username: 'anna', provider, connection: null })).toEqual(notConnected)
+    expect(accountFrom({ ...answer, connection: null })).toEqual(notConnected)
+    expect(
+      accountFrom({ ...answer, password_login_off_waits_for: 'boss' }).passwordLoginOffWaitsFor,
+    ).toBe('boss')
   })
 })

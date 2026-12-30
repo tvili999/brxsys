@@ -26,6 +26,7 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_NAME: ${OIDC_NAME:-}
       OIDC_GROUP: ${OIDC_GROUP:-}
+      PASSWORD_LOGIN: ${PASSWORD_LOGIN:-on}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
       interval: 30s

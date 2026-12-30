@@ -4,7 +4,7 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use super::{
-    super::{AuthState, Jwt, password},
+    super::{AuthState, Jwt, PasswordLogin, password},
     connected_accounts::{self, NewAccount},
     failure::ProviderFailure,
     provider::{Identity, Provider, random_text},
@@ -21,6 +21,7 @@ pub struct Oidc {
     db: SqlitePool,
     jwt: Arc<Jwt>,
     provider: Option<Arc<Provider>>,
+    password_login: PasswordLogin,
     admin_username: Arc<str>,
 }
 
@@ -38,6 +39,16 @@ impl AuthState for Oidc {
 #[serde(rename_all = "snake_case")]
 pub enum DisconnectLock {
     NoPassword,
+    PasswordLoginOff,
+}
+
+impl DisconnectLock {
+    fn message(self) -> &'static str {
+        match self {
+            Self::NoPassword => "you have no password, so you could no longer sign in",
+            Self::PasswordLoginOff => "password login is off, so you could no longer sign in",
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -52,12 +63,14 @@ impl Oidc {
         db: SqlitePool,
         jwt: Arc<Jwt>,
         provider: Option<Provider>,
+        password_login: PasswordLogin,
         admin_username: &str,
     ) -> Self {
         Self {
             db,
             jwt,
             provider: provider.map(Arc::new),
+            password_login,
             admin_username: admin_username.into(),
         }
     }
@@ -71,6 +84,23 @@ impl Oidc {
         Some(&provider.settings.name)
     }
 
+    async fn is_admin_connected(&self) -> Result<bool, sqlx::Error> {
+        let Some(provider) = &self.provider else {
+            return Ok(false);
+        };
+        let issuer = &provider.settings.issuer;
+        connected_accounts::has_username(&self.db, issuer, &self.admin_username).await
+    }
+
+    pub async fn is_password_login_off(&self) -> Result<bool, sqlx::Error> {
+        Ok(self.password_login == PasswordLogin::Off && self.is_admin_connected().await?)
+    }
+
+    pub async fn password_login_off_waits_for(&self) -> Result<Option<&str>, sqlx::Error> {
+        let waits = self.password_login == PasswordLogin::Off && !self.is_admin_connected().await?;
+        Ok(waits.then_some(&*self.admin_username))
+    }
+
     pub async fn log_in(&self, identity: &Identity) -> Result<User, ApiError> {
         if identity.is_in_group == Some(false) {
             return Err(ProviderFailure::NotInGroup.into());
@@ -81,8 +111,7 @@ impl Oidc {
         if identity.is_in_group.is_none() {
             return Err(ProviderFailure::NotConnected.into());
         }
-        let Identity { issuer, .. } = identity;
-        if !connected_accounts::has_username(&self.db, issuer, &self.admin_username).await? {
+        if !self.is_admin_connected().await? {
             return Err(ProviderFailure::AdminNotConnected.into());
         }
         self.create_user(identity).await
@@ -155,11 +184,22 @@ impl Oidc {
         };
         let issuer = &provider.settings.issuer;
         let account = connected_accounts::of_user(&self.db, issuer, user.id).await?;
-        Ok(account.map(|account| Connection {
+        let Some(account) = account else {
+            return Ok(None);
+        };
+        Ok(Some(Connection {
             account_name: account.name,
             connected_at: utc(&account.connected_at),
-            disconnect_lock: disconnect_lock(user),
+            disconnect_lock: self.disconnect_lock(user).await?,
         }))
+    }
+
+    async fn disconnect_lock(&self, user: &User) -> Result<Option<DisconnectLock>, sqlx::Error> {
+        if !user.has_password {
+            return Ok(Some(DisconnectLock::NoPassword));
+        }
+        let is_off = self.is_password_login_off().await?;
+        Ok(is_off.then_some(DisconnectLock::PasswordLoginOff))
     }
 
     pub async fn disconnect(&self, user_id: i64) -> Result<(), ApiError> {
@@ -167,10 +207,8 @@ impl Oidc {
         let user = users::find_by_id(&self.db, user_id)
             .await?
             .ok_or(ApiError::Unauthorized)?;
-        if disconnect_lock(&user).is_some() {
-            return Err(ApiError::Conflict(
-                "you have no password, so you could no longer sign in".into(),
-            ));
+        if let Some(lock) = self.disconnect_lock(&user).await? {
+            return Err(ApiError::Conflict(lock.message().into()));
         }
         if !connected_accounts::delete(&self.db, issuer, user_id).await? {
             return Err(ApiError::NotFound);
@@ -190,8 +228,4 @@ fn account_of(user_id: i64, identity: &Identity) -> NewAccount<'_> {
         subject: &identity.subject,
         name: &identity.name,
     }
-}
-
-fn disconnect_lock(user: &User) -> Option<DisconnectLock> {
-    (!user.has_password).then_some(DisconnectLock::NoPassword)
 }

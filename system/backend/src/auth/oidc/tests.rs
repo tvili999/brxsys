@@ -3,6 +3,7 @@ mod logging_in;
 #[allow(dead_code)]
 #[path = "../../../examples/mock-idp/main.rs"]
 mod mock_idp;
+mod password_login;
 mod refusals;
 mod start;
 
@@ -21,7 +22,10 @@ use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-use super::{super::Jwt, *};
+use super::{
+    super::{Jwt, PasswordLogin, login_router},
+    *,
+};
 use crate::db;
 
 const ORIGIN_OF_THE_SHELL: &str = "https://brx.example.com";
@@ -105,9 +109,23 @@ impl World {
     }
 
     fn restart_with(&mut self, settings: Option<Settings>) {
+        self.restart_with_password_login(settings, PasswordLogin::On);
+    }
+
+    fn restart_with_password_login(
+        &mut self,
+        settings: Option<Settings>,
+        password_login: PasswordLogin,
+    ) {
         let provider = settings.map(|it| Provider::new(it, SHORT_TIME_LIMIT).unwrap());
-        let oidc = Oidc::new(self.db.clone(), Arc::clone(&self.jwt), provider, "admin");
-        self.router = router().with_state(oidc);
+        let oidc = Oidc::new(
+            self.db.clone(),
+            Arc::clone(&self.jwt),
+            provider,
+            password_login,
+            "admin",
+        );
+        self.router = login_router().with_state(oidc);
     }
 
     fn restart_with_group(&mut self, group: Option<&str>) {

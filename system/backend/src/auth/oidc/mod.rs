@@ -60,11 +60,11 @@ struct LoginOptions {
     provider: Option<ProviderView>,
 }
 
-async fn options(State(oidc): State<Oidc>) -> Json<LoginOptions> {
-    Json(LoginOptions {
-        password_login: true,
+async fn options(State(oidc): State<Oidc>) -> Result<Json<LoginOptions>, ApiError> {
+    Ok(Json(LoginOptions {
+        password_login: !oidc.is_password_login_off().await?,
         provider: ProviderView::of(&oidc),
-    })
+    }))
 }
 
 #[derive(Serialize)]
@@ -72,6 +72,7 @@ struct AccountView {
     username: String,
     provider: Option<ProviderView>,
     connection: Option<Connection>,
+    password_login_off_waits_for: Option<String>,
 }
 
 async fn account(user: AuthUser, State(oidc): State<Oidc>) -> Result<Json<AccountView>, ApiError> {
@@ -80,6 +81,10 @@ async fn account(user: AuthUser, State(oidc): State<Oidc>) -> Result<Json<Accoun
         .ok_or(ApiError::Unauthorized)?;
     Ok(Json(AccountView {
         connection: oidc.connection(&user).await?,
+        password_login_off_waits_for: oidc
+            .password_login_off_waits_for()
+            .await?
+            .map(str::to_owned),
         provider: ProviderView::of(&oidc),
         username: user.username,
     }))

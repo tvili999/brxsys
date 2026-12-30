@@ -4,6 +4,7 @@ pub mod oidc;
 mod opaque;
 pub mod package_tokens;
 mod password;
+mod password_login;
 
 use std::fmt;
 
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 pub use jwt::Jwt;
+pub use password_login::PasswordLogin;
 
 use crate::{AppState, error::ApiError, settings, users};
 
@@ -37,10 +39,13 @@ pub async fn seed_admin(db: &SqlitePool, username: &str, password: &str) -> Resu
 
 pub fn router(oidc: oidc::Oidc) -> Router<AppState> {
     Router::new()
-        .merge(oidc::router().with_state(oidc))
-        .route("/login", post(login))
+        .merge(login_router().with_state(oidc))
         .route("/me", get(me))
         .route("/package-token", post(package_token))
+}
+
+fn login_router() -> Router<oidc::Oidc> {
+    oidc::router().route("/login", post(login))
 }
 
 /// Who makes a request, from its `Authorization: Bearer <token>` header: a user (user JWT or
@@ -201,15 +206,20 @@ impl LoginResponse {
 }
 
 async fn login(
-    State(state): State<AppState>,
+    State(oidc): State<oidc::Oidc>,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
-    let user = users::find_by_username(&state.db, &req.username).await?;
+    if oidc.is_password_login_off().await? {
+        return Err(ApiError::Forbidden(
+            "password login is turned off on this system; log in with the identity provider".into(),
+        ));
+    }
+    let user = users::find_by_username(oidc.db(), &req.username).await?;
     let hash = user.as_ref().map(|user| user.password_hash.clone());
     let valid = password::verify(req.password, hash).await;
     let user = user.filter(|_| valid).ok_or(ApiError::InvalidCredentials)?;
 
-    LoginResponse::new(&state.jwt, user).map(Json)
+    LoginResponse::new(oidc.jwt(), user).map(Json)
 }
 
 /// Re-reads the user, so a token for a deleted user stops working here.

@@ -26,7 +26,12 @@ async fn the_account_shows_what_is_connected() {
     let account = world.call("GET", "/account", &token).await.body;
     assert_eq!(
         account,
-        json!({ "username": "admin", "provider": null, "connection": null })
+        json!({
+            "username": "admin",
+            "provider": null,
+            "connection": null,
+            "password_login_off_waits_for": null
+        })
     );
 }
 
