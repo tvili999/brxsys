@@ -24,7 +24,7 @@ use crate::{
     AppState,
     entries::{download, store},
     error::ApiError,
-    store::{Body, Kind, Store},
+    store::{Body, Field, Kind, Store},
     temporary::{PREFIX, short_name},
     user::{Caller, User},
 };
@@ -70,6 +70,7 @@ async fn list(
                     .body
                     .fields
                     .into_iter()
+                    .map(Field::with_code_unsupported)
                     .map(|field| ListedField {
                         name: field.name,
                         kind: field.kind,
@@ -216,7 +217,7 @@ pub async fn find(store: &Store, user: Option<User>, name: &str) -> Result<Found
                     name: entry.name,
                     shared: true,
                     folder: None,
-                    body: entry.body,
+                    body: entry.body.with_codes_unsupported(),
                     expires_at: Some(entry.expires_at),
                 });
             }
@@ -234,7 +235,7 @@ pub async fn find(store: &Store, user: Option<User>, name: &str) -> Result<Found
         name: entry.name,
         shared: entry.owner.is_none(),
         folder: entry.folder_path,
-        body: entry.body,
+        body: entry.body.with_codes_unsupported(),
         expires_at: None,
     })
 }
@@ -273,6 +274,7 @@ mod tests {
                     kind: Kind::Text,
                     value: Some("bot".into()),
                     file: None,
+                    totp: None,
                 },
                 DraftField {
                     id: None,
@@ -280,6 +282,7 @@ mod tests {
                     kind: Kind::Secret,
                     value: Some(token.into()),
                     file: None,
+                    totp: None,
                 },
             ],
         }

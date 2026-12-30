@@ -264,6 +264,7 @@ mod tests {
             kind,
             value: value.map(str::to_owned),
             file: None,
+            totp: None,
         };
         let mut key = field("key", Kind::File, None);
         key.file = Some(NewFile {
@@ -413,9 +414,16 @@ mod tests {
     async fn answers_with_values_are_not_cached() {
         let api = Api::new().await;
         api.save("github", true).await;
-        let entry = api.store.find(Some(User(1)), "github").await.unwrap();
-        for field in &entry.body.fields {
-            let path = format!("/api/entries/{}/fields/{}", entry.id, field.id);
+        let otp = json!([{ "name": "otp", "kind": "totp", "value": "JBSWY3DPEHPK3PXP" }]);
+        let otp = json!({ "name": "otp", "shared": true, "fields": otp });
+        let (status, _) = api.call(USER, "POST", "/api/entries", otp).await;
+        assert_eq!(status, 201);
+        let entries = api.store.list(None).await.unwrap();
+        let fields = entries.iter().flat_map(|entry| {
+            let ids = entry.body.fields.iter().map(|field| &field.id);
+            ids.map(|field| format!("/api/entries/{}/fields/{field}", entry.id))
+        });
+        for path in fields {
             let request = Request::get(path).header("x-brxsys-user", "1");
             let request = request.body(Body::empty()).unwrap();
             let response = api.app.clone().oneshot(request).await.unwrap();

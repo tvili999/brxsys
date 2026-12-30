@@ -29,7 +29,7 @@ use crate::{
         EntryView, FieldInput, FieldView, MAX_BODY, bad, check_content, check_name, download,
         field_views, store, view,
     },
-    error::ApiError,
+    error::{ApiError, SecretJson},
     store::DraftField,
     temporary::{TemporaryEntry, short_name},
     user::{Caller, User},
@@ -139,9 +139,8 @@ async fn list(
 async fn create(
     State(state): State<AppState>,
     user: User,
-    input: Result<Json<TemporaryInput>, JsonRejection>,
+    SecretJson(input): SecretJson<TemporaryInput>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
-    let Json(input) = input?;
     let entry = input.create(&state).await?;
     tracing::info!(
         user = user.0,
@@ -169,19 +168,16 @@ async fn field(
 ) -> Result<Response, ApiError> {
     let temporary = &store(&state)?.temporary;
     let entry = temporary.get(&id).await?;
-    let field = entry
-        .body
-        .fields
-        .into_iter()
-        .find(|field| field.id == field_id)
-        .ok_or(ApiError::NotFound)?;
-    field.ensure_readable()?;
+    let field = entry.body.into_readable_field(&field_id)?;
     tracing::info!(
         user = user.0,
         entry = short_name(&entry.name),
         field = field.name,
         "read a temporary entry's field"
     );
+    if let Some(totp) = field.totp {
+        return Ok(Json(totp.current_code()).into_response());
+    }
     if let Some(file) = field.file {
         let content = temporary.file(&file).await?;
         return Ok(download(file, content));
@@ -252,6 +248,9 @@ async fn create_with_key(
                     err.column()
                 ))
             })?;
+            if input.fields.iter().any(FieldInput::is_one_time_code) {
+                return Err(bad("a one-time code can only be saved in the vault's page"));
+            }
             input.create(&state).await?
         }
     };

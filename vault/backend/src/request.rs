@@ -24,7 +24,7 @@ use crate::{
         FieldInput, FileInput, MAX_BODY, MAX_NAME, NAME_PATTERN, bad, check_content, check_name,
         store,
     },
-    error::ApiError,
+    error::{ApiError, SecretJson},
     patch::Patch,
     store::{Draft, Kind},
     temporary::{PREFIX, short_name},
@@ -376,13 +376,12 @@ struct AnsweredField {
 async fn save(
     State(state): State<AppState>,
     user: User,
-    input: Result<Json<SaveInput>, JsonRejection>,
-) -> Result<(StatusCode, Json<Saved>), ApiError> {
-    let Json(SaveInput {
+    SecretJson(SaveInput {
         params,
         values,
         keep,
-    }) = input?;
+    }): SecretJson<SaveInput>,
+) -> Result<(StatusCode, Json<Saved>), ApiError> {
     params.check()?;
     let mut entered = HashMap::new();
     for value in values {

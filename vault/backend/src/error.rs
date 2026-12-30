@@ -1,10 +1,11 @@
 use axum::{
     Json,
     extract::rejection::{BytesRejection, JsonRejection, QueryRejection},
+    extract::{FromRequest, Request},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 
 /// Error type for API handlers, rendered as `{ "error": "..." }`.
 /// Internal errors are logged and hidden from the client.
@@ -55,6 +56,27 @@ macro_rules! from_rejection {
 }
 
 from_rejection!(BytesRejection, JsonRejection, QueryRejection);
+
+/// JSON with values to keep secret in it. When it isn't as expected, serde's message can quote one,
+/// so this one doesn't repeat it.
+pub struct SecretJson<T>(pub T);
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for SecretJson<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, ApiError> {
+        match Json::from_request(request, state).await {
+            Ok(Json(body)) => Ok(Self(body)),
+            Err(JsonRejection::JsonDataError(err)) => Err(ApiError::Rejected(
+                err.status(),
+                "the body isn't as expected: something in it is missing, unknown or of the wrong \
+                 type"
+                    .into(),
+            )),
+            Err(other) => Err(other.into()),
+        }
+    }
+}
 
 #[derive(Serialize)]
 struct ErrorBody {

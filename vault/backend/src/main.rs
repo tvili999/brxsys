@@ -6,7 +6,6 @@ mod folders;
 mod folders_api;
 mod patch;
 mod request;
-#[cfg_attr(not(test), allow(dead_code))]
 mod setup_key_input;
 mod show;
 mod skills;
@@ -17,8 +16,9 @@ mod temporary;
 mod temporary_api;
 #[cfg(test)]
 mod test_api;
-#[cfg_attr(not(test), allow(dead_code))]
 mod totp;
+#[cfg(test)]
+mod totp_tests;
 mod uis;
 #[cfg(test)]
 mod unknown_kinds_tests;
