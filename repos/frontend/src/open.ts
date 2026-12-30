@@ -35,6 +35,18 @@ export type Outcome =
 export const TIMEOUT_MS = 60_000
 const PROVIDER_TIMEOUT_MS = 10_000
 
+/** A longer address may not fit in a request. */
+const LONGEST_ADDRESS = 2000
+
+/** The address, when a provider can be asked for it. */
+export function askableAddress(value: string): URL | null {
+  const address = webAddress(value)
+  return address && address.href.length <= LONGEST_ADDRESS ? address : null
+}
+
+/** The address as it fits in a message. */
+export const shortAddress = (value: string) => (value.length > 200 ? `${value.slice(0, 200)}…` : value)
+
 /** How much of the address the provider's fits, or 0 when it isn't the provider's. */
 function fit(address: URL, provider: Provider): number {
   return Math.max(0, ...provider.addresses.map((prefix) => fitOf(address, prefix)))
@@ -119,8 +131,25 @@ function troubleOf(outcome: Outcome): Trouble {
   return { kind: 'refused', said: problem && 'said' in problem ? problem.said : '' }
 }
 
+export type Found = { ok: true; provider: Known } | { ok: false; problem: Problem }
+
+export async function findProvider(system: System, value: string): Promise<Found> {
+  try {
+    return { ok: true, provider: await providerOf(system, value) }
+  } catch (err) {
+    const outcome = outcomeOf(err)
+    if (outcome.state !== 'failed') throw err
+    return { ok: false, problem: outcome.problem }
+  }
+}
+
 async function findReview(system: System, value: string) {
-  const address = webAddress(value)
+  const provider = await providerOf(system, value)
+  return { provider, review: await askReview(system, provider, value) }
+}
+
+async function providerOf(system: System, value: string): Promise<Known> {
+  const address = askableAddress(value)
   if (!address) throw failed({ kind: 'not-an-address' })
   const packages = await system.providers()
   if (!packages) throw failed({ kind: 'signed-out' })
@@ -133,7 +162,7 @@ async function findReview(system: System, value: string) {
   })
   const provider = chooseProvider(address, (await Promise.all(asked)).flat())
   if (!provider) throw failed({ kind: 'no-provider', host: address.host, silent: silent.sort() })
-  return { provider, review: await askReview(system, provider, value) }
+  return provider
 }
 
 const askReview = (system: System, provider: Known, value: string) =>

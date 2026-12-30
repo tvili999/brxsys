@@ -3,7 +3,7 @@ import { favoritesOf } from './favorites'
 import { hostName, hostOf, hostsOf } from './hosts'
 import { lastNumbers } from './numbers'
 import type { Known } from './open'
-import { plainAddress, readProject, readProjects } from './projects'
+import { nameOf, plainAddress, readProject, readProjects } from './projects'
 import { storage } from './storage.testing'
 
 const url = 'https://git.example.com/example/shop'
@@ -12,6 +12,11 @@ describe('a project', () => {
   it('has one address', () => {
     for (const same of [url, `${url}/`, ` ${url}?x=1#y`, url.replace('git', 'GIT')]) expect(plainAddress(same)).toBe(url)
     for (const wrong of ['', 'example/shop', 'https://git.example.com/', 'javascript:alert(1)']) expect(plainAddress(wrong)).toBe(null)
+  })
+
+  it('has a name before its host says one', () => {
+    expect(nameOf(`${url}/`)).toBe('shop')
+    expect(nameOf('shop')).toBe('shop')
   })
 
   it('is read without what isn’t known', () => {
@@ -38,6 +43,7 @@ describe('the hosts', () => {
     const both = known('b', true, 'https://b.example.com/', 'https://b.example.com/inner/')
     expect(hostOf('https://b.example.com/inner/a/b', [both])?.address).toBe('https://b.example.com/inner/')
     expect(hostOf('https://b.example.com/a/b', [both])?.address).toBe('https://b.example.com/')
+    expect(hostOf(`https://b.example.com/${'a'.repeat(2000)}`, [both])).toBe(null)
     expect(hostOf('https://d.example.com/a/b', [known('d', false, 'https://d.example.com/')])).toBe(null)
   })
 })

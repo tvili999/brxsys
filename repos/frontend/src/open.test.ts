@@ -97,7 +97,7 @@ describe('openReview', () => {
   })
 
   it('says what’s wrong with the address', async () => {
-    for (const value of ['41', '', '!41', 'javascript:alert(1)', 'git.example.com/a']) {
+    for (const value of ['41', '', '!41', 'javascript:alert(1)', 'git.example.com/a', `${address}/${'a'.repeat(2000)}`]) {
       expect(await problem({}, value)).toEqual({ kind: 'not-an-address' })
     }
     expect(await problem({}, 'https://other.example/1')).toEqual({ kind: 'no-provider', host: 'other.example', silent: [] })

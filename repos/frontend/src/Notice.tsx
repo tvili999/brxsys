@@ -1,7 +1,7 @@
 import { Button, EmptyState } from '@brxsys/ui-kit'
 import { RefreshCw, TriangleAlert } from '@brxsys/ui-kit/icons'
 import type { ReactNode } from 'react'
-import type { Problem } from './open'
+import { shortAddress, type Problem } from './open'
 
 /** What's in the viewer's place while there's nothing to show. */
 export function Notice({ title, what, icon, onRetry }: { title: string; what: ReactNode; icon?: ReactNode; onRetry?: () => void }) {
@@ -43,7 +43,7 @@ export function ProblemNotice({ problem, address, inTask, onRetry }: { problem: 
           title="This isn’t an address"
           what={
             <>
-              “{address}” should be the whole address of a merge request, such as
+              “{shortAddress(address)}” should be the whole address of a merge request, such as
               https://gitlab.example.com/group/project/-/merge_requests/41. {fix}
             </>
           }
