@@ -1,6 +1,7 @@
 mod control;
 mod failures;
 mod flow;
+mod page;
 mod refusals;
 mod settings;
 

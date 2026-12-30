@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     middleware::from_fn_with_state,
     response::{Html, IntoResponse, Redirect, Response},
-    routing::{get, post},
+    routing::{any, get, post},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use jsonwebtoken::get_current_timestamp;
@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Idp,
+    arrivals::record,
     claims::{TOKEN_SECONDS, claims},
     codes::Login,
     failures::{Failure, fail_to_answer, spoil},
@@ -31,6 +32,7 @@ type Parameters = HashMap<String, String>;
 pub fn router(idp: &Arc<Idp>) -> Router<Arc<Idp>> {
     let own = |path: &str| format!("/application/o/{CLIENT_ID}/{path}");
     let fails_on_demand = from_fn_with_state(idp.clone(), fail_to_answer);
+    let is_recorded = from_fn_with_state(idp.clone(), record);
     Router::new()
         .route(&own(".well-known/openid-configuration"), get(discovery))
         .route(&own("jwks/"), get(published_keys))
@@ -40,6 +42,8 @@ pub fn router(idp: &Arc<Idp>) -> Router<Arc<Idp>> {
             "/application/o/authorize/",
             get(show_login_page).post(log_in),
         )
+        .route("/application/{*unknown}", any(StatusCode::NOT_FOUND))
+        .layer(is_recorded)
 }
 
 async fn discovery(State(idp): State<Arc<Idp>>) -> Json<Value> {

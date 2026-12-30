@@ -1,8 +1,10 @@
+mod arrivals;
 mod claims;
 mod codes;
 mod control;
 mod failures;
 mod keys;
+mod page;
 mod people;
 mod provider;
 mod settings;
@@ -14,6 +16,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use arrivals::Arrivals;
 use axum::Router;
 use codes::Codes;
 use failures::Failures;
@@ -26,6 +29,7 @@ struct Idp {
     keys: Keys,
     codes: Mutex<Codes>,
     failures: Mutex<Failures>,
+    arrivals: Mutex<Arrivals>,
 }
 
 impl Idp {
@@ -35,6 +39,7 @@ impl Idp {
             keys: Keys::generate(),
             codes: Mutex::default(),
             failures: Mutex::default(),
+            arrivals: Mutex::default(),
         })
     }
 }
@@ -42,6 +47,7 @@ impl Idp {
 fn app(idp: Arc<Idp>) -> Router {
     provider::router(&idp)
         .merge(control::router())
+        .merge(page::router())
         .with_state(idp)
 }
 

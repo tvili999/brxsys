@@ -1,0 +1,79 @@
+:root {
+  color-scheme: light dark;
+  --muted: light-dark(#5c6470, #9aa3af);
+  --line: light-dark(#d9dde3, #373d47);
+  --bad: light-dark(#b3261e, #ff8a80);
+  font: 15px/1.5 system-ui, sans-serif;
+}
+body {
+  margin: 0 auto;
+  max-width: 1200px;
+  padding: 0 16px 48px;
+}
+header {
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  padding: 12px 0;
+}
+h1 {
+  font-size: 18px;
+  margin: 0;
+}
+h2 {
+  font-size: 17px;
+  margin: 28px 0 8px;
+}
+button {
+  font: inherit;
+  min-height: 32px;
+}
+dl {
+  display: grid;
+  gap: 4px 16px;
+  grid-template-columns: max-content 1fr;
+  margin: 0;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+dt,
+.muted {
+  color: var(--muted);
+}
+.bad {
+  color: var(--bad);
+}
+.scroll {
+  overflow-x: auto;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th,
+td {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 12px 6px 0;
+  text-align: left;
+  vertical-align: top;
+}
+#failures {
+  display: grid;
+  gap: 4px 16px;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+#failures label {
+  align-items: baseline;
+  display: flex;
+  gap: 8px;
+}
+code {
+  display: block;
+  font: 13px/1.5 ui-monospace, monospace;
+  min-width: 260px;
+  overflow-wrap: anywhere;
+}

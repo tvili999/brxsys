@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::{get, put},
+    routing::{get, post, put},
 };
 use serde_json::{Value, json};
 
@@ -16,10 +16,13 @@ use crate::{
 };
 
 pub fn router() -> Router<Arc<Idp>> {
-    Router::new().route("/mock/state", get(state)).route(
-        "/mock/failures/{failure}",
-        put(switch_on).delete(switch_off),
-    )
+    Router::new()
+        .route("/mock/state", get(state))
+        .route(
+            "/mock/failures/{failure}",
+            put(switch_on).delete(switch_off),
+        )
+        .route("/mock/reset", post(reset))
 }
 
 async fn state(State(idp): State<Arc<Idp>>) -> Json<Value> {
@@ -34,6 +37,7 @@ async fn state(State(idp): State<Arc<Idp>>) -> Json<Value> {
         },
         "people": PEOPLE,
         "failures": Failure::ALL.map(is_on),
+        "requests": idp.arrivals.lock().unwrap().newest_first(),
     }))
 }
 
@@ -44,5 +48,11 @@ async fn switch_on(State(idp): State<Arc<Idp>>, Path(failure): Path<Failure>) ->
 
 async fn switch_off(State(idp): State<Arc<Idp>>, Path(failure): Path<Failure>) -> StatusCode {
     idp.failures.lock().unwrap().remove(&failure);
+    StatusCode::NO_CONTENT
+}
+
+async fn reset(State(idp): State<Arc<Idp>>) -> StatusCode {
+    idp.failures.lock().unwrap().clear();
+    idp.arrivals.lock().unwrap().forget();
     StatusCode::NO_CONTENT
 }
