@@ -1,17 +1,19 @@
 import { IconButton } from '@brxsys/ui-kit'
-import { Ellipsis, FolderPlus, Pencil, Plus } from '@brxsys/ui-kit/icons'
+import { Ellipsis, FolderInput, FolderPlus, Pencil, Plus, Trash2 } from '@brxsys/ui-kit/icons'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import './menu.css'
 
 const EDGE = 8
 const GAP = 4
 
-export type FolderAction = 'new-secret' | 'new-folder' | 'rename'
+export type FolderAction = 'new-secret' | 'new-folder' | 'rename' | 'move' | 'delete'
 
 const ITEMS: { action: FolderAction; label: string; icon: ReactNode }[] = [
   { action: 'new-secret', label: 'New secret here', icon: <Plus aria-hidden /> },
   { action: 'new-folder', label: 'New folder here', icon: <FolderPlus aria-hidden /> },
   { action: 'rename', label: 'Rename', icon: <Pencil aria-hidden /> },
+  { action: 'move', label: 'Move', icon: <FolderInput aria-hidden /> },
+  { action: 'delete', label: 'Delete', icon: <Trash2 aria-hidden /> },
 ]
 
 function placeAt(menu: HTMLElement, button: HTMLElement) {

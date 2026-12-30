@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry, Folder } from '../api'
-import { buildTree, folderChoices, withAncestors, type FolderNode, type Tree } from './tree'
+import { buildTree, canMoveInto, folderChoices, withAncestors, type FolderNode, type Tree } from './tree'
 
 const folder = (id: number, name: string, parent_id: number | null = null): Folder => ({ id, name, parent_id })
 const entry = (name: string, folder_id: number | null = null): Entry => ({
@@ -62,4 +62,11 @@ it('tells the folders around one', () => {
   const { byId } = buildTree(FOLDERS, [])
   expect(withAncestors(byId.get(4)!).map(({ name }) => name)).toEqual(['Old', 'Staging', 'work'])
   expect(withAncestors(null)).toEqual([])
+})
+
+it('moves a folder anywhere but where it is, into itself and into what is inside it', () => {
+  const { byId } = buildTree(FOLDERS, [])
+  const staging = byId.get(2)!
+  const allowed = [null, ...byId.values()].filter((target) => canMoveInto(staging, target))
+  expect(allowed.map((target) => target?.name ?? null)).toEqual([null, 'Home'])
 })

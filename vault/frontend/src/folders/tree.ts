@@ -63,3 +63,7 @@ export function folderChoices(tree: Tree): FolderChoice[] {
 export function withAncestors(folder: FolderNode | null): FolderNode[] {
   return folder ? [folder, ...withAncestors(folder.parent)] : []
 }
+
+export function canMoveInto(folder: FolderNode, target: FolderNode | null): boolean {
+  return folder.parent !== target && !withAncestors(target).includes(folder)
+}

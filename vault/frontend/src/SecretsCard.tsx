@@ -53,7 +53,7 @@ export function SecretsCard({ vault }: { vault: Vault }) {
           folderMenu={(folder) => <FolderMenu name={folder.name} onPick={(action) => pick(action, folder)} />}
         />
       )}
-      <FolderDialogs dialogs={dialogs} />
+      <FolderDialogs dialogs={dialogs} tree={tree} />
     </Card>
   )
 }

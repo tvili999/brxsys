@@ -5,7 +5,7 @@ import type { FolderNode } from './tree'
 
 export type FolderDialog =
   | { kind: 'create'; parent: FolderNode | null }
-  | { kind: 'rename'; folder: FolderNode }
+  | { kind: 'rename' | 'move' | 'delete'; folder: FolderNode }
 
 type Options = {
   reload: () => Promise<void>
@@ -37,7 +37,7 @@ export function useFolderDialogs({ reload, onDone }: Options) {
     }
   }
 
-  const patch = (folder: FolderNode, body: { name: string }) =>
+  const patch = (folder: FolderNode, body: { name: string } | { parent_id: number | null }) =>
     api<Folder>(`folders/${folder.id}`, { method: 'PATCH', body })
 
   return {
@@ -61,6 +61,16 @@ export function useFolderDialogs({ reload, onDone }: Options) {
       run(async () => {
         await patch(folder, { name })
         return { row: folderRow(folder.id), opens: null }
+      }),
+    move: (folder: FolderNode, parent: FolderNode | null) =>
+      run(async () => {
+        await patch(folder, { parent_id: parent?.id ?? null })
+        return { row: folderRow(folder.id), opens: parent }
+      }),
+    remove: (folder: FolderNode) =>
+      run(async () => {
+        await api(`folders/${folder.id}`, { method: 'DELETE' })
+        return { row: folder.parent && folderRow(folder.parent.id), opens: null }
       }),
   }
 }
