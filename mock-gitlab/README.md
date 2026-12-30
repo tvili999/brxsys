@@ -58,16 +58,34 @@ A token is taken from the `PRIVATE-TOKEN` header, from `Authorization: Bearer`, 
 | `example/platform/empty` (105) | anna (maintainer), ben | None: its repository is empty |
 | `example/notes` (106) | cara | None |
 | `example/libraries/…` (201 to 224) | anna (maintainer), ben | None. They're there for a second page of projects. |
+| `example/platform/payments` (107) | anna (maintainer), ben (developer) | One for each reason not to merge, as below. Only anna may merge them. |
 | `example/platform/invoices` (108) | anna (developer), ben (maintainer) | `!1` and `!2` are ready, and only ben may merge them |
 
 How a project merges, and who may do it:
 
 | Project | `merge_method` | `squash_option` | Deletes the branch | Who may merge |
 |---|---|---|---|---|
+| payments | `rebase_merge` | `default_off` | yes | Maintainers |
 | invoices | `ff` | `default_on` | no | Maintainers |
 | handbook | `merge` | `always` | yes | Developers |
 | monorepo | `merge` | `never` | yes | Developers |
 | The others | `merge` | `default_off` | yes | Developers |
+
+Payments only merges when the pipeline passed and all discussions are resolved. Its merge requests:
+
+| | `detailed_merge_status` | |
+|---|---|---|
+| `!1` | `mergeable` | |
+| `!2` | `need_rebase` | 2 commits behind `main` |
+| `!3` | `ci_still_running` | |
+| `!4` | `ci_must_pass` | The pipeline failed |
+| `!5` | `conflict` | `main` changed the same file, and it's behind too |
+| `!6` | `draft_status` | |
+| `!7` | `discussions_not_resolved` | |
+
+The others are `not_open` when they're closed or merged, and `commits_status` without any commits (the
+shop's `!2`). When there are several reasons, it's the first of: `not_open`, `draft_status`,
+`commits_status`, `discussions_not_resolved`, `conflict`, `need_rebase`, and the pipeline's.
 
 ### Commits
 
@@ -102,7 +120,7 @@ exists, and the rest is a 404.
 | `GET …/repository/commits/:sha` | Also by the name of a branch or a tag. With `stats`. |
 | `GET …/repository/commits/:sha/diff` | In pages, with `unidiff`. A merge commit is compared with its first parent. |
 | `GET /projects/:id/merge_requests` | In pages. `state`, `search` (in the title and the description), `source_branch`, `sort`, and `order_by` with `created_at`, `updated_at` or `title`. |
-| `GET /projects/:id/merge_requests/:iid` | With `user.can_merge`, `squash`, `force_remove_source_branch`, `merged_at` and `merge_user` |
+| `GET /projects/:id/merge_requests/:iid` | With `detailed_merge_status`, `has_conflicts`, `head_pipeline`, `user.can_merge`, `squash`, `force_remove_source_branch`, `merged_at` and `merge_user`. `include_diverged_commits_count` adds `diverged_commits_count`. |
 | `GET …/merge_requests/:iid/commits` | In pages, the newest first |
 | `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |
 | `GET …/diffs` | In pages, with `unidiff` |
@@ -122,6 +140,9 @@ What a client may not expect, and GitLab does too:
 - A merge request in a list lacks some fields that it has by itself, such as `diff_refs`.
 - A commit without a message has the title `No commit message`.
 - `generated_file` is always `null` in the diff of a commit.
+
+Unlike in GitLab, a merge request has conflicts as soon as `main` changed one of its files too, wherever
+in the file that is.
 
 Parameters can be JSON, a form (also multipart) or in the address, e.g. `position[new_line]=3`.
 

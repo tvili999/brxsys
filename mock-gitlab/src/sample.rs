@@ -40,9 +40,10 @@ pub fn gitlab() -> Gitlab {
     }
     projects.extend([small::empty(), small::notes_of_cara()]);
     projects.extend(small::libraries());
-    let (invoices, opened) = merging::invoices();
-    projects.push(invoices);
-    merge_requests.extend(opened);
+    for (project, opened) in [merging::payments(), merging::invoices()] {
+        projects.push(project);
+        merge_requests.extend(opened);
+    }
     let mut gitlab = Gitlab {
         users: vec![
             user(ANNA, "anna", "Anna Example"),
@@ -57,6 +58,7 @@ pub fn gitlab() -> Gitlab {
     };
     discussions::add(&mut gitlab);
     monorepo::discuss(&mut gitlab);
+    merging::discuss(&mut gitlab);
     for merge_request in 0..gitlab.merge_requests.len() {
         gitlab.try_merging(merge_request);
     }

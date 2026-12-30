@@ -128,6 +128,7 @@ impl History {
                 },
                 created_at: pushed_at,
                 files: self.changes_of_branches[&branch].clone(),
+                pipeline: None,
             });
         }
         MergeRequest {

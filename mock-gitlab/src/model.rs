@@ -9,7 +9,8 @@ use crate::{
     diff::File,
     discussions::Discussion,
     merging::MergeSettings,
-    repository::{DEFAULT_BRANCH, Person, Repository},
+    pipelines::Pipeline,
+    repository::{DEFAULT_BRANCH, Person, Repository, Signature},
 };
 
 pub type Time = DateTime<Utc>;
@@ -96,6 +97,7 @@ pub struct Version {
     pub refs: DiffRefs,
     pub created_at: Time,
     pub files: Vec<File>,
+    pub pipeline: Option<Pipeline>,
 }
 
 pub struct Merged {
@@ -183,15 +185,27 @@ impl Gitlab {
 
     pub fn try_merging(&mut self, at: usize) {
         let merge_request = &self.merge_requests[at];
-        let author = self.user(merge_request.author).person();
-        let mut projects = self.projects.iter_mut();
-        let project = projects
-            .find(|it| it.id == merge_request.project)
-            .expect("ids come from the data");
+        let version = merge_request.latest();
+        let has_changes = !version.files.is_empty();
+        if merge_request.state != "opened" || !has_changes {
+            return;
+        }
+        let project = self.project(merge_request.project);
+        let repository = &project.repository;
+        let target = &repository.branches[DEFAULT_BRANCH];
+        let Some(changes) = repository.changes_onto(target, &version.files) else {
+            return;
+        };
+        let parents = vec![target.clone(), version.refs.head.clone()];
         let message = merge_request.merge_message(project.path);
-        project
-            .repository
-            .add_trial_merge(merge_request, &message, author);
+        let newest = repository.newest_commit_at();
+        let at = newest.map_or(merge_request.updated_at, |newest| {
+            newest.max(merge_request.updated_at)
+        });
+        let signature = Signature::by(self.user(merge_request.author).person(), at);
+        let project = merge_request.project;
+        self.repository_mut(project)
+            .add_unreferenced(parents, &message, signature, changes);
     }
 
     /// The user as they're shown in other things, e.g. a note's author. `url` is the mock's.

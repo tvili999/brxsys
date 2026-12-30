@@ -3,16 +3,20 @@ use chrono::Duration;
 use super::{
     ANNA, BEN, days_ago,
     history::{History, Opened, step},
-    people::{anna, ben},
+    people::{anna, ben, dependency_bot},
 };
 use crate::{
     diff::File,
+    discussions::{Discussion, Kind},
     merging::{MergeSettings, Method, SquashOption},
-    model::{DEVELOPER, MAINTAINER, MergeRequest, Project, Time},
+    model::{DEVELOPER, Gitlab, MAINTAINER, MergeRequest, Project, Time},
+    pipelines::{Pipeline, Status},
     repository::Signature,
 };
 
+const PAYMENTS: u64 = 107;
 const INVOICES: u64 = 108;
+const WITH_AN_OPEN_DISCUSSION: u64 = 7;
 
 fn hours_ago(hours: i64) -> Time {
     days_ago(0) - Duration::hours(hours)
@@ -34,6 +38,7 @@ struct Change {
     iid: u64,
     title: &'static str,
     file: File,
+    pipeline: Status,
     hours_ago: i64,
 }
 
@@ -74,12 +79,88 @@ fn open(history: &mut History, project: u64, change: Change) -> MergeRequest {
     merge_request.created_at = pushed_at;
     merge_request.updated_at = tested_at;
     merge_request.draft = change.title != title;
+    merge_request.versions[0].pipeline = Some(Pipeline {
+        status: change.pipeline,
+        since: tested_at,
+    });
     merge_request
 }
 
 fn new_file(name: &str) -> File {
     let path = format!("src/{name}.ts");
     File::new(&path, None, Some(&format!("export const {name} = true\n")))
+}
+
+pub fn payments() -> (Project, Vec<MergeRequest>) {
+    let mut history = started(PAYMENTS, "Payments");
+    let change = |iid, title, file, pipeline, hours_ago| Change {
+        id: 20 + iid,
+        iid,
+        title,
+        file,
+        pipeline,
+        hours_ago,
+    };
+    let old_limits = Some("minutes = 5\n");
+    let longer = File::new("config/limits.toml", old_limits, Some("minutes = 10\n"));
+    let behind = [
+        change(
+            2,
+            "Pay by bank transfer",
+            new_file("transfer"),
+            Status::Success,
+            22,
+        ),
+        change(5, "Wait longer for a payment", longer, Status::Success, 21),
+    ];
+    let mut merge_requests: Vec<MergeRequest> = behind
+        .map(|change| open(&mut history, PAYMENTS, change))
+        .into();
+    history.commit(
+        "Wait less for a payment",
+        Signature::by(anna(), hours_ago(19)),
+        vec![("config/limits.toml".into(), "minutes = 3\n".into())],
+    );
+    history.commit(
+        "Update the driver of the terminal",
+        Signature::by(dependency_bot(), hours_ago(18)),
+        vec![("config/driver.toml".into(), "version = 2\n".into())],
+    );
+    let up_to_date = [
+        (1, "Pay by card", "card", Status::Success),
+        (3, "Pay with a voucher", "voucher", Status::Running),
+        (4, "Pay in two parts", "split", Status::Failed),
+        (6, "Draft: Pay with points", "points", Status::Success),
+        (
+            WITH_AN_OPEN_DISCUSSION,
+            "Pay later",
+            "later",
+            Status::Success,
+        ),
+    ];
+    merge_requests.extend(up_to_date.map(|(iid, title, name, pipeline)| {
+        let hours_ago = 17 - iid as i64;
+        let change = change(iid, title, new_file(name), pipeline, hours_ago);
+        open(&mut history, PAYMENTS, change)
+    }));
+    merge_requests.sort_by_key(|it| it.iid);
+    let project = Project {
+        id: PAYMENTS,
+        path: "example/platform/payments",
+        public: false,
+        members: vec![(ANNA, MAINTAINER), (BEN, DEVELOPER)],
+        description: "Has a merge request for each reason not to merge",
+        created_at: days_ago(240),
+        repository: history.repository,
+        merging: MergeSettings {
+            method: Method::RebaseMerge,
+            only_allow_merge_if_pipeline_succeeds: true,
+            only_allow_merge_if_all_discussions_are_resolved: true,
+            developers_can_merge: false,
+            ..MergeSettings::default()
+        },
+    };
+    (project, merge_requests)
 }
 
 pub fn invoices() -> (Project, Vec<MergeRequest>) {
@@ -94,6 +175,7 @@ pub fn invoices() -> (Project, Vec<MergeRequest>) {
             iid,
             title,
             file: new_file(name),
+            pipeline: Status::Success,
             hours_ago: 10 - iid as i64,
         };
         open(&mut history, INVOICES, change)
@@ -115,4 +197,15 @@ pub fn invoices() -> (Project, Vec<MergeRequest>) {
         },
     };
     (project, merge_requests.into())
+}
+
+pub fn discuss(gitlab: &mut Gitlab) {
+    let mut merge_requests = gitlab.merge_requests.iter();
+    let at = merge_requests
+        .position(|it| it.project == PAYMENTS && it.iid == WITH_AN_OPEN_DISCUSSION)
+        .expect("it's in the sample");
+    let text = "Who pays when the customer never does?";
+    let note = gitlab.new_note(Kind::Thread, BEN, text, hours_ago(5));
+    let discussions = &mut gitlab.merge_requests[at].discussions;
+    discussions.push(Discussion::new(note));
 }

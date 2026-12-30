@@ -10,6 +10,7 @@ use crate::{
     discussions::{self, Discussion},
     error::{ApiError, ApiResult},
     model::{DiffRefs, Gitlab, MergeRequest, Version},
+    pipelines::{Pipeline, Status},
     repository::Signature,
 };
 
@@ -53,6 +54,10 @@ pub fn push(gitlab: &mut Gitlab, at: usize, push: &Push) -> ApiResult<u64> {
         refs: DiffRefs { head, ..refs },
         created_at: Utc::now(),
         files,
+        pipeline: merge_request.latest().pipeline.map(|_| Pipeline {
+            status: Status::Running,
+            since: Utc::now(),
+        }),
     };
     let version_id = version.id;
     let link = format!(

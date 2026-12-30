@@ -18,10 +18,12 @@ mod model;
 mod page;
 mod paging;
 mod params;
+mod pipelines;
 mod positions;
 mod projects;
 mod push;
 mod refs;
+mod replaying;
 mod repository;
 mod sample;
 #[cfg(test)]

@@ -41,7 +41,7 @@ async fn projects_are_searched_ordered_and_in_pages() {
     let client = Client::new();
     let page = client.get(PROJECTS, "mock-anna").await;
     assert_eq!(page.json.as_array().unwrap().len(), 20);
-    assert_eq!(page.header("x-total"), "29");
+    assert_eq!(page.header("x-total"), "30");
     assert!(
         page.header("link")
             .contains("page=2&per_page=20>; rel=\"next\"")

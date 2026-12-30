@@ -113,16 +113,17 @@ async fn merge_request(
     State(mock): State<Shared>,
     caller: Caller,
     Path((project, iid)): Path<(String, String)>,
+    params: Params,
 ) -> ApiResult<Json<Value>> {
     let user = caller.reader()?;
+    let with_commits_behind = params.flag("include_diverged_commits_count")? == Some(true);
     let gitlab = mock.gitlab();
-    let at = find(&gitlab, user, &project, &iid)?;
-    Ok(Json(merge_request_json(
-        &gitlab,
-        &gitlab.merge_requests[at],
-        user,
-        &mock.url.base,
-    )))
+    let merge_request = &gitlab.merge_requests[find(&gitlab, user, &project, &iid)?];
+    let mut body = merge_request_json(&gitlab, merge_request, user, &mock.url.base);
+    if with_commits_behind {
+        body["diverged_commits_count"] = gitlab.commits_behind(merge_request).into();
+    }
+    Ok(Json(body))
 }
 
 fn merge_request_json(
@@ -138,12 +139,12 @@ fn merge_request_json(
     let merged = merge_request.merged.as_ref();
     let merged_by = merged.map(|merged| gitlab.user_json(merged.by, url));
     let closed = merge_request.state == "closed";
-    let status = if merge_request.state != "opened" {
-        "not_open"
-    } else if merge_request.draft {
-        "draft_status"
+    let status = gitlab.detailed_merge_status(merge_request);
+    let has_conflicts = gitlab.has_conflicts(merge_request);
+    let merge_status = if has_conflicts {
+        "cannot_be_merged"
     } else {
-        "mergeable"
+        "can_be_merged"
     };
     json!({
         "id": merge_request.id,
@@ -176,10 +177,10 @@ fn merge_request_json(
         "imported": false,
         "imported_from": "none",
         "merge_when_pipeline_succeeds": false,
-        "merge_status": "can_be_merged",
+        "merge_status": merge_status,
         "detailed_merge_status": status,
         "merge_error": null,
-        "has_conflicts": false,
+        "has_conflicts": has_conflicts,
         "sha": refs.head,
         "merge_commit_sha": merged.and_then(|merged| merged.merge_commit.as_ref()),
         "squash_commit_sha": null,
@@ -201,13 +202,10 @@ fn merge_request_json(
             .flat_map(|discussion| &discussion.notes)
             .filter(|note| note.kind != Kind::System)
             .count(),
-        "blocking_discussions_resolved": merge_request
-            .discussions
-            .iter()
-            .all(|discussion| !discussion.resolvable() || discussion.resolved()),
+        "blocking_discussions_resolved": merge_request.discussions_resolved(),
         "changes_count": merge_request.latest().files.len().to_string(),
         "diff_refs": refs,
-        "head_pipeline": null,
+        "head_pipeline": merge_request.head_pipeline_json(project, url),
         "subscribed": user == Some(merge_request.author),
         "first_contribution": false,
         "user": { "can_merge": project.can_merge(user) },
