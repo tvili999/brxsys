@@ -35,6 +35,7 @@ async fn answers_only_people() {
         (Method::PUT, "/review/v1/rebase?url=x"),
         (Method::GET, "/review/v1/projects?host=x"),
         (Method::GET, "/review/v1/project?url=x"),
+        (Method::GET, "/review/v1/reviews?url=x&state=open"),
         (Method::GET, "/api/servers"),
         (Method::POST, "/api/servers"),
         (Method::POST, "/api/servers/test"),

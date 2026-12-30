@@ -8,6 +8,7 @@ mod discussions;
 mod error;
 mod gitlab;
 mod keys;
+mod listing;
 mod merging;
 mod positions;
 mod projects;
@@ -70,6 +71,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .merge(discussions::router())
         .merge(merging::router())
         .merge(projects::router())
+        .merge(listing::router())
         // The answers are one user's, so the browser doesn't keep them for the next one.
         .layer(SetResponseHeaderLayer::overriding(
             CACHE_CONTROL,

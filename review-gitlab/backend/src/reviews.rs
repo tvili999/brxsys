@@ -30,7 +30,7 @@ async fn provider(_user: User, State(state): State<AppState>) -> Result<Json<Pro
         name: "GitLab".into(),
         addresses: servers.into_iter().map(|server| server.address).collect(),
         projects: true,
-        reviews: false,
+        reviews: true,
         discussions: true,
         commits: true,
         merging: true,
@@ -276,8 +276,8 @@ impl Commits {
 }
 
 #[derive(Deserialize)]
-struct MergeRequest {
-    iid: u64,
+pub struct MergeRequest {
+    pub iid: u64,
     title: String,
     state: String,
     #[serde(default)]
@@ -295,7 +295,7 @@ struct Author {
 }
 
 impl MergeRequest {
-    fn review(self, asked: &address::MergeRequest, server: &str) -> Result<Review, Failure> {
+    pub fn review(self, asked: &address::MergeRequest, server: &str) -> Result<Review, Failure> {
         let state = match self.state.as_str() {
             "opened" | "locked" if self.draft => ReviewState::Draft,
             "opened" | "locked" => ReviewState::Open,
