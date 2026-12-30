@@ -39,12 +39,13 @@ function mergeRequests(state) {
 
 function mergeRequestTable(project) {
   return table(
-    ['', 'Title', 'By', 'State', 'Files', 'Versions', 'Threads'],
+    ['', 'Title', 'By', 'State', 'Merging', 'Files', 'Versions', 'Threads'],
     project.merge_requests.map((it) => [
       `!${it.iid}`,
       h('a', { href: `#/mr/${encodeURIComponent(project.path)}/${it.iid}` }, it.title),
       it.author,
       it.state,
+      it.merge_status,
       it.files,
       it.versions,
       it.threads ? `${it.threads} (${it.open_threads} open)` : '',

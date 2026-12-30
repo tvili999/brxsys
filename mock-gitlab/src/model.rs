@@ -83,6 +83,8 @@ pub struct MergeRequest {
     pub source_branch: String,
     pub merged: Option<Merged>,
     pub squash: Option<bool>,
+    pub made_to_conflict: bool,
+    pub made_merge_status: Option<String>,
     pub created_at: Time,
     pub updated_at: Time,
     /// Oldest first, and there's always one.
@@ -121,6 +123,10 @@ pub struct DiffRefs {
 impl MergeRequest {
     pub fn latest(&self) -> &Version {
         self.versions.last().expect("there's always a version")
+    }
+
+    pub fn latest_mut(&mut self) -> &mut Version {
+        self.versions.last_mut().expect("there's always a version")
     }
 
     pub fn merge_message(&self, project: &str) -> String {
@@ -187,7 +193,7 @@ impl Gitlab {
         let merge_request = &self.merge_requests[at];
         let version = merge_request.latest();
         let has_changes = !version.files.is_empty();
-        if merge_request.state != "opened" || !has_changes {
+        if merge_request.state != "opened" || !has_changes || merge_request.made_to_conflict {
             return;
         }
         let project = self.project(merge_request.project);

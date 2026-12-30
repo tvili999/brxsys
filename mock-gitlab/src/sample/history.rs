@@ -144,6 +144,8 @@ impl History {
             source_branch: branch,
             merged: None,
             squash: None,
+            made_to_conflict: false,
+            made_merge_status: None,
             created_at: days_ago(5),
             updated_at: days_ago(1),
             versions,

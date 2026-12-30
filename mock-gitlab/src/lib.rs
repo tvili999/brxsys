@@ -26,6 +26,7 @@ mod refs;
 mod replaying;
 mod repository;
 mod sample;
+mod situations;
 #[cfg(test)]
 mod tests;
 mod traffic;

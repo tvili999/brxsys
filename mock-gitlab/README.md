@@ -29,7 +29,7 @@ curl -H 'PRIVATE-TOKEN: mock-anna' http://localhost:8929/api/v4/user
 
 http://localhost:8929 shows the merge requests with their discussions at their lines, in each version,
 every request that arrived and whose it was, and the users with their tokens. New versions are pushed
-there, failures switched on and off, and the sample data brought back. It follows what clients do by
+there, pipelines end, merge requests get conflicts, failures switched on and off, and the sample data brought back. It follows what clients do by
 itself, and the `web_url`s in the API's answers lead to it.
 
 ## Users and tokens
@@ -190,6 +190,7 @@ Under `/mock`, without a token. The bodies are JSON.
 | `GET /mock/failures`, `POST /mock/failures` | The failures that are on, and switching one on |
 | `DELETE /mock/failures/:id`, `DELETE /mock/failures` | Switching one or all of them off |
 | `POST /mock/projects/:id/merge_requests/:iid/push` | A new version, with its commit |
+| `PUT /mock/projects/:id/merge_requests/:iid` | What keeps it from being merged, see below |
 
 A push makes a new commit on the source branch, which everything that shows commits has right away.
 
@@ -205,6 +206,23 @@ on, so its `head_sha` isn't the merge request's any more. What a push changes ca
 ```
 
 `null` deletes a file. A removed line is named by its `old_line`, and comes back.
+
+When the newest version has a pipeline, a push starts a new one. It runs until it's told how it ends.
+
+### Keeping a merge request from being merged
+
+```sh
+curl -X PUT http://localhost:8929/mock/projects/107/merge_requests/3 \
+  -H 'Content-Type: application/json' -d '{"pipeline": "success"}'
+```
+
+| Field | |
+|---|---|
+| `pipeline` | `running`, `success` or `failed`: the pipeline of the newest version, which starts to have one if it had none |
+| `conflicts` | `true` gives it conflicts, and `false` takes those back. Conflicts that are really there stay. |
+| `detailed_merge_status` | Any other reason not to merge, e.g. `not_approved`, `checking`, or one that no client knows. `null` takes it back. |
+
+What isn't sent stays as it is, and so does all of it after a push, apart from the pipeline.
 
 ### Failures
 

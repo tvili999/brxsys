@@ -141,10 +141,10 @@ fn merge_request_json(
     let closed = merge_request.state == "closed";
     let status = gitlab.detailed_merge_status(merge_request);
     let has_conflicts = gitlab.has_conflicts(merge_request);
-    let merge_status = if has_conflicts {
-        "cannot_be_merged"
-    } else {
-        "can_be_merged"
+    let merge_status = match status {
+        "checking" | "unchecked" => status,
+        _ if has_conflicts => "cannot_be_merged",
+        _ => "can_be_merged",
     };
     json!({
         "id": merge_request.id,

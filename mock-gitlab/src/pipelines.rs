@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::model::{MergeRequest, Project, Time, time};
+use crate::model::{Gitlab, MergeRequest, Project, Time, time};
 
 const FIRST_ID: u64 = 7_000_000;
 
@@ -48,5 +48,13 @@ impl MergeRequest {
             "duration": ended.then(|| took.num_seconds()),
             "web_url": format!("{url}/{}/-/pipelines/{id}", project.path),
         })
+    }
+}
+
+impl Gitlab {
+    pub fn merge_request_of_pipeline(&self, id: &str) -> Option<&MergeRequest> {
+        let version = id.parse::<u64>().ok()?.checked_sub(FIRST_ID)?;
+        let mut merge_requests = self.merge_requests.iter();
+        merge_requests.find(|it| it.versions.iter().any(|own| own.id == version))
     }
 }

@@ -92,7 +92,7 @@ impl Gitlab {
         }
         let repository = &self.project(merge_request.project).repository;
         let changes = &merge_request.latest().files;
-        repository.changes_onto(DEFAULT_BRANCH, changes).is_none()
+        merge_request.made_to_conflict || repository.changes_onto(DEFAULT_BRANCH, changes).is_none()
     }
 
     pub fn commits_behind(&self, merge_request: &MergeRequest) -> usize {
@@ -103,11 +103,14 @@ impl Gitlab {
         })
     }
 
-    pub fn detailed_merge_status(&self, merge_request: &MergeRequest) -> &'static str {
+    pub fn detailed_merge_status<'a>(&self, merge_request: &'a MergeRequest) -> &'a str {
         let project = self.project(merge_request.project);
         let settings = project.merging;
         if merge_request.state != "opened" {
             return "not_open";
+        }
+        if let Some(status) = &merge_request.made_merge_status {
+            return status;
         }
         if merge_request.draft {
             return "draft_status";

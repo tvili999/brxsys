@@ -11,6 +11,7 @@ mod page;
 mod positions;
 mod push;
 mod routes;
+mod situations;
 mod traffic;
 mod user;
 mod versions;
