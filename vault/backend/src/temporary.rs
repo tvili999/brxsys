@@ -247,6 +247,29 @@ impl Temporary {
         })
     }
 
+    #[cfg(test)]
+    pub async fn stored_body(&self, id: &str) -> serde_json::Value {
+        let sealed: Vec<u8> = sqlx::query_scalar("SELECT body FROM entries WHERE id = ?")
+            .bind(id)
+            .fetch_one(&self.db)
+            .await
+            .unwrap();
+        serde_json::from_slice(&self.cipher.open(&entry_aad(id), &sealed).unwrap()).unwrap()
+    }
+
+    #[cfg(test)]
+    pub async fn replace_body(&self, id: &str, body: &serde_json::Value) {
+        let sealed = self
+            .cipher
+            .seal(&entry_aad(id), body.to_string().as_bytes());
+        sqlx::query("UPDATE entries SET body = ? WHERE id = ?")
+            .bind(sealed)
+            .bind(id)
+            .execute(&self.db)
+            .await
+            .unwrap();
+    }
+
     /// Makes an entry expire now, without deleting it.
     #[cfg(test)]
     pub async fn expire(&self, id: &str) {

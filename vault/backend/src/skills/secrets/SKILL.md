@@ -36,7 +36,8 @@ curl -sf -H "$auth" "$api/entries/gitlab-bot" | jq -r .fields.username
 ```
 
 Keep `-f`: without it, curl gives an error's JSON as if it were the value. A 404 is a name that
-isn't there (check the list); a 401 is a missing key.
+isn't there (check the list); a 401 is a missing key. A field the list gives the kind `unknown` can't
+be read: this version of the vault doesn't support it, and a whole entry comes without it.
 
 The list and a whole entry also give `folder`, the path of the folder it's in (e.g.
 `"Work/Staging"`) or null: it only helps to find an entry, which is read by its name alone.

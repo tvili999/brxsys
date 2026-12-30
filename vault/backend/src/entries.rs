@@ -144,8 +144,9 @@ async fn list(State(state): State<AppState>, user: User) -> Result<Json<Vec<Entr
 async fn create(
     State(state): State<AppState>,
     user: User,
-    Json(input): Json<EntryInput>,
+    input: Result<Json<EntryInput>, JsonRejection>,
 ) -> Result<(StatusCode, Json<EntryView>), ApiError> {
+    let Json(input) = input?;
     let entry = store(&state)?.save(user, None, input.check()?).await?;
     tracing::info!(user = user.0, name = entry.name, "created an entry");
     Ok((StatusCode::CREATED, Json(view(entry, false))))
@@ -155,9 +156,12 @@ async fn update(
     State(state): State<AppState>,
     user: User,
     Path(id): Path<String>,
-    Json(input): Json<EntryInput>,
+    input: Result<Json<EntryInput>, JsonRejection>,
 ) -> Result<Json<EntryView>, ApiError> {
-    let entry = store(&state)?.save(user, Some(&id), input.check()?).await?;
+    let store = store(&state)?;
+    store.ensure_editable(user, &id).await?;
+    let Json(input) = input?;
+    let entry = store.save(user, Some(&id), input.check()?).await?;
     tracing::info!(user = user.0, name = entry.name, "changed an entry");
     // Whether it's overridden is up to the list.
     Ok(Json(view(entry, false)))
@@ -214,6 +218,7 @@ async fn field(
         .into_iter()
         .find(|field| field.id == field_id)
         .ok_or(ApiError::NotFound)?;
+    field.ensure_readable()?;
     tracing::info!(
         user = user.0,
         entry = entry.name,

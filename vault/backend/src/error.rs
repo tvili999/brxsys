@@ -22,6 +22,7 @@ pub enum ApiError {
     Missing(String),
     BadRequest(String),
     Conflict(String),
+    Unsupported(String),
     /// axum couldn't read the request's body or query.
     Rejected(StatusCode, String),
     /// The store couldn't be opened, e.g. its key is missing.
@@ -78,7 +79,7 @@ impl IntoResponse for ApiError {
             Self::NotFound => (StatusCode::NOT_FOUND, "not found".into()),
             Self::Missing(message) => (StatusCode::NOT_FOUND, message),
             Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
-            Self::Conflict(message) => (StatusCode::CONFLICT, message),
+            Self::Conflict(message) | Self::Unsupported(message) => (StatusCode::CONFLICT, message),
             Self::Rejected(status, message) => (status, message),
             Self::Unavailable(message) => (StatusCode::SERVICE_UNAVAILABLE, message),
             Self::Internal(err) => {

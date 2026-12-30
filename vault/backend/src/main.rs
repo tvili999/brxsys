@@ -16,6 +16,8 @@ mod temporary_api;
 #[cfg(test)]
 mod test_api;
 mod uis;
+#[cfg(test)]
+mod unknown_kinds_tests;
 mod user;
 mod v1;
 

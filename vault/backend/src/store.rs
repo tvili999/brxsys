@@ -8,7 +8,8 @@
 
 use std::{collections::HashSet, path::Path, str::FromStr, sync::Arc, time::Duration};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use sqlx::{
     FromRow, SqlitePool,
     migrate::Migrator,
@@ -35,6 +36,8 @@ pub enum Kind {
     /// Hidden until revealed.
     Secret,
     File,
+    #[serde(skip_deserializing)]
+    Unknown,
 }
 
 impl Kind {
@@ -50,7 +53,21 @@ pub struct Body {
     pub fields: Vec<Field>,
 }
 
+impl Body {
+    pub fn ensure_saving_loses_nothing(&self) -> Result<(), ApiError> {
+        match self.fields.iter().find(|field| field.is_unknown()) {
+            Some(field) => Err(ApiError::Unsupported(format!(
+                "{} is a kind of field this version of the vault doesn't support, and saving the \
+                 entry would lose it",
+                field.name
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Value")]
 pub struct Field {
     /// Stays the same when the field is renamed, so a change can keep its value.
     pub id: String,
@@ -61,6 +78,64 @@ pub struct Field {
     pub value: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<FileInfo>,
+}
+
+impl Field {
+    pub fn is_unknown(&self) -> bool {
+        self.kind == Kind::Unknown
+    }
+
+    pub fn ensure_readable(&self) -> Result<(), ApiError> {
+        if self.is_unknown() {
+            return Err(ApiError::Unsupported(format!(
+                "{} is a kind of field this version of the vault doesn't support",
+                self.name
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct FieldOfKnownKind {
+    id: String,
+    name: String,
+    kind: Kind,
+    #[serde(default)]
+    value: Option<String>,
+    #[serde(default)]
+    file: Option<FileInfo>,
+}
+
+#[derive(Deserialize)]
+struct FieldOfUnknownKind {
+    id: String,
+    name: String,
+}
+
+impl TryFrom<Value> for Field {
+    type Error = serde_json::Error;
+
+    fn try_from(stored: Value) -> Result<Self, Self::Error> {
+        if Kind::deserialize(&stored["kind"]).is_err() {
+            let FieldOfUnknownKind { id, name } = serde_json::from_value(stored)?;
+            return Ok(Self {
+                id,
+                name,
+                kind: Kind::Unknown,
+                value: None,
+                file: None,
+            });
+        }
+        let field: FieldOfKnownKind = serde_json::from_value(stored)?;
+        Ok(Self {
+            id: field.id,
+            name: field.name,
+            kind: field.kind,
+            value: field.value,
+            file: field.file,
+        })
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -251,6 +326,10 @@ impl Store {
         self.entry(row.ok_or(ApiError::NotFound)?)
     }
 
+    pub async fn ensure_editable(&self, user: User, id: &str) -> Result<(), ApiError> {
+        self.get(user, id).await?.body.ensure_saving_loses_nothing()
+    }
+
     /// Creates an entry (`id` is `None`) or changes one `user` sees. A shared entry made personal
     /// becomes `user`'s.
     pub async fn save(
@@ -263,6 +342,9 @@ impl Store {
             Some(id) => Some(self.get(user, id).await?),
             None => None,
         };
+        if let Some(old) = &old {
+            old.body.ensure_saving_loses_nothing()?;
+        }
         // One that had such a name before they were taken can keep it.
         if draft.name.starts_with(temporary::PREFIX)
             && old.as_ref().is_none_or(|entry| entry.name != draft.name)
@@ -430,6 +512,7 @@ impl Store {
     /// Makes a temporary entry an ordinary shared one named `name`, and removes the temporary one.
     pub async fn keep(&self, user: User, id: &str, name: &str) -> Result<Entry, ApiError> {
         let body = self.temporary.get(id).await?.body;
+        body.ensure_saving_loses_nothing()?;
         let mut fields = Vec::with_capacity(body.fields.len());
         for field in body.fields {
             let file = match field.file {
@@ -479,13 +562,16 @@ impl Store {
             .map_err(ApiError::Internal)
     }
 
+    fn open_body<T: DeserializeOwned>(&self, id: &str, sealed: &[u8]) -> Result<T, ApiError> {
+        self.cipher
+            .open(&entry_aad(id), sealed)
+            .and_then(|plain| serde_json::from_slice(&plain).map_err(|err| err.to_string()))
+            .map_err(|err| ApiError::Internal(format!("entry {id}: {err}")))
+    }
+
     fn entry(&self, row: Row) -> Result<Entry, ApiError> {
         let id = row.id;
-        let body = self
-            .cipher
-            .open(&entry_aad(&id), &row.body)
-            .and_then(|plain| serde_json::from_slice(&plain).map_err(|err| err.to_string()))
-            .map_err(|err| ApiError::Internal(format!("entry {id}: {err}")))?;
+        let body = self.open_body(&id, &row.body)?;
         Ok(Entry {
             id,
             name: row.name,
@@ -501,6 +587,29 @@ impl Store {
     #[cfg(test)]
     pub async fn pretend_all_were_updated_long_ago(&self) {
         sqlx::query("UPDATE entries SET updated_at = '2026-01-01 00:00:00'")
+            .execute(&self.entries)
+            .await
+            .unwrap();
+    }
+
+    #[cfg(test)]
+    pub async fn stored_body(&self, id: &str) -> Value {
+        let sealed: Vec<u8> = sqlx::query_scalar("SELECT body FROM entries WHERE id = ?")
+            .bind(id)
+            .fetch_one(&self.entries)
+            .await
+            .unwrap();
+        self.open_body(id, &sealed).unwrap()
+    }
+
+    #[cfg(test)]
+    pub async fn replace_body(&self, id: &str, body: &Value) {
+        let sealed = self
+            .cipher
+            .seal(&entry_aad(id), body.to_string().as_bytes());
+        sqlx::query("UPDATE entries SET body = ? WHERE id = ?")
+            .bind(sealed)
+            .bind(id)
             .execute(&self.entries)
             .await
             .unwrap();
@@ -537,21 +646,17 @@ impl Store {
     /// are, so it leaves them all.
     async fn sweep(&self) {
         let result: Result<(), ApiError> = async {
-            let rows: Vec<Row> = sqlx::query_as(select!("")).fetch_all(&self.entries).await?;
-            let mut used = HashSet::new();
-            for row in rows {
-                for field in self.entry(row)?.body.fields {
-                    used.extend(field.file.map(|file| file.id));
-                }
-            }
-            let ids: Vec<(String,)> = sqlx::query_as("SELECT id FROM files")
+            let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM files")
                 .fetch_all(&self.files)
                 .await?;
-            let unused: Vec<String> = ids
-                .into_iter()
-                .map(|(id,)| id)
-                .filter(|id| !used.contains(id))
-                .collect();
+            let mut unused: HashSet<String> = ids.into_iter().collect();
+            let rows: Vec<(String, Vec<u8>)> = sqlx::query_as("SELECT id, body FROM entries")
+                .fetch_all(&self.entries)
+                .await?;
+            for (id, sealed) in rows {
+                remove_mentioned(&mut unused, &self.open_body(&id, &sealed)?);
+            }
+            let unused: Vec<String> = unused.into_iter().collect();
             if !unused.is_empty() {
                 tracing::info!(count = unused.len(), "deleting files no entry points to");
                 self.delete_files(&unused).await;
@@ -562,6 +667,19 @@ impl Store {
         if let Err(err) = result {
             tracing::warn!(?err, "couldn't sweep the files");
         }
+    }
+}
+
+fn remove_mentioned(ids: &mut HashSet<String>, stored: &Value) {
+    match stored {
+        Value::String(text) => {
+            ids.remove(text);
+        }
+        Value::Array(items) => items.iter().for_each(|item| remove_mentioned(ids, item)),
+        Value::Object(members) => members
+            .values()
+            .for_each(|member| remove_mentioned(ids, member)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
 }
 
@@ -586,6 +704,7 @@ pub fn new_fields(
             value: None,
             file: None,
         };
+        field.ensure_readable()?;
         if field.kind.is_text() {
             field.value = match (draft_field.value, old) {
                 (Some(value), _) => Some(value),

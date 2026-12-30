@@ -175,6 +175,7 @@ async fn field(
         .into_iter()
         .find(|field| field.id == field_id)
         .ok_or(ApiError::NotFound)?;
+    field.ensure_readable()?;
     tracing::info!(
         user = user.0,
         entry = short_name(&entry.name),
