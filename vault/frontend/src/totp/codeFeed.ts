@@ -1,28 +1,43 @@
-export type IssuedCode = { code: string; expires_in: number; period: number }
+import type { IssuedCode } from '../api'
 
 export type CodeState =
   | { status: 'loading' }
   | { status: 'failed'; error: unknown }
   | { status: 'current' | 'replacing'; code: string; secondsLeft: number; period: number }
 
-export type CodeFeed = { retry: () => void; stop: () => void }
+export type CodeFeed = { resume: () => void; pause: () => void; retry: () => void }
 
 const SECOND = 1_000
+const RETRY_AFTER = 5 * SECOND
 
 export function followCode(load: () => Promise<IssuedCode>, onState: (state: CodeState) => void): CodeFeed {
   let timer: ReturnType<typeof setTimeout> | undefined
+  let latest: IssuedCode | null = null
+  let newestRequest = 0
   let isLoading = false
-  let isStopped = false
+  let isPaused = true
 
   const request = async () => {
     isLoading = true
+    onState(latest ? { status: 'replacing', code: latest.code, secondsLeft: 0, period: latest.period } : { status: 'loading' })
+    await ask()
+  }
+
+  // Also the retry by itself, which leaves the error where it is until there's a code.
+  const ask = async () => {
+    const number = ++newestRequest
     try {
-      const issued = await load()
-      if (!isStopped) startCountdown(issued)
-    } catch (error) {
-      if (!isStopped) onState({ status: 'failed', error })
-    } finally {
+      const issued = checked(await load())
+      if (number !== newestRequest) return
       isLoading = false
+      latest = issued
+      startCountdown(issued)
+    } catch (error) {
+      if (number !== newestRequest) return
+      isLoading = false
+      latest = null
+      onState({ status: 'failed', error })
+      timer = setTimeout(() => void ask(), RETRY_AFTER)
     }
   }
 
@@ -33,7 +48,6 @@ export function followCode(load: () => Promise<IssuedCode>, onState: (state: Cod
       const left = endsAt - Date.now()
       const wasClockSetBack = left > lifetime
       if (left <= 0 || wasClockSetBack) {
-        onState({ status: 'replacing', code, secondsLeft: 0, period })
         void request()
         return
       }
@@ -43,21 +57,30 @@ export function followCode(load: () => Promise<IssuedCode>, onState: (state: Cod
     tick()
   }
 
-  const start = () => {
-    if (isLoading || isStopped) return
-    clearTimeout(timer)
-    onState({ status: 'loading' })
-    void request()
-  }
-
-  start()
   return {
-    retry: start,
-    stop: () => {
-      isStopped = true
+    resume: () => {
+      if (!isPaused) return
+      isPaused = false
+      void request()
+    },
+    pause: () => {
+      isPaused = true
+      isLoading = false
+      newestRequest++
       clearTimeout(timer)
     },
+    retry: () => {
+      if (isPaused || isLoading) return
+      clearTimeout(timer)
+      void request()
+    },
   }
+}
+
+function checked(issued: IssuedCode): IssuedCode {
+  const isComplete = typeof issued.code === 'string' && issued.expires_in >= 0 && issued.period > 0
+  if (!isComplete) throw new Error('the vault’s answer has no code')
+  return issued
 }
 
 export function inGroups(code: string): string {

@@ -48,6 +48,8 @@ it('sends a value only when there is a new one', async () => {
   expect(await fieldInput({ ...secret, name: ' token ' }, readFile)).toEqual({ id: 'b', name: 'token', kind: 'secret' })
   expect(await fieldInput({ ...secret, value: 'x' }, readFile)).toEqual({ id: 'b', name: 'password', kind: 'secret', value: 'x' })
   expect(await fieldInput(newRow({ name: 'pin' }), readFile)).toEqual({ id: undefined, name: 'pin', kind: 'secret', value: '' })
+  expect(await fieldInput({ ...code, value: ' ' }, readFile)).toEqual({ id: 'c', name: 'otp', kind: 'totp' })
+  expect(await fieldInput({ ...code, value: KEY }, readFile)).toEqual({ id: 'c', name: 'otp', kind: 'totp', value: KEY })
   const file = new File(['a key'], 'id', { type: 'text/plain' })
   expect(await fieldInput(newRow({ name: 'key', kind: 'file', file }), readFile)).toEqual({
     id: undefined,

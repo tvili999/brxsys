@@ -22,7 +22,7 @@ export function ShownField({
 }) {
   const { shown, busy, copied, error, toggle, copy, download } = useField(path, field, onGone)
   const inline = display === 'inline'
-  if (field.kind === 'unknown') return <UnsupportedField name={field.name} display={display} />
+  if (field.kind === 'unknown' || field.kind === 'totp') return <UnsupportedField name={field.name} display={display} />
   const name = of ? `${field.name} of ${of}` : field.name
   const button = { size: 'sm', variant: 'ghost', 'aria-disabled': busy } as const
 
