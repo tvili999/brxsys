@@ -2,6 +2,7 @@ import { cx, formatBytes, IconButton } from '@brxsys/ui-kit'
 import { Check, Copy, Download, Eye, EyeOff } from '@brxsys/ui-kit/icons'
 import type { UiDisplay } from '@brxsys/client'
 import type { Field } from '../api'
+import { UNSUPPORTED } from '../unsupported'
 import { useField } from './useField'
 
 /** A field's value with its buttons: on one line in a sentence (`inline`), or in full in a block. */
@@ -21,6 +22,7 @@ export function ShownField({
 }) {
   const { shown, busy, copied, error, toggle, copy, download } = useField(path, field, onGone)
   const inline = display === 'inline'
+  if (field.kind === 'unknown') return <UnsupportedField name={field.name} display={display} />
   const name = of ? `${field.name} of ${of}` : field.name
   const button = { size: 'sm', variant: 'ghost', 'aria-disabled': busy } as const
 
@@ -69,6 +71,14 @@ export function ShownField({
       <span className="bx-visually-hidden" role="status">
         {copied ? 'Copied' : ''}
       </span>
+    </span>
+  )
+}
+
+function UnsupportedField({ name, display }: { name: string; display: UiDisplay }) {
+  return (
+    <span className={cx('show-field', display === 'inline' && 'show-field--inline show-field--no-buttons')} title={name}>
+      <span className="show-value show-quiet">{UNSUPPORTED}</span>
     </span>
   )
 }

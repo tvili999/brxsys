@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { errorMessage, type ShownEntry } from '../api'
 import { openPage, type ModalPages } from '../modal/open'
 import { formatExpiresIn } from '../time'
+import { cannotBeSaved, whyNot } from '../unsupported'
 import { ShownField } from './ShownField'
 
 const REFRESH_EVERY = 30_000
@@ -34,6 +35,7 @@ export function EntryBlock({
   const [error, setError] = useState<string | null>(null)
   /** A modal is open or about to: a double click mustn't open two. */
   const asking = useRef(false)
+  const isLocked = cannotBeSaved(entry)
 
   const expires = entry.expires_at
   useEffect(() => {
@@ -80,9 +82,10 @@ export function EntryBlock({
         }))}
       />
       {error !== null && <Banner title="Something went wrong">{error}</Banner>}
+      {expires && isLocked && <span className="show-quiet">{whyNot('kept')}</span>}
       {expires && (
         <div className="show-actions">
-          <Button size="sm" icon={<Save />} onClick={(event) => void ask('keep', event.currentTarget)}>
+          <Button size="sm" icon={<Save />} disabled={isLocked} onClick={(event) => void ask('keep', event.currentTarget)}>
             Keep
           </Button>
           <Button

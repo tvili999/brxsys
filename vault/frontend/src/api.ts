@@ -5,7 +5,7 @@ export type Kind = 'text' | 'secret' | 'file'
 export type Field = {
   id: string
   name: string
-  kind: Kind
+  kind: Kind | 'unknown'
   /** Text fields' value; secrets and files are fetched on their own. */
   value?: string
   file?: { name: string; type: string; size: number }

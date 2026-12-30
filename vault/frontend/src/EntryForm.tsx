@@ -16,6 +16,7 @@ import { api, errorMessage, MAX_FILE, readBase64, type Entry, type EntryInput, t
 import { chosenFolder, folderToSave, type PickedFolder } from './folders/picked'
 import { folderChoices, type Tree } from './folders/tree'
 import { IGNORED, LITERAL } from './inputs'
+import { isSupported } from './unsupported'
 
 type Row = {
   key: number
@@ -89,7 +90,7 @@ export function EntryForm({
   const [description, setDescription] = useState(entry?.description ?? '')
   const [rows, setRows] = useState<Row[]>(() =>
     entry
-      ? entry.fields.map((field) =>
+      ? entry.fields.filter(isSupported).map((field) =>
           newRow({
             id: field.id,
             name: field.name,

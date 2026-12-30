@@ -68,6 +68,15 @@
   color: var(--bx-text-2);
 }
 
+.field-unsupported,
+.temporary-locked {
+  color: var(--bx-text-2);
+}
+
+.temporary-locked {
+  font-size: var(--bx-text-small);
+}
+
 .entry-form {
   display: grid;
   gap: 16px;
@@ -350,6 +359,10 @@
   padding-left: 6px;
   border-radius: 6px;
   background: var(--bx-surface-2);
+}
+
+.show-field--no-buttons {
+  padding-right: 6px;
 }
 
 .show-field--inline > .show-value {

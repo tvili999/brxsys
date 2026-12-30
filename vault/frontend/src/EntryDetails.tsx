@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react'
 import { api, downloadFile, errorMessage, fieldValue, type Entry, type Field } from './api'
 import { copyValue } from './clipboard'
 import { ScopePill } from './ScopePill'
+import { cannotBeSaved, UNSUPPORTED, whyNot } from './unsupported'
 
 /** An entry: its fields, with secrets hidden until revealed. */
 export function EntryDetails({
@@ -31,6 +32,8 @@ export function EntryDetails({
   const [error, setError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [busy, setBusy] = useState(false)
+
+  const isLocked = cannotBeSaved(entry)
 
   const showError = (err: unknown) => setError(err === null ? null : errorMessage(err))
 
@@ -63,7 +66,7 @@ export function EntryDetails({
             <Button size="sm" variant="soft-danger" icon={<Trash2 />} onClick={() => setDeleting(true)}>
               Delete
             </Button>
-            <Button size="sm" icon={<Pencil />} onClick={onEdit}>
+            <Button size="sm" icon={<Pencil />} disabled={isLocked} onClick={onEdit}>
               Edit
             </Button>
           </div>
@@ -78,6 +81,7 @@ export function EntryDetails({
       {entry.overridden && (
         <Banner tone="neutral" icon={<Info />} title="Your personal entry of this name is used instead" />
       )}
+      {isLocked && <Banner tone="neutral" icon={<Info />} title={whyNot('edited')} />}
       {error && <Banner title="Something went wrong">{error}</Banner>}
       <DescriptionList
         className="entry-field-list"
@@ -133,6 +137,8 @@ export function FieldValue({
     void action().catch(onError)
   }
   const value = async () => field.value ?? revealed ?? (await fieldValue(path, field))
+
+  if (field.kind === 'unknown') return <span className="field-unsupported">{UNSUPPORTED}</span>
 
   if (field.kind === 'file') {
     return (
