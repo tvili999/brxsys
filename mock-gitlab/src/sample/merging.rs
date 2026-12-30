@@ -146,7 +146,8 @@ pub fn payments() -> (Project, Vec<MergeRequest>) {
     merge_requests.sort_by_key(|it| it.iid);
     let project = Project {
         id: PAYMENTS,
-        path: "example/platform/payments",
+        path: "example/platform/payments".to_owned(),
+        former_paths: vec![],
         public: false,
         members: vec![(ANNA, MAINTAINER), (BEN, DEVELOPER)],
         description: "Has a merge request for each reason not to merge",
@@ -182,7 +183,8 @@ pub fn invoices() -> (Project, Vec<MergeRequest>) {
     });
     let project = Project {
         id: INVOICES,
-        path: "example/platform/invoices",
+        path: "example/platform/invoices".to_owned(),
+        former_paths: vec![],
         public: false,
         members: vec![(ANNA, DEVELOPER), (BEN, MAINTAINER)],
         description: "Is only ever fast-forwarded",

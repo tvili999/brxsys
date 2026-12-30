@@ -34,7 +34,7 @@ describe('readDiscussions', () => {
 describe('ask', () => {
   const at = (respond: () => Response | Promise<Response>): At => ({
     system: { providers: async () => [], ask: async () => respond() },
-    provider: { pkg: 'git', name: 'Git', addresses: [], discussions: true, commits: true },
+    provider: { pkg: 'git', name: 'Git', addresses: [], projects: true, discussions: true, commits: true },
     address: 'https://git.example.com/a/b/-/merge_requests/1',
   })
   const change = { method: 'POST', body: {} } as const

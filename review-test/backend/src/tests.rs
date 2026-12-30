@@ -8,6 +8,8 @@ use tower::ServiceExt;
 
 use crate::samples;
 
+mod projects;
+
 struct Client(axum::Router);
 
 impl Client {

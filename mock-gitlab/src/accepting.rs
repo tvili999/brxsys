@@ -97,7 +97,7 @@ fn move_target(gitlab: &mut Gitlab, at: usize, by: u64) -> ApiResult<Merged> {
     let changes_of_merge = repository
         .changes_onto(&target, &version.files)
         .ok_or_else(ApiError::cannot_be_merged)?;
-    let message = merge_request.merge_message(project.path);
+    let message = merge_request.merge_message(&project.path);
     let merger = Signature::by(gitlab.user(by).person(), now);
     let method = project.merging.method;
     let project = project.id;

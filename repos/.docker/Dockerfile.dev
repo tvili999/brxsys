@@ -17,13 +17,15 @@ RUN rustup component add rustfmt clippy \
  && rm -rf /usr/local/cargo/registry/*
 
 # Run as a user matching the host so files written to bind mounts keep host ownership.
+# /data stands in for the data dir the system mounts into an installed package. It's a volume in
+# dev, which takes its owner from here.
 ARG UID=1000
 ARG GID=1000
 RUN groupadd -g "${GID}" dev \
  && useradd -m -u "${UID}" -g "${GID}" -s /bin/bash dev \
  && mkdir -p /app/node_modules /app/ui-kit/node_modules /app/repos/frontend/node_modules \
-    /home/dev/.local/share/pnpm /home/dev/target /usr/local/cargo/registry \
- && chown -R dev:dev /app /home/dev /usr/local/cargo
+    /home/dev/.local/share/pnpm /home/dev/target /usr/local/cargo/registry /data \
+ && chown -R dev:dev /app /home/dev /usr/local/cargo /data
 
 COPY --chmod=755 dev-entrypoint.sh /usr/local/bin/dev-entrypoint.sh
 

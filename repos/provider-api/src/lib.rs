@@ -29,6 +29,9 @@ pub const COMMITS_PATH: &str = "/review/v1/commits";
 pub const COMMIT_PATH: &str = "/review/v1/commits/{commit}";
 pub const COMMIT_FILES_PATH: &str = "/review/v1/commits/{commit}/files";
 
+pub const PROJECTS_PATH: &str = "/review/v1/projects";
+pub const PROJECT_PATH: &str = "/review/v1/project";
+
 /// The system sets it to the signed-in user's id.
 pub const USER_HEADER: &str = "x-brxsys-user";
 /// The system sets it on a call that a package makes for a user. Such a call must be refused.
@@ -46,11 +49,31 @@ pub struct Provider {
     pub name: String,
     /// What the addresses it can handle start with, e.g. `https://gitlab.example.com/`.
     pub addresses: Vec<String>,
+    #[serde(default)]
+    pub projects: bool,
     /// Whether it has the discussions too. Without them the viewer only shows the changes.
     #[serde(default)]
     pub discussions: bool,
     #[serde(default)]
     pub commits: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Projects {
+    pub projects: Vec<Project>,
+    #[serde(default)]
+    pub more: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Project {
+    pub name: String,
+    pub group: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_reviews: Option<u32>,
 }
 
 /// A merge request, or whatever the provider's service calls it.
@@ -290,7 +313,19 @@ mod tests {
             .skip(1)
             .map(|rest| rest.split("```").next().unwrap())
             .collect();
-        let [_label, provider, review, files, commits, discussions, new, error] = examples[..] else {
+        let [
+            _label,
+            provider,
+            review,
+            files,
+            commits,
+            discussions,
+            new,
+            projects,
+            project,
+            error,
+        ] = examples[..]
+        else {
             panic!("{} examples", examples.len())
         };
         same::<Provider>(provider);
@@ -299,7 +334,16 @@ mod tests {
         same::<Commits>(commits);
         same::<Discussions>(discussions);
         same::<NewDiscussion>(new);
+        same::<Projects>(projects);
+        same::<Project>(project);
         same::<Error>(error);
+    }
+
+    #[test]
+    fn a_provider_that_says_nothing_of_projects_has_none() {
+        let provider = json!({ "name": "Git", "addresses": [] });
+        let provider: Provider = serde_json::from_value(provider).unwrap();
+        assert!(!provider.projects);
     }
 
     #[test]

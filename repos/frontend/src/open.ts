@@ -8,7 +8,7 @@ export type System = {
   /** The names of the packages that are review providers. Null when nobody is signed in. */
   providers: () => Promise<string[] | null>
   /** Asks a package as the signed-in user. */
-  ask: (pkg: string, path: string, timeoutMs: number, change?: Change) => Promise<Response>
+  ask: (pkg: string, path: string, timeoutMs: number, change?: Change, signal?: AbortSignal) => Promise<Response>
 }
 
 /** A provider's package, and what it says it is. */
@@ -37,13 +37,14 @@ const PROVIDER_TIMEOUT_MS = 10_000
 
 /** How much of the address the provider's fits, or 0 when it isn't the provider's. */
 function fit(address: URL, provider: Provider): number {
-  const lengths = provider.addresses.map((prefix) => {
-    const start = webAddress(prefix)
-    if (!start || start.origin !== address.origin) return 0
-    const path = start.pathname.replace(/\/*$/, '/')
-    return `${address.pathname}/`.startsWith(path) ? path.length : 0
-  })
-  return Math.max(0, ...lengths)
+  return Math.max(0, ...provider.addresses.map((prefix) => fitOf(address, prefix)))
+}
+
+export function fitOf(address: URL, prefix: string): number {
+  const start = webAddress(prefix)
+  if (!start || start.origin !== address.origin) return 0
+  const path = start.pathname.replace(/\/*$/, '/')
+  return `${address.pathname}/`.startsWith(path) ? path.length : 0
 }
 
 /** Which provider the address belongs to: the one whose own fits the most of it. */
@@ -90,6 +91,34 @@ function outcomeOf(err: unknown): Outcome {
   return { state: 'failed', problem: { kind: 'unreachable', said: 'brxsys doesn’t answer.' } }
 }
 
+export async function askWhatItIs(system: System, pkg: string): Promise<Known | null> {
+  try {
+    const response = await system.ask(pkg, '/review/v1/provider', PROVIDER_TIMEOUT_MS)
+    return response.ok ? { ...readProvider(await response.json()), pkg } : null
+  } catch {
+    return null
+  }
+}
+
+export type Trouble = { kind: 'connect'; provider: Known; page: string } | { kind: 'missing' | 'unreachable' | 'refused'; said: string }
+
+export type Answer<T> = { ok: true; value: T } | { ok: false; trouble: Trouble }
+
+export async function askFor<T>(system: System, provider: Known, path: string, read: (data: unknown) => T, signal: AbortSignal): Promise<Answer<T>> {
+  try {
+    return { ok: true, value: await askProvider(system, provider, path, read, signal) }
+  } catch (err) {
+    return { ok: false, trouble: troubleOf(outcomeOf(err)) }
+  }
+}
+
+function troubleOf(outcome: Outcome): Trouble {
+  if (outcome.state === 'connect') return { kind: 'connect', provider: outcome.provider, page: outcome.page }
+  const problem = outcome.state === 'failed' ? outcome.problem : null
+  if (problem?.kind === 'missing' || problem?.kind === 'unreachable') return { kind: problem.kind, said: problem.said }
+  return { kind: 'refused', said: problem && 'said' in problem ? problem.said : '' }
+}
+
 async function findReview(system: System, value: string) {
   const address = webAddress(value)
   if (!address) throw failed({ kind: 'not-an-address' })
@@ -97,12 +126,8 @@ async function findReview(system: System, value: string) {
   if (!packages) throw failed({ kind: 'signed-out' })
   const silent: string[] = []
   const asked = packages.map(async (pkg): Promise<Known[]> => {
-    try {
-      const response = await system.ask(pkg, '/review/v1/provider', PROVIDER_TIMEOUT_MS)
-      if (response.ok) return [{ ...readProvider(await response.json()), pkg }]
-    } catch {
-      // It doesn't answer, or not with what a provider does.
-    }
+    const known = await askWhatItIs(system, pkg)
+    if (known) return [known]
     silent.push(pkg)
     return []
   })
@@ -114,12 +139,12 @@ async function findReview(system: System, value: string) {
 const askReview = (system: System, provider: Known, value: string) =>
   askProvider(system, provider, `review?url=${encodeURIComponent(value.trim())}`, readReview)
 
-async function askProvider<T>(system: System, provider: Known, path: string, read: (data: unknown) => T): Promise<T> {
+async function askProvider<T>(system: System, provider: Known, path: string, read: (data: unknown) => T, signal?: AbortSignal): Promise<T> {
   const { pkg } = provider
   let response: Response
   let data: unknown
   try {
-    response = await system.ask(pkg, `/review/v1/${path}`, TIMEOUT_MS)
+    response = await system.ask(pkg, `/review/v1/${path}`, TIMEOUT_MS, undefined, signal)
     data = await response.json()
   } catch (err) {
     // Not JSON is the system answering for a package that's stopped, or something in between.

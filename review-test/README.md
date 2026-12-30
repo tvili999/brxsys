@@ -11,6 +11,10 @@ can't be reached, and one that needs a connected account. Connecting is a button
 disconnects again. Any other number is a merge request that isn't there, and stopping the package is
 a provider that can't be reached.
 
+It has a few projects too: one with the merge requests above, one without a group and with a name
+that's easy to show wrong, one that answers slowly, and one that was renamed. An address that isn't one of
+theirs is a project that isn't there.
+
 `docker-compose.yml` tunnels it into a running system as `dev_review-test`. `scripts/build-brx.sh
 review-test` builds the package.
 

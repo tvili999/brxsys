@@ -70,7 +70,7 @@ async fn other(State(mock): State<Shared>, uri: Uri) -> Response {
     if let Some((_, pipeline)) = path.split_once("/-/pipelines/") {
         let gitlab = mock.gitlab();
         if let Some(merge_request) = gitlab.merge_request_of_pipeline(pipeline) {
-            let project = gitlab.project(merge_request.project).path;
+            let project = &gitlab.project(merge_request.project).path;
             let project = project.replace('/', "%2F");
             let iid = merge_request.iid;
             return Redirect::to(&format!("{base}/#/mr/{project}/{iid}")).into_response();
@@ -198,7 +198,7 @@ async fn merge_request(
             .as_ref()
             .map(|it| gitlab.user(it.by).username)
     );
-    body["project"] = gitlab.project(merge_request.project).path.into();
+    body["project"] = gitlab.project(merge_request.project).path.clone().into();
     body["description"] = merge_request.description.into();
     body["shown_version"] = version.id.into();
     body["all_versions"] = merge_request.versions.iter().map(version_json).collect();

@@ -7,6 +7,7 @@
 mod accepting;
 mod api;
 mod auth;
+mod changing_projects;
 mod commits;
 mod control;
 mod diff;

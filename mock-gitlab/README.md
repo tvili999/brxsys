@@ -113,7 +113,7 @@ exists, and the rest is a 404.
 |---|---|
 | `GET /version`, `GET /user` | |
 | `GET /personal_access_tokens/self` | The token of the request: its scopes and when it expires |
-| `GET /projects` | In pages, only what the user may see. `membership`, `search` (in the name and the description), `simple`, `sort`, and `order_by` with `created_at`, `id`, `name`, `path`, `updated_at` or `last_activity_at`. Without a token always `simple`. |
+| `GET /projects` | In pages, only what the user may see. `membership`, `search` (in the name and the description, and with `search_namespaces` in the groups too), `simple`, `sort`, and `order_by` with `created_at`, `id`, `name`, `path`, `updated_at` or `last_activity_at`. Without a token always `simple`. |
 | `GET /projects/:id` | With the user's `permissions`, and how it merges: `merge_method`, `squash_option`, `remove_source_branch_after_merge`, `only_allow_merge_if_pipeline_succeeds` and `only_allow_merge_if_all_discussions_are_resolved` |
 | `GET /projects/:id/repository/branches`, `GET …/tags` | In pages |
 | `GET /projects/:id/repository/commits` | In pages. `ref_name` (a branch, a tag or a commit), `all`, and `order=topo`, where no parent comes before its child. |
@@ -236,6 +236,8 @@ Under `/mock`, without a token. The bodies are JSON.
 | `GET /mock/requests`, `DELETE /mock/requests` | The newest 500 requests to the API: whose token they came with (never the token itself), their body and their answer |
 | `GET /mock/failures`, `POST /mock/failures` | The failures that are on, and switching one on |
 | `DELETE /mock/failures/:id`, `DELETE /mock/failures` | Switching one or all of them off |
+| `POST /mock/projects` with `{ "count": 1000 }` | So many more projects, all of them empty, with every user as a developer |
+| `PUT /mock/projects/:id` with `{ "path": "example/new-name" }` | Renames or moves the project. As in GitLab, reading it by its former address redirects to it by its id. |
 | `POST /mock/projects/:id/merge_requests/:iid/push` | A new version, with its commit |
 | `PUT /mock/projects/:id/merge_requests/:iid` | What keeps it from being merged, see below |
 
