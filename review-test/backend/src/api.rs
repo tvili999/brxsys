@@ -39,6 +39,7 @@ impl Refusal {
                 error,
                 connect: None,
                 unsure: false,
+                outdated: false,
             },
         )
     }
@@ -72,6 +73,7 @@ async fn provider(_user: User) -> Json<Provider> {
         projects: true,
         discussions: false,
         commits: true,
+        merging: false,
     })
 }
 
@@ -157,6 +159,7 @@ async fn find(User(user): User, accounts: &Accounts, url: &str) -> Result<Sample
                     error: format!("Connect your account at {HOST} first."),
                     connect: Some("/connect".into()),
                     unsure: false,
+                    outdated: false,
                 },
             ));
         }

@@ -21,6 +21,7 @@ impl Refusal {
                 error,
                 connect: None,
                 unsure: false,
+                outdated: false,
             },
         )
     }

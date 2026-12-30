@@ -27,8 +27,8 @@ provider's package.** The calls come through the system's proxy, with the user's
 
 **Refuse calls with `X-Brxsys-For-User`, with a `403`.** The system sets it when a package makes a call
 for a user, which any package can do, and so can anything that has a package's key, such as an agent
-in a VM. If a provider answered those, an agent could read with a person's account, and comment under their
-name. Refuse calls without a user too, with a `401`.
+in a VM. If a provider answered those, an agent could read with a person's account, comment under their
+name, and merge its own work. Only a person can merge. Refuse calls without a user too, with a `401`.
 
 ## Endpoints (version 1)
 
@@ -48,6 +48,9 @@ All are under `/review/v1/`, and take and answer JSON.
 | `POST discussions/<id>/comments?url=<address>` with `{ "body": "…" }`: a reply | The comment |
 | `PUT discussions/<id>/comments/<id>?url=<address>` with `{ "body": "…" }`: one's own | The comment |
 | `DELETE discussions/<id>/comments/<id>?url=<address>`: one's own | Nothing. With its last comment, the discussion is gone too. |
+| `GET merging?url=<address>` | Whether the user can merge it, and if not, why |
+| `PUT merge?url=<address>` with what to merge | How it stands after merging, as `merging` says it |
+| `PUT rebase?url=<address>` with `{ "version": "…" }` | How it stands once the rebase has started, or is done |
 | `GET projects?host=<address>&search=<text>` | The user's projects at one of the provider's `addresses` |
 | `GET project?url=<address>` | One project, with its number of open reviews |
 
@@ -57,7 +60,7 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
 ### The provider
 
 ```json
-{ "name": "GitLab", "addresses": ["https://gitlab.example.com/"], "projects": true, "discussions": true, "commits": true }
+{ "name": "GitLab", "addresses": ["https://gitlab.example.com/"], "projects": true, "discussions": true, "commits": true, "merging": true }
 ```
 
 - `name` is shown as in "Open in GitLab".
@@ -68,6 +71,7 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
 - `discussions` is left out by a provider that only shows changes. It's never asked for them then.
 - `commits` is left out by one that can't show the changes of a single commit. The viewer only has all
   the changes together then.
+- `merging` is left out by one that can't merge. The viewer has no button for it then.
 - Answer within 10 seconds from what the provider knows, without asking its service. It needs no
   connected account.
 
@@ -235,6 +239,62 @@ A new one says where it is and its text:
   already, don't carry it out: answer an error with `unsure`. A key whose comment surely wasn't written
   can come again. Refuse a `POST` without a key, with a `400`.
 
+### Merging
+
+```json
+{
+  "version": "8c1f0f6",
+  "state": "open",
+  "me": "Anna Example",
+  "may_merge": true,
+  "blocked": { "why": "other", "said": "An approval is missing." },
+  "pipeline": { "state": "passed", "url": "https://gitlab.example.com/group/project/-/pipelines/7" },
+  "behind": 0,
+  "delete_branch": { "on": true, "fixed": false },
+  "squash": { "on": false, "fixed": true }
+}
+```
+
+- `version` and `state` are the review's, as they are now. `me` is the name it's merged under.
+- `may_merge` is whether the user's account may merge into that branch at all. There's no button otherwise.
+- `blocked` is left out when it can be merged now, and when it isn't open. Its `why` is one of these:
+
+| `why` | | What the viewer does |
+| --- | --- | --- |
+| `behind` | It has to be rebased first | Offers that, with the number in `behind` |
+| `rebasing` | A rebase is running | Asks again every few seconds |
+| `checking` | The service doesn't know yet | Asks again every few seconds |
+| `pipeline_running` | The pipeline has to pass, and runs | Asks again every few seconds |
+| `pipeline_failed` | The pipeline has to pass, and failed | Links to the `url` of `pipeline` |
+| `conflicts`, `draft` | | Says so |
+| `other` | Anything else | Shows `said`, a sentence, which this one needs |
+
+- A reason that the provider doesn't know is `other` too, with a sentence that says to look at the service.
+  **Never leave out `blocked` when it isn't sure that it can be merged.**
+- `pipeline` is the newest one's `state`, `running`, `passed` or `failed`, also when it doesn't have to pass.
+  `behind` is how many commits of the target branch it lacks. The viewer says both before merging. Leave
+  out what isn't known.
+- `delete_branch` and `squash` are what the user can choose. `on` is what the review and its project have. With
+  `fixed`, the project decides, and it can't be changed.
+- `merged` is there once it's merged: `{ "by": "Anna Example", "at": "2026-05-04T10:00:00.000Z" }`.
+- `failed` is the service's reason why the last rebase or merge didn't work, as long as it says it.
+
+What to merge:
+
+```json
+{ "version": "8c1f0f6", "delete_branch": true, "squash": false }
+```
+
+- **Merge only the `version` that's asked for**, which is the one the user saw. When the review has another
+  one, or gets it meanwhile, do nothing, and answer a `409` with `"outdated": true`. The service has to
+  check it too, as in GitLab with `sha`. A rebase is only for its `version` too.
+- When it's merged already, answer how it stands. So a request that the browser repeats does no harm, and there's
+  no `key`.
+- When it isn't known whether it was merged, answer an error with `unsure`. The viewer then asks for `merging`
+  before it offers to try again.
+- A rebase can go on after its answer, with `rebasing` as the `why`. How it went is a new `version`, or the
+  reason in `failed`.
+
 ### The projects
 
 ```json
@@ -293,11 +353,12 @@ Any status that isn't a success, with a sentence that the viewer shows:
 | `404` | It isn't there, or the user can't see it. Don't tell which. | Says so |
 | `400` | The address isn't one of a review | Says so |
 | `502`, `503`, `504` | The service can't be reached, or answers nonsense | Says so, with a retry |
+| `409` with `outdated` | There's a newer version than the one to merge or rebase. Nothing was done. | Offers to show that one |
 | Any other | | Shows the sentence, with a retry |
 
 When a comment or another change fails, its text stays in the viewer and can be sent again. With
 `"unsure": true` in the error, or without an answer, the viewer first asks for the discussions, to see
-whether it was carried out anyway.
+whether it was carried out anyway. After merging and rebasing it asks for `merging`.
 
 ## The page to connect an account
 
@@ -345,6 +406,15 @@ The viewer takes the message only from the iframe it shows, on the system's orig
 | `resolved`, resolving | `resolved` of its notes, `PUT …/discussions/:id` | Only in GraphQL: `reviewThreads` with `isResolved`, `resolveReviewThread` |
 | `may.comment` | Not in an archived project. When `discussion_locked`, only members. | Not in an archived repository. When `locked`, only collaborators. |
 | `may.resolve` | Developers, and who opened it | `viewerCanResolve` of a thread, in GraphQL |
+| `may_merge` | `user.can_merge` | `permissions.push` of the repository |
+| `blocked` | `detailed_merge_status`, and `rebase_in_progress` | `mergeable_state`: `behind`, `dirty` is `conflicts`, `draft`, `unknown` is `checking`. `blocked` is `other`, or about the pipeline. |
+| `pipeline` | `head_pipeline` | `GET …/commits/:ref/check-runs` and `…/status` of the last commit |
+| `behind` | `diverged_commits_count` | `behind_by` of `GET …/compare/:base...:head` |
+| `delete_branch` | `force_remove_source_branch`, and `should_remove_source_branch` of the call | `delete_branch_on_merge` of the repository, which is `fixed` when it's on. Otherwise delete the branch with a call of its own. |
+| `squash` | `squash`, and the project's `squash_option` | `allow_squash_merge` and `allow_merge_commit`: `fixed` with only one of them |
+| `merged` | `merge_user`, `merged_at` | `merged_by.login`, `merged_at` |
+| Merging | `PUT …/merge_requests/:iid/merge` with `sha` | `PUT …/pulls/:number/merge` with `sha`. A `409` is `outdated`. |
+| Rebasing | `PUT …/merge_requests/:iid/rebase`. `merge_error` is `failed`. | `PUT …/pulls/:number/update-branch` with `expected_head_sha`, which merges the target branch instead |
 | `base` | The project's `web_url` | `https://github.com` |
 | The user's projects | `GET /projects` with `membership`, `order_by=last_activity_at`, `search` and `search_namespaces` | `GET /user/repos` with `sort=pushed`. It has no search, so filter all its pages, or use `GET /search/repositories` with `user:` and `org:`. |
 | A project's `name`, `group` | `name`, `namespace.full_path` | `name`, `owner.login` |

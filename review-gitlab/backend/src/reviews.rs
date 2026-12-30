@@ -32,6 +32,7 @@ async fn provider(_user: User, State(state): State<AppState>) -> Result<Json<Pro
         projects: true,
         discussions: true,
         commits: true,
+        merging: false,
     }))
 }
 
