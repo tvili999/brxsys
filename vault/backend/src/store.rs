@@ -18,6 +18,7 @@ use sqlx::{
 use crate::{
     crypto::Cipher,
     error::ApiError,
+    folders::Folders,
     temporary::{self, Temporary},
     user::User,
 };
@@ -119,6 +120,7 @@ pub struct Store {
     entries: SqlitePool,
     files: SqlitePool,
     cipher: Arc<Cipher>,
+    pub folders: Folders,
     pub temporary: Temporary,
 }
 
@@ -147,6 +149,7 @@ impl Store {
                 .map_err(failed)?;
         let cipher = Arc::new(Cipher::load(&dir.join("vault.key"), empty)?);
         let store = Self {
+            folders: Folders::new(entries.clone()),
             entries,
             files,
             temporary: Temporary::new(temporary, cipher.clone()),

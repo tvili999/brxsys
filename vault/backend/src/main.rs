@@ -1,6 +1,9 @@
 mod crypto;
 mod entries;
 mod error;
+mod folders;
+mod folders_api;
+mod patch;
 mod request;
 mod show;
 mod skills;
@@ -9,6 +12,8 @@ mod store;
 mod system;
 mod temporary;
 mod temporary_api;
+#[cfg(test)]
+mod test_api;
 mod uis;
 mod user;
 mod v1;
@@ -59,6 +64,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
         .merge(entries::router())
+        .merge(folders_api::router())
         .merge(temporary_api::router())
         .merge(v1::router())
         .merge(show::api_router())
