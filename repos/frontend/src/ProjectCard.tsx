@@ -1,6 +1,6 @@
 import { Avatar, Button, cx, formatTimeAgo } from '@brxsys/ui-kit'
 import { GitPullRequest, TriangleAlert, Undo2 } from '@brxsys/ui-kit/icons'
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { Favorite } from './favorites'
 import type { HomeState } from './home'
 import { hostName, type Host } from './hosts'
@@ -13,18 +13,27 @@ type ProjectCardProps = {
   host: Host | null
   isRemoved: boolean
   onToggle: () => void
+  onFocusLost: () => void
 }
 
-export function ProjectCard({ favorite, state, host, isRemoved, onToggle }: ProjectCardProps) {
+export function ProjectCard({ favorite, state, host, isRemoved, onToggle, onFocusLost }: ProjectCardProps) {
   const { address, name, group } = favorite
+  const card = useRef<HTMLLIElement>(null)
   const undo = useRef<HTMLButtonElement>(null)
   const star = useRef<HTMLButtonElement>(null)
   const isToggledHere = useRef(false)
+  const [loseFocus] = useState(() => onFocusLost)
 
   useLayoutEffect(() => {
     if (isToggledHere.current) (isRemoved ? undo : star).current?.focus()
     isToggledHere.current = false
   }, [isRemoved])
+  useLayoutEffect(() => {
+    const element = card.current
+    return () => {
+      if (element?.contains(document.activeElement)) queueMicrotask(loseFocus)
+    }
+  }, [loseFocus])
 
   const toggle = () => {
     isToggledHere.current = true
@@ -33,7 +42,7 @@ export function ProjectCard({ favorite, state, host, isRemoved, onToggle }: Proj
   const trouble = isRemoved ? null : troubleOf(address, host, state)
   const place = [group, hostName(host?.address ?? new URL(address).origin)].filter(Boolean).join(' · ')
   return (
-    <li className={cx('project', isRemoved && 'project--removed', (trouble || isRemoved) && 'project--says')}>
+    <li ref={card} className={cx('project', isRemoved && 'project--removed', (trouble || isRemoved) && 'project--says')}>
       <Avatar name={name} size={38} aria-hidden />
       <div className="project-text">
         <a className="project-name" href={address} target="_blank" rel="noreferrer" title={name}>
