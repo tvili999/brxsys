@@ -10,6 +10,8 @@ describe('a page’s address', () => {
       PROJECTS,
       { kind: 'project', project, filter: { state: 'open', search: '' } },
       { kind: 'project', project, filter: { state: 'merged', search: 'a+b & “c”=d#e 100%' } },
+      { kind: 'commit', project, commit: 'abc', file: null },
+      { kind: 'commit', project, commit: 'abc', file: 'src/a & b/ü?.ts' },
       { kind: 'review', address, commit: null, project },
       { kind: 'review', address: `${address}?x=1&commit=2#note`, commit: 'abc', project },
       { kind: 'review', address, commit: null, project: null },

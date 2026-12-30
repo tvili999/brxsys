@@ -3,7 +3,11 @@ import { oneOf } from './contract'
 
 export type ReviewPlace = { kind: 'review'; address: string; commit: string | null; project: string | null }
 
-export type Place = { kind: 'projects' } | { kind: 'project'; project: string; filter: Filter } | ReviewPlace
+export type ProjectPlace = { kind: 'project'; project: string; filter: Filter }
+
+export type CommitPlace = { kind: 'commit'; project: string; commit: string; file: string | null }
+
+export type Place = { kind: 'projects' } | ProjectPlace | CommitPlace | ReviewPlace
 
 export const PROJECTS: Place = { kind: 'projects' }
 
@@ -21,6 +25,8 @@ function readUnderProject(whole: string): Place {
   const address = from.get('review')?.trim()
   if (address) return { kind: 'review', address, commit: from.get('commit') || null, project: project || null }
   if (!project) return PROJECTS
+  const commit = from.get('commit')?.trim()
+  if (commit) return { kind: 'commit', project, commit, file: from.get('file') || null }
   const state = oneOf(from.get('state'), LISTED_STATES) ?? EVERY_OPEN_ONE.state
   return { kind: 'project', project, filter: { state, search: from.get('search')?.trim() ?? '' } }
 }
@@ -41,6 +47,10 @@ export function writeHash(place: Place): string {
     if (state !== EVERY_OPEN_ONE.state) query.set('state', state)
     if (search) query.set('search', search)
     return query.toString()
+  }
+  if (place.kind === 'commit') {
+    const { project, commit, file } = place
+    return new URLSearchParams({ project, commit, ...(file !== null && { file }) }).toString()
   }
   const { address, commit, project } = place
   if (project !== null) return new URLSearchParams({ project, review: address, ...(commit !== null && { commit }) }).toString()

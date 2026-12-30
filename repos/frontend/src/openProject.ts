@@ -1,14 +1,21 @@
 import { askFor, findProvider, type Known, type Problem, type System } from './open'
+import { ProjectCommits } from './projectCommits'
 import { readProject, type Project } from './projects'
 import { ReviewList } from './reviewList'
 
-export type OpenProjectState = { provider: Known | null; problem: Problem | null; project: Project | null; list: ReviewList | null }
+export type OpenProjectState = {
+  provider: Known | null
+  problem: Problem | null
+  project: Project | null
+  list: ReviewList | null
+  commits: ProjectCommits | null
+}
 
 export class OpenProject {
   readonly address: string
   scrolledTo = 0
   openedReview: string | null = null
-  private state: OpenProjectState = { provider: null, problem: null, project: null, list: null }
+  private state: OpenProjectState = { provider: null, problem: null, project: null, list: null, commits: null }
   private readonly listeners = new Set<() => void>()
   private leaving = new AbortController()
   private readonly system: System
@@ -63,7 +70,8 @@ export class OpenProject {
       if (!found.ok) return this.show({ problem: found.problem })
       const { provider } = found
       const list = provider.reviews ? new ReviewList(this.system, provider, this.address, this.onListed) : null
-      this.show({ provider, list, problem: null })
+      const commits = provider.graph ? new ProjectCommits({ system: this.system, provider, address: this.address }) : null
+      this.show({ provider, list, commits, problem: null })
     }
     await this.askProject()
   }
