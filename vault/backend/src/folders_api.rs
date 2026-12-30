@@ -92,6 +92,8 @@ mod tests {
         ("x-brxsys-for-user", "1"),
     ];
 
+    const LONG_AGO: &str = "2026-01-01 00:00:00";
+
     struct Api {
         api: TestApi,
         store: Arc<Store>,
@@ -131,6 +133,11 @@ mod tests {
         async fn delete(&self, id: i64) -> (u16, Value) {
             self.call("DELETE", &format!("/api/folders/{id}"), Value::Null)
                 .await
+        }
+
+        async fn move_all(&self, ids: &[&str], folder: Value) -> (u16, Value) {
+            let body = json!({ "ids": ids, "folder_id": folder });
+            self.call("POST", "/api/entries/move", body).await
         }
 
         async fn save(
@@ -370,7 +377,6 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_change_of_the_secret_itself_updates_its_time() {
-        const LONG_AGO: &str = "2026-01-01 00:00:00";
         let api = Api::new().await;
         let work = api.folder("Work", None).await;
         let id = api.new_entry(USER, "github", json!({})).await;
@@ -410,6 +416,101 @@ mod tests {
         assert_eq!(api.delete(work).await, (204, json!("")));
         assert_eq!(api.entry(USER, "github").await["folder_id"], Value::Null);
         assert_eq!(api.entry(OTHER, "diary").await["folder_id"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn moves_several_secrets_at_once() {
+        let api = Api::new().await;
+        let work = api.folder("Work", None).await;
+        let staging = api.folder("Staging", Some(work)).await;
+        let loose = api.new_entry(USER, "loose", json!({})).await;
+        let inside = json!({ "folder_id": work, "shared": false });
+        let personal = api.new_entry(USER, "personal", inside).await;
+        api.new_entry(USER, "other", json!({})).await;
+        api.store.pretend_all_were_updated_long_ago().await;
+
+        let ids = [loose.as_str(), &personal, &loose];
+        assert_eq!(api.move_all(&ids, json!(staging)).await.0, 204);
+        for (name, folder) in [
+            ("loose", json!(staging)),
+            ("personal", json!(staging)),
+            ("other", Value::Null),
+        ] {
+            let entry = api.entry(USER, name).await;
+            assert_eq!(entry["folder_id"], folder, "{name}");
+            assert_eq!(entry["updated_at"], LONG_AGO, "{name}");
+        }
+        assert_eq!(api.entry(USER, "loose").await["fields"][0]["value"], "bot");
+
+        assert_eq!(api.move_all(&ids, Value::Null).await.0, 204);
+        assert_eq!(api.entry(USER, "loose").await["folder_id"], Value::Null);
+        assert_eq!(api.entry(USER, "personal").await["folder_id"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn moves_nothing_when_one_is_missing_and_tells_nobody_of_a_personal_one() {
+        let api = Api::new().await;
+        let work = api.folder("Work", None).await;
+        let loose = api.new_entry(USER, "loose", json!({})).await;
+        let hidden = json!({ "shared": false });
+        let diary = api.new_entry(OTHER, "diary", hidden).await;
+        let deleted = api.new_entry(USER, "deleted", json!({})).await;
+        let path = format!("/api/entries/{deleted}");
+        assert_eq!(api.call("DELETE", &path, Value::Null).await.0, 204);
+
+        let of_another_user = api.move_all(&[&loose, &diary], json!(work)).await;
+        assert_eq!(of_another_user.0, 404);
+        assert_eq!(
+            of_another_user,
+            api.move_all(&[&loose, &deleted], json!(work)).await
+        );
+        assert_eq!(
+            of_another_user,
+            api.move_all(&[&loose, "never-was"], json!(work)).await
+        );
+        assert_eq!(api.entry(USER, "loose").await["folder_id"], Value::Null);
+        assert_eq!(api.entry(OTHER, "diary").await["folder_id"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn moves_nothing_into_a_folder_that_is_gone() {
+        let api = Api::new().await;
+        let work = api.folder("Work", None).await;
+        let gone = api.folder("Gone", None).await;
+        let id = api
+            .new_entry(USER, "github", json!({ "folder_id": work }))
+            .await;
+        assert_eq!(api.delete(gone).await.0, 204);
+
+        let (status, error) = api.move_all(&[&id], json!(gone)).await;
+        assert_eq!(status, 400);
+        assert!(error["error"].as_str().unwrap().contains("folder"));
+        assert_eq!(api.entry(USER, "github").await["folder_id"], work);
+    }
+
+    #[tokio::test]
+    async fn a_move_says_what_and_where_to_and_is_made_by_a_user_in_person() {
+        let api = Api::new().await;
+        let work = api.folder("Work", None).await;
+        let id = api
+            .new_entry(USER, "github", json!({ "folder_id": work }))
+            .await;
+        for body in [
+            json!({ "ids": [id] }),
+            json!({ "ids": [], "folder_id": null }),
+            json!({ "ids": id, "folder_id": null }),
+            json!({ "folder_id": null }),
+        ] {
+            let (status, answer) = api.call("POST", "/api/entries/move", body).await;
+            assert!([400, 422].contains(&status), "{status}");
+            assert!(answer["error"].is_string(), "{answer}");
+        }
+        for (caller, refused) in [(PACKAGE, 401), (VM_FOR_USER, 403), (&[], 401)] {
+            let body = json!({ "ids": [id], "folder_id": null });
+            let answer = api.api.call(caller, "POST", "/api/entries/move", body);
+            assert_eq!(answer.await.0, refused);
+        }
+        assert_eq!(api.entry(USER, "github").await["folder_id"], work);
     }
 
     #[tokio::test]
