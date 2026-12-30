@@ -5,6 +5,8 @@ import type { Favorite } from './favorites'
 import type { HomeState } from './home'
 import { hostName, type Host } from './hosts'
 import type { Numbers } from './numbers'
+import { PlaceLink } from './PlaceLink'
+import { EVERY_OPEN_ONE } from './reviews'
 import { StarButton } from './StarButton'
 
 type ProjectCardProps = {
@@ -45,9 +47,9 @@ export function ProjectCard({ favorite, state, host, isRemoved, onToggle, onFocu
     <li ref={card} className={cx('project', isRemoved && 'project--removed', (trouble || isRemoved) && 'project--says')}>
       <Avatar name={name} size={38} aria-hidden />
       <div className="project-text">
-        <a className="project-name" href={address} target="_blank" rel="noreferrer" title={name}>
+        <PlaceLink className="project-name" to={{ kind: 'project', project: address, filter: EVERY_OPEN_ONE }} title={name}>
           {name}
-        </a>
+        </PlaceLink>
         <span className="project-place" title={place}>
           {place}
         </span>

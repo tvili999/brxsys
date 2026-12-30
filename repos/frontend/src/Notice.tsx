@@ -32,8 +32,7 @@ export function Loading({ what = 'Loading the merge request' }: { what?: string 
 }
 
 /** Why the merge request isn't shown, and what to do about it. */
-export function ProblemNotice({ problem, address, inTask, onRetry }: { problem: Problem; address: string; inTask: boolean; onRetry: () => void }) {
-  const fix = inTask ? 'Correct “mr” in the task’s metadata.' : 'Correct it above.'
+export function ProblemNotice({ problem, address, fix, onRetry }: { problem: Problem; address: string; fix: string; onRetry: () => void }) {
   switch (problem.kind) {
     case 'signed-out':
       return <Notice title="Nobody is signed in" what="Open this page in brxsys, where you’re signed in." />

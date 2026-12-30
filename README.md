@@ -53,7 +53,7 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
 | `environment-remote/` | Environment provider: existing machines over SSH. |
 | `kanban/` | Shared boards of folders, columns and tasks. A column can have a pipeline that runs agent sessions or scripts when a task enters it. |
 | `wiki/` | One shared tree of Markdown pages, nested as deep as you like. Every change is kept as a version that names who made it, and the agent session if it was one. Search finds pages by their words, and by meaning with a model of an embedding provider. See its [README](wiki/README.md). |
-| `repos/` | Each user's favorite projects from all their git hosts, and a merge request's changed files and their changes, in a tab of the kanban's tasks or on its own page. The merge requests come from provider packages ([`repos/provider-api`](repos/provider-api/README.md)). See its [README](repos/README.md). |
+| `repos/` | Each user's favorite projects from all their git hosts, a project's merge requests with their tasks, and a merge request's changed files and their changes, in a tab of the kanban's tasks or on its own page. The merge requests come from provider packages ([`repos/provider-api`](repos/provider-api/README.md)). See its [README](repos/README.md). |
 | `review-gitlab/` | Merge requests and projects from GitLab servers for `repos`, each user with their own token. See its [README](review-gitlab/README.md). |
 | `review-test/` | A review provider with sample data, to try `repos` with and to copy when writing one. See its [README](review-test/README.md). |
 | `scripts/` | Scripts in `/shared/scripts/<name>/` (a `script.yml` and its files), each run in a fresh container, on demand or on a cron schedule. |

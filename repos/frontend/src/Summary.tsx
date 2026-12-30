@@ -1,5 +1,6 @@
 import { Pill } from '@brxsys/ui-kit'
 import { ArrowRight, GitBranch } from '@brxsys/ui-kit/icons'
+import type { ReactNode } from 'react'
 import type { Files, Review, ReviewState } from './contract'
 import { countLines } from './files'
 import { HostLink } from './HostLink'
@@ -23,13 +24,14 @@ type SummaryProps = {
   merging: MergingView
   small: boolean
   titled: boolean
+  beside?: ReactNode
   /** Null when there's nothing to choose. */
   layout: Layout | null
   onLayout: (layout: Layout) => void
 }
 
 /** What the merge request is, in a line. */
-export function Summary({ review, files, providerName, merging, small, titled, layout, onLayout }: SummaryProps) {
+export function Summary({ review, files, providerName, merging, small, titled, beside, layout, onLayout }: SummaryProps) {
   const { label, tone } = STATES[merging.isMerged ? 'merged' : review.state]
   return (
     <header className="summary">
@@ -37,6 +39,7 @@ export function Summary({ review, files, providerName, merging, small, titled, l
         <div className="summary-title">
           <h2 className="bx-h2">{review.title}</h2>
           <span className="bx-muted bx-small">by {review.author}</span>
+          {beside}
         </div>
       )}
       <div className="summary-line">
