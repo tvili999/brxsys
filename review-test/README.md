@@ -5,11 +5,13 @@ A review provider with sample data: made-up merge requests at `https://git.examp
 [`repos/provider-api`](../repos/provider-api/README.md).
 
 Its page lists the addresses of the samples, with what each is there to show: a usual merge request,
-every kind of file, 300 files with 20,000 changed lines, 120 commits, one without changes, one that
+every kind of file, 300 files with 20,000 changed lines, 120 commits that have to be rebased before they can be merged, one without changes, one that
 gets a new version with another last commit every minute, one that answers slowly, one whose host
 can't be reached, and one that needs a connected account. Connecting is a button, and the same page
 disconnects again. Any other number is a merge request that isn't there, and stopping the package is
 a provider that can't be reached.
+
+Merging and rebasing them is kept in memory for each user, and the page has a button that undoes it.
 
 It has a few projects too: one with the merge requests above, one without a group and with a name
 that's easy to show wrong, one that answers slowly, and one that was renamed. An address that isn't one of

@@ -214,12 +214,8 @@ impl<'a> Writing<'a> {
         })
     }
 
-    /// By the project's id: GitLab takes no changes at the address a project had before it moved.
     fn url(&self, rest: &[&str]) -> Url {
-        let project = self.merge_request.project_id.to_string();
-        let iid = self.opened.at.iid.to_string();
-        let parts = ["projects", &project, "merge_requests", &iid];
-        self.opened.session.url(&[&parts, rest].concat())
+        self.opened.url_in(self.merge_request.project_id, rest)
     }
 
     /// Refuses a request that the browser repeated. The first one may have been carried out.

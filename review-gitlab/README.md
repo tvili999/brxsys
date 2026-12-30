@@ -48,6 +48,18 @@ request that comes twice with the same `key` (`keys.rs`), and one without a `key
 refusal by GitLab the `key` can be used again. A write isn't begun when there's hardly time left for its
 answer.
 
+## Merging and rebasing
+
+Whether a merge request can be merged is GitLab's `detailed_merge_status`. One that isn't known here counts as a
+reason not to merge, with a sentence that says to look in GitLab. The user's own right is in `user.can_merge`.
+
+**Only what the user saw is merged.** The version they saw has to be the merge request's, and its last commit
+goes along as `sha`, so that GitLab refuses it after a push in between. When it refuses, the merge request
+is read again to say why, as GitLab only answers with a status.
+
+A merge or a rebase is never tried again by itself once GitLab may have begun it. The viewer is told that it isn't
+known (`unsure`), and looks. GitLab rebases after its answer, and `merge_error` is how it says that it didn't work.
+
 ## Where a token goes
 
 - **Only to the address it was connected for.** It's sealed for its user, its server and that address

@@ -37,7 +37,7 @@ export type Discussions = {
   discussions: Discussion[]
 }
 
-const flag = (from: Fields, name: string) => from[name] === true
+export const flag = (from: Fields, name: string) => from[name] === true
 
 function readEnd(data: unknown): End {
   const { side, line } = fields(data)
@@ -104,6 +104,7 @@ export type Failed = {
   connect: string | null
   /** The change may have been made anyway. */
   unsure: boolean
+  outdated?: true
 }
 export type Answered<T> = { ok: true; value: T } | Failed
 
@@ -125,7 +126,8 @@ export async function ask<T>(at: At, path: string, read: (data: unknown) => T, c
     const data: unknown = response.status === 204 ? null : await response.json()
     if (response.ok) return { ok: true, value: read(data) }
     const { error: said, connect } = readError(pkg, data)
-    return { ok: false, said, connect, unsure: unsure && fields(data).unsure === true }
+    const isOutdated = flag(fields(data), 'outdated')
+    return { ok: false, said, connect, unsure: unsure && flag(fields(data), 'unsure'), ...(isOutdated && { outdated: true }) }
   } catch {
     // Also the system, answering for a package that stopped, maybe in the middle of it.
     return nonsense
