@@ -218,6 +218,18 @@ describe('bringing the graph up to date', () => {
   })
 })
 
+describe('a search', () => {
+  it('goes on in the commits that are loaded later', async () => {
+    const { graph } = world({ main: 'm7' }, ...LINE)
+    graph.open(null)
+    await settle()
+    graph.searchFor('m')
+    graph.stepToMatch(1)
+    await graph.addMore()
+    expect(graph.snapshot().search).toMatchObject({ text: 'm', current: 'm6', matches: { length: 6 } })
+  })
+})
+
 describe('the merge requests of the branches', () => {
   it('are there with the first of each, but not from forks', async () => {
     const { world: git, graph } = world({ main: 'm7' }, ...LINE)

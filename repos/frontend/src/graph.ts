@@ -1,3 +1,4 @@
+import { NO_SEARCH, searchIn, stepThrough, type Search } from './graphSearch'
 import { branchNamed, pathOfHistory, pathOfRefs, readHistoryPage, readRefs, sameRefs, type Refs } from './history'
 import { History, type Row } from './lanes'
 import { askFor, type Answer, type Known, type System, type Trouble } from './open'
@@ -14,6 +15,7 @@ export type GraphState = {
   addingTrouble: Trouble | null
   reviews: ReadonlyMap<string, ListedReview>
   opened: string | null
+  search: Search
 }
 
 type Read = { history: History; next: string | null; pages: number }
@@ -26,7 +28,7 @@ const NOTHING_LOADED = { refs: null, rows: null, next: null, opened: null }
 
 export class Graph {
   scrolledTo = 0
-  private state: GraphState = { ...NOTHING_LOADED, branch: null, step: null, trouble: null, addingTrouble: null, reviews: new Map() }
+  private state: GraphState = { ...NOTHING_LOADED, branch: null, step: null, trouble: null, addingTrouble: null, reviews: new Map(), search: NO_SEARCH }
   private readonly listeners = new Set<() => void>()
   private asking = new AbortController()
   private visit = new AbortController()
@@ -86,6 +88,14 @@ export class Graph {
   }
 
   readonly close = () => this.show({ opened: null })
+
+  searchFor(text: string) {
+    this.show({ search: searchIn(this.state.rows ?? [], text, null) })
+  }
+
+  stepToMatch(by: 1 | -1) {
+    this.show({ search: stepThrough(this.state.search, by) })
+  }
 
   async addMore() {
     const { step, next, rows, refs } = this.state
@@ -169,17 +179,19 @@ export class Graph {
   }
 
   private take(refs: Refs, { history, next, pages }: Read) {
-    const { opened } = this.state
+    const { opened, search } = this.state
+    const rows = [...history.rows]
     this.history = history
     this.pages = pages
     this.show({
       refs,
-      rows: [...history.rows],
+      rows,
       next: history.isWhole ? null : next,
       step: null,
       trouble: null,
       addingTrouble: null,
       opened: opened !== null && history.has(opened) ? opened : null,
+      search: searchIn(rows, search.text, search.current),
     })
   }
 
