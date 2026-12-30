@@ -167,7 +167,15 @@ mod tests {
         let api = Api::new().await;
         let longest = "é".repeat(64);
         let id = api.folder(&longest, None).await;
-        for name in ["", "  ", "a/b", "a\nb", "a\u{2028}b", &"é".repeat(65)] {
+        for name in [
+            "",
+            "  ",
+            "a/b",
+            "a\nb",
+            "a\u{2028}b",
+            "a\u{200b}b",
+            &"é".repeat(65),
+        ] {
             let new = api
                 .call("POST", "/api/folders", json!({ "name": name }))
                 .await;

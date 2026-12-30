@@ -1,6 +1,7 @@
 mod crypto;
 mod entries;
 mod error;
+mod folder_name;
 mod folders;
 mod folders_api;
 mod patch;

@@ -1,10 +1,11 @@
 use serde::Serialize;
 use sqlx::{FromRow, Sqlite, SqliteConnection, SqlitePool, Transaction};
 
-use crate::{error::ApiError, patch::Patch};
-
-const MAX_NAME: usize = 64;
-const LINE_SEPARATORS: [char; 2] = ['\u{2028}', '\u{2029}'];
+use crate::{
+    error::ApiError,
+    folder_name::{self, look_the_same},
+    patch::Patch,
+};
 
 #[derive(Serialize, FromRow, Debug, PartialEq)]
 pub struct Folder {
@@ -31,7 +32,7 @@ impl Folders {
     }
 
     pub async fn create(&self, name: &str, parent: Option<i64>) -> Result<Folder, ApiError> {
-        let name = checked_name(name)?;
+        let name = folder_name::checked(name)?;
         let mut tx = begin_writing(&self.db).await?;
         if let Some(parent) = parent {
             ensure_target_exists(&mut tx, parent).await?;
@@ -54,7 +55,7 @@ impl Folders {
         name: Option<&str>,
         parent: Patch<i64>,
     ) -> Result<Folder, ApiError> {
-        let name = name.map(checked_name).transpose()?;
+        let name = name.map(folder_name::checked).transpose()?;
         let mut tx = begin_writing(&self.db).await?;
         let mut folder = existing(&mut tx, id).await?;
         if let Patch::Set(parent) = parent {
@@ -90,24 +91,6 @@ pub async fn ensure_target_exists(conn: &mut SqliteConnection, id: i64) -> Resul
             "the chosen folder isn't there any more".into(),
         )),
     }
-}
-
-fn checked_name(name: &str) -> Result<String, ApiError> {
-    let name = name.trim();
-    let refused = |why: &str| Err(ApiError::BadRequest(format!("a folder's name {why}")));
-    if name.is_empty() {
-        return refused("can't be empty");
-    }
-    if name.chars().count() > MAX_NAME {
-        return refused(&format!("can be at most {MAX_NAME} characters"));
-    }
-    if name.contains('/') {
-        return refused("can't have a / in it");
-    }
-    if name.contains(|c: char| c.is_control() || LINE_SEPARATORS.contains(&c)) {
-        return refused("has to be on one line");
-    }
-    Ok(name.to_owned())
 }
 
 async fn find(conn: &mut SqliteConnection, id: i64) -> Result<Option<Folder>, sqlx::Error> {
@@ -167,7 +150,7 @@ async fn ensure_name_is_free(
     let siblings = inside(conn, parent).await?;
     let taken = siblings
         .iter()
-        .find(|sibling| Some(sibling.id) != except && same_name(&sibling.name, name));
+        .find(|sibling| Some(sibling.id) != except && look_the_same(&sibling.name, name));
     match taken {
         Some(taken) => Err(ApiError::Conflict(format!(
             "there's already a folder named “{}” there",
@@ -175,8 +158,4 @@ async fn ensure_name_is_free(
         ))),
         None => Ok(()),
     }
-}
-
-fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
 }
