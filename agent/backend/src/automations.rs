@@ -427,7 +427,10 @@ async fn delete(
 pub(crate) mod tests {
     use std::{
         collections::HashMap,
-        sync::atomic::{AtomicUsize, Ordering},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
         time::Duration,
     };
 
@@ -469,12 +472,19 @@ pub(crate) mod tests {
     /// after `hang`. In a voice conversation, words with `honey` in them aren't for it, unless it's not
     /// told that there may be such. `start <input>, ...` calls `agents_start` with each of those JSON inputs, waits for the
     /// subagents that started, and answers what the last calls gave; `recall` answers the
-    /// conversation's first line. `read <name>` reads that file in the shared folder, and answers what it got. What it's
-    /// asked in a session is kept in [`ASKED`]. Its file store has two files, [`DOCX`] and [`PNG`].
+    /// conversation's first line. `read <name>` reads that file in the shared folder, and answers what it got.
+    /// News of the session that end the user's text count without their closing bracket, so the session's
+    /// last message can be any of these too. What it's asked in a session is kept in [`Asked`]. Its file
+    /// store has two files, [`DOCX`] and [`PNG`].
     /// The speech-to-text provider `hears` says how much audio it got (see [`fake_listen`]); `deaf`
     /// doesn't answer. The text-to-speech provider `speaks` answers with who says what, but for its
     /// voice `gone`; `mute` doesn't answer.
     pub(crate) async fn fake_system() -> String {
+        fake_system_keeping(Asked::default()).await
+    }
+
+    /// The same, with what its provider is asked kept in `asked`.
+    async fn fake_system_keeping(asked: Asked) -> String {
         let fake = Router::new()
             .route(
                 "/api/files/{id}/meta",
@@ -662,7 +672,7 @@ pub(crate) mod tests {
             )
             .route(
                 "/pkg/fake/ai/v1/messages",
-                post(|Json(request): Json<MessagesRequest>| async move {
+                post(async move |Json(request): Json<MessagesRequest>| {
                     let said = request
                         .messages
                         .iter()
@@ -671,8 +681,12 @@ pub(crate) mod tests {
                         .map(|message| message.text())
                         .find(|text| !text.is_empty())
                         .unwrap_or_default();
+                    let said = match said.strip_suffix(']') {
+                        Some(news) if news.contains("[News of the session: ") => news.to_owned(),
+                        _ => said,
+                    };
                     if request.session.is_some() {
-                        ASKED.lock().unwrap().push(request.clone());
+                        asked.lock().unwrap().push(request.clone());
                     }
                     // What `count` took: a prompt that grows with the conversation, part of it read
                     // from the cache, and a short reply.
@@ -1005,10 +1019,9 @@ pub(crate) mod tests {
         url
     }
 
-    /// What the fake provider was asked in sessions and their branches: of all tests, so find a
-    /// test's by words of its own.
-    pub(crate) static ASKED: std::sync::Mutex<Vec<MessagesRequest>> =
-        std::sync::Mutex::new(Vec::new());
+    /// What a fake system's provider was asked in sessions and their branches. Each has its own, as
+    /// tests that run at the same time ask with the same words, in sessions with the same ids.
+    pub(crate) type Asked = Arc<Mutex<Vec<MessagesRequest>>>;
 
     /// The calls of the fake package `tooly`'s tools, as (tool, the `ToolCall`), and the cancels it
     /// took: of all tests, so find a session's by its id.
@@ -1098,6 +1111,7 @@ pub(crate) mod tests {
         pub(crate) router: Router,
         pub(crate) db: sqlx::SqlitePool,
         pub(crate) state: AppState,
+        pub(crate) asked: Asked,
         _dir: tempfile::TempDir,
     }
 
@@ -1110,7 +1124,8 @@ pub(crate) mod tests {
         pub(crate) async fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let db = crate::db::open(&dir.path().join("state.db")).await.unwrap();
-            let api = SystemApi::at(&fake_system().await, "token");
+            let asked = Asked::default();
+            let api = SystemApi::at(&fake_system_keeping(Arc::clone(&asked)).await, "token");
             let providers = Providers::new(api.clone(), db.clone());
             // There, for the tools that write in it.
             std::fs::create_dir(dir.path().join("shared")).unwrap();
@@ -1126,6 +1141,7 @@ pub(crate) mod tests {
                 router: crate::app(state.clone(), None),
                 db,
                 state,
+                asked,
                 _dir: dir,
             }
         }
