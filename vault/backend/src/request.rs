@@ -25,6 +25,7 @@ use crate::{
         store,
     },
     error::ApiError,
+    patch::Patch,
     store::{Draft, Kind},
     temporary::{PREFIX, short_name},
     temporary_api::save_temporary,
@@ -424,6 +425,7 @@ async fn save(
             let draft = Draft {
                 name,
                 shared: true,
+                folder_id: Patch::Missing,
                 description,
                 fields: drafts,
             };

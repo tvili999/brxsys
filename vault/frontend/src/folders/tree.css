@@ -1,0 +1,169 @@
+.secret-tree,
+.secret-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.secret-tree {
+  container-type: inline-size;
+}
+
+.tree-button,
+.tree-empty {
+  --step: 20px;
+  --deepest-indent: 24cqi;
+  --icons: 46px;
+  --shortest-name: 120px;
+  --indent: min(calc(var(--depth) * var(--step)), var(--deepest-indent));
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 10px;
+}
+
+.tree-row:hover {
+  background: var(--bx-surface-2);
+}
+
+.tree-button {
+  display: grid;
+  flex: 1;
+  align-items: center;
+  column-gap: 12px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tree-button:focus-visible {
+  outline-offset: -2px;
+}
+
+.tree-folder {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.tree-secret {
+  grid-template-columns:
+    minmax(calc(var(--indent) + var(--icons) + var(--shortest-name)), 5fr) minmax(0, 4fr) minmax(0, 3fr) 76px;
+}
+
+.tree-secret--overridden {
+  opacity: 0.55;
+}
+
+.tree-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.tree-name,
+.tree-empty {
+  padding-left: var(--indent);
+}
+
+.tree-name > .lucide {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--bx-text-2);
+}
+
+.tree-name > .tree-chevron {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--bx-text-3);
+  transition: rotate var(--bx-transition);
+}
+
+.tree-name > .tree-chevron--open {
+  rotate: 90deg;
+}
+
+.tree-text,
+.tree-description,
+.tree-fields {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tree-description,
+.tree-fields,
+.tree-count {
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.tree-scope {
+  justify-self: end;
+}
+
+.tree-count-unit {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.secret-tree .tree-empty {
+  margin: 8px 8px 12px calc(8px + var(--icons));
+  color: var(--bx-text-3);
+  font-size: var(--bx-text-small);
+}
+
+@media (width < 640px) {
+  .tree-button,
+  .tree-empty {
+    --shortest-name: 80px;
+    --count-and-menu: 97px;
+    --deepest-indent: calc(100cqi - var(--icons) - var(--shortest-name) - var(--count-and-menu));
+    --step: min(14px, calc(var(--deepest-indent) / 8));
+  }
+
+  .tree-secret {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+
+  .tree-secret > .tree-scope {
+    grid-area: 1 / 2;
+  }
+
+  .tree-description,
+  .tree-fields {
+    grid-column: 1 / -1;
+    padding-left: calc(var(--icons) + var(--indent));
+  }
+
+  .tree-description:empty,
+  .tree-fields:empty {
+    display: none;
+  }
+}
+
+@container (width < 280px) {
+  .tree-button,
+  .tree-empty {
+    --icons: 24px;
+  }
+
+  .tree-folder .tree-chevron ~ .lucide,
+  .tree-secret .tree-chevron {
+    display: none;
+  }
+}

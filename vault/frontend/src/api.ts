@@ -17,10 +17,17 @@ export type Entry = {
   shared: boolean
   /** A shared entry the user has a personal one of the same name for, which is used instead. */
   overridden: boolean
+  folder_id: number | null
   description: string
   fields: Field[]
   created_at: string
   updated_at: string
+}
+
+export type Folder = {
+  id: number
+  parent_id: number | null
+  name: string
 }
 
 /** An entry that deletes itself. */
@@ -53,6 +60,7 @@ export type FieldInput = {
 export type EntryInput = {
   name: string
   shared: boolean
+  folder_id?: number | null
   description: string
   fields: FieldInput[]
 }

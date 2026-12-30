@@ -1,0 +1,93 @@
+.folder-menu {
+  position: fixed;
+  inset: auto;
+  min-width: 200px;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--bx-line);
+  border-radius: 14px;
+  background: var(--bx-surface);
+  color: var(--bx-text);
+  box-shadow: var(--bx-shadow-overlay);
+}
+
+.folder-menu-item,
+.folder-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.folder-menu-item:hover,
+.folder-choice:hover:enabled {
+  background: var(--bx-surface-2);
+}
+
+.folder-menu-item:focus-visible,
+.folder-choice:focus-visible {
+  outline-offset: -2px;
+}
+
+.folder-menu-item > .lucide,
+.folder-choice > .lucide {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--bx-text-2);
+}
+
+.folder-menu-item--delete,
+.folder-menu-item--delete > .lucide {
+  color: var(--bx-rose);
+}
+
+.folder-choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  container-type: inline-size;
+}
+
+.folder-choice {
+  padding-left: calc(10px + min(calc(var(--depth) * 18px), 40cqi));
+}
+
+.folder-choice:disabled {
+  color: var(--bx-text-3);
+  cursor: default;
+}
+
+.folder-choice-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.folder-dialog .bx-modal-heading,
+.folder-dialog .bx-field {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.folder-dialog-content {
+  display: grid;
+  gap: 12px;
+}
+
+@media (width < 640px), (pointer: coarse) {
+  .folder-menu-button {
+    width: 40px;
+    height: 40px;
+  }
+}

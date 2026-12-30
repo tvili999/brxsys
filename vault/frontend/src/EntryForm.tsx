@@ -13,6 +13,8 @@ import {
 import { Eye, EyeOff, Paperclip, Plus, X } from '@brxsys/ui-kit/icons'
 import { useRef, useState, type FocusEvent, type FormEvent } from 'react'
 import { api, errorMessage, MAX_FILE, readBase64, type Entry, type EntryInput, type FieldInput, type Kind } from './api'
+import { chosenFolder, folderToSave, type PickedFolder } from './folders/picked'
+import { folderChoices, type Tree } from './folders/tree'
 import { IGNORED, LITERAL } from './inputs'
 
 type Row = {
@@ -68,15 +70,22 @@ const newRow = (row: Partial<Row> = {}): Row => ({
 /** The form for a new entry, or for changing one. Secrets aren't loaded: left empty, they stay. */
 export function EntryForm({
   entry,
+  tree,
+  initialFolder,
   onCancel,
   onSaved,
+  onFailed,
 }: {
   entry?: Entry
+  tree: Tree
+  initialFolder: number | null
   onCancel: () => void
   onSaved: (entry: Entry) => void
+  onFailed: () => void
 }) {
   const [name, setName] = useState(entry?.name ?? '')
   const [shared, setShared] = useState(entry?.shared ?? true)
+  const [picked, setPicked] = useState<PickedFolder>(entry || initialFolder === null ? 'untouched' : initialFolder)
   const [description, setDescription] = useState(entry?.description ?? '')
   const [rows, setRows] = useState<Row[]>(() =>
     entry
@@ -117,6 +126,7 @@ export function EntryForm({
       const body: EntryInput = {
         name: name.trim(),
         shared,
+        folder_id: folderToSave(picked, tree),
         description: description.trim(),
         fields: await Promise.all(rows.map(field)),
       }
@@ -127,6 +137,7 @@ export function EntryForm({
       onSaved(saved)
     } catch (err) {
       setError(errorMessage(err))
+      onFailed()
     } finally {
       setBusy(false)
     }
@@ -163,6 +174,19 @@ export function EntryForm({
             </Select>
           </Field>
         </div>
+        <Field label="Folder">
+          <Select
+            value={chosenFolder(picked, tree, entry?.folder_id ?? null) ?? ''}
+            onChange={(event) => setPicked(event.target.value === '' ? null : Number(event.target.value))}
+          >
+            <option value="">No folder</option>
+            {folderChoices(tree).map(({ folder }) => (
+              <option key={folder.id} value={folder.id}>
+                {folder.path}
+              </option>
+            ))}
+          </Select>
+        </Field>
         <Field label="Description" hint="What it's for. It's how it's found.">
           <Textarea
             rows={2}

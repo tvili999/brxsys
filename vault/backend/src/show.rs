@@ -170,6 +170,7 @@ mod tests {
     use super::*;
     use crate::{
         app,
+        patch::Patch,
         store::{Draft, DraftField, Kind, NewFile, Store},
     };
 
@@ -239,6 +240,7 @@ mod tests {
             let draft = Draft {
                 name: name.into(),
                 shared,
+                folder_id: Patch::Missing,
                 description: "A login".into(),
                 fields: fields(),
             };
