@@ -12,6 +12,7 @@ packages:
   - provider-ollama/frontend
   - provider-embeddings/frontend
   - provider-stt/frontend
+  - provider-tts/frontend
   - vault/frontend
   - scripts/frontend
   - environment/frontend
