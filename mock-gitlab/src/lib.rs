@@ -4,6 +4,7 @@
 // For the `json!` of a merge request, which has many fields.
 #![recursion_limit = "256"]
 
+mod accepting;
 mod api;
 mod auth;
 mod commits;

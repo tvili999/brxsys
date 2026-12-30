@@ -37,6 +37,14 @@ struct ChangeLine {
 /// Gives the new version's id.
 pub fn push(gitlab: &mut Gitlab, at: usize, push: &Push) -> ApiResult<u64> {
     let merge_request = &gitlab.merge_requests[at];
+    let project = gitlab.project(merge_request.project);
+    if !project
+        .repository
+        .branches
+        .contains_key(&merge_request.source_branch)
+    {
+        return Err(ApiError::invalid("the source branch was deleted"));
+    }
     let files = next_files(merge_request, push)?;
     let (id, author) = (merge_request.id, merge_request.author);
     let number = merge_request.versions.len() + 1;

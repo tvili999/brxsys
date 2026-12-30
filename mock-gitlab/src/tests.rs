@@ -1,5 +1,6 @@
 //! Tests of the mock through its API, as a client sees it.
 
+mod accepting;
 mod commits;
 mod discussions;
 mod failures;

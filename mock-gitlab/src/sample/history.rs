@@ -144,6 +144,7 @@ impl History {
             source_branch: branch,
             merged: None,
             squash: None,
+            remove_source_branch: None,
             made_to_conflict: false,
             made_merge_status: None,
             created_at: days_ago(5),
@@ -171,6 +172,7 @@ impl History {
             by,
             at,
             merge_commit: Some(commit),
+            squash_commit: None,
         });
         merge_request.updated_at = at;
     }

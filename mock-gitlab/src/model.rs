@@ -83,6 +83,7 @@ pub struct MergeRequest {
     pub source_branch: String,
     pub merged: Option<Merged>,
     pub squash: Option<bool>,
+    pub remove_source_branch: Option<bool>,
     pub made_to_conflict: bool,
     pub made_merge_status: Option<String>,
     pub created_at: Time,
@@ -106,6 +107,7 @@ pub struct Merged {
     pub by: u64,
     pub at: Time,
     pub merge_commit: Option<String>,
+    pub squash_commit: Option<String>,
 }
 
 /// The commits a diff is between: `base` is where the branch started, `start` where the target

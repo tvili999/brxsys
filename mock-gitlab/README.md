@@ -36,8 +36,8 @@ itself, and the `web_url`s in the API's answers lead to it.
 
 | Token | User | |
 |---|---|---|
-| `mock-anna` | anna | `api`: reads and comments |
-| `mock-anna-read` | anna | `read_api`: can't comment |
+| `mock-anna` | anna | `api`: reads, comments and merges |
+| `mock-anna-read` | anna | `read_api`: can't comment or merge |
 | `mock-anna-user` | anna | `read_user`: only reads the user |
 | `mock-anna-expired` | anna | Expired |
 | `mock-anna-revoked` | anna | Revoked |
@@ -121,6 +121,7 @@ exists, and the rest is a 404.
 | `GET …/repository/commits/:sha/diff` | In pages, with `unidiff`. A merge commit is compared with its first parent. |
 | `GET /projects/:id/merge_requests` | In pages. `state`, `search` (in the title and the description), `source_branch`, `sort`, and `order_by` with `created_at`, `updated_at` or `title`. |
 | `GET /projects/:id/merge_requests/:iid` | With `detailed_merge_status`, `has_conflicts`, `head_pipeline`, `user.can_merge`, `squash`, `force_remove_source_branch`, `merged_at` and `merge_user`. `include_diverged_commits_count` adds `diverged_commits_count`. |
+| `PUT …/merge_requests/:iid/merge` | With `sha`, `squash` and `should_remove_source_branch`, see below |
 | `GET …/merge_requests/:iid/commits` | In pages, the newest first |
 | `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |
 | `GET …/diffs` | In pages, with `unidiff` |
@@ -148,6 +149,37 @@ Parameters can be JSON, a form (also multipart) or in the address, e.g. `positio
 
 Every answer has the `RateLimit-*` headers. A user can send 7200 requests in an hour, and then gets a
 429 with `Retry-After`.
+
+### Merging
+
+```sh
+curl -X PUT -H 'PRIVATE-TOKEN: mock-anna' -H 'Content-Type: application/json' \
+  http://localhost:8929/api/v4/projects/107/merge_requests/1/merge -d '{"sha": "…", "squash": true}'
+```
+
+It moves `main` as the project's `merge_method` says, and answers with the merge request:
+
+| `merge_method` | |
+|---|---|
+| `merge` | A merge commit, also when the branch is behind |
+| `rebase_merge` | A merge commit, but never of a branch that's behind |
+| `ff` | No merge commit: `main` moves to the branch's newest commit |
+
+Squashing makes one commit of several first, unless `squash_option` is `never`. With `always` it's done
+whatever is sent. Without `should_remove_source_branch`, the project decides about the branch.
+
+After it, the other merge requests of a project with `rebase_merge` or `ff` are behind, and `need_rebase`.
+
+It's refused like this, and by the first that applies:
+
+| Status | `message` | |
+|---|---|---|
+| 401 | `401 Unauthorized` | The user may not merge. It's a 401 and not a 403, also with a good token. |
+| 405 | `405 Method Not Allowed` | The `detailed_merge_status` isn't `mergeable`, also when it's merged already |
+| 409 | `SHA does not match HEAD of source branch: …` | `sha` isn't the newest commit of the branch |
+
+So where the pipeline has to pass, a push first gives a 405 because the new one runs, and not a 409. A
+token that may only read gets a 403, `insufficient_scope`.
 
 ### Commenting on a line
 
@@ -235,7 +267,7 @@ curl http://localhost:8929/mock/failures -H 'Content-Type: application/json' \
 |---|---|
 | `error` | Answers with `status`, without carrying out the request. 502 to 504 are a page and not JSON, as from the server in front of GitLab. |
 | `no_answer` | Never answers, and doesn't carry out the request |
-| `delay` | Carries out the request, and answers `seconds` later. So a client that stops waiting has commented without knowing it. |
+| `delay` | Carries out the request, and answers `seconds` later. So a client that stops waiting has commented or merged without knowing it. |
 | `rate_limit` | Only `limit` requests (0 by default) in `seconds` (60 by default), and 429 for the others |
 
 By default a failure is for every request, until it's switched off. `method`, `path` (a part of it)

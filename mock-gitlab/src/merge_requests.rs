@@ -126,7 +126,7 @@ async fn merge_request(
     Ok(Json(body))
 }
 
-fn merge_request_json(
+pub fn merge_request_json(
     gitlab: &Gitlab,
     merge_request: &MergeRequest,
     user: Option<u64>,
@@ -183,11 +183,11 @@ fn merge_request_json(
         "has_conflicts": has_conflicts,
         "sha": refs.head,
         "merge_commit_sha": merged.and_then(|merged| merged.merge_commit.as_ref()),
-        "squash_commit_sha": null,
+        "squash_commit_sha": merged.and_then(|merged| merged.squash_commit.as_ref()),
         "squash": merge_request.squash(project),
         "squash_on_merge": merge_request.squash_on_merge(project),
         "discussion_locked": merge_request.locked.then_some(true),
-        "should_remove_source_branch": null,
+        "should_remove_source_branch": merge_request.remove_source_branch,
         "force_remove_source_branch": project.merging.remove_source_branch_after_merge,
         "reference": format!("!{iid}"),
         "references": {
