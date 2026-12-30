@@ -13,11 +13,11 @@ use axum::{
     Json, Router,
     extract::State,
     http::{
-        HeaderMap,
+        HeaderMap, StatusCode,
         header::{ORIGIN, SET_COOKIE},
     },
     response::{AppendHeaders, IntoResponse},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use pending::PendingLogin;
 use reqwest::Url;
@@ -36,6 +36,7 @@ pub fn router() -> Router<Oidc> {
     Router::new()
         .route("/options", get(options))
         .route("/account", get(account))
+        .route("/account/connection", delete(disconnect))
         .route("/oidc/login", post(start_login))
         .route("/oidc/connect", post(start_connecting))
         .route("/oidc/finish", post(finish))
@@ -82,6 +83,14 @@ async fn account(user: AuthUser, State(oidc): State<Oidc>) -> Result<Json<Accoun
         provider: ProviderView::of(&oidc),
         username: user.username,
     }))
+}
+
+async fn disconnect(
+    ShellUser(user): ShellUser,
+    State(oidc): State<Oidc>,
+) -> Result<StatusCode, ApiError> {
+    oidc.disconnect(user.id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn start_login(

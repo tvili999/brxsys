@@ -107,3 +107,17 @@ pub async fn insert(
     sqlx::query_with(sql, values).execute(db).await?;
     Ok(())
 }
+
+pub async fn delete(
+    db: impl SqliteExecutor<'_>,
+    issuer: &str,
+    user_id: i64,
+) -> Result<bool, sqlx::Error> {
+    let (sql, values) = Query::delete()
+        .from_table(ConnectedAccounts::Table)
+        .and_where(Expr::col(ConnectedAccounts::Issuer).eq(issuer))
+        .and_where(Expr::col(ConnectedAccounts::UserId).eq(user_id))
+        .build_sqlite();
+    let result = sqlx::query_with(sql, values).execute(db).await?;
+    Ok(result.rows_affected() > 0)
+}

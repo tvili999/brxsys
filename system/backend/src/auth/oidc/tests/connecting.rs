@@ -17,6 +17,7 @@ async fn the_account_shows_what_is_connected() {
 
     let connection = connection_of(&world, "admin").await;
     assert_eq!(connection["account_name"], "alice");
+    assert_eq!(connection["disconnect_lock"], Value::Null);
     assert!(connection["connected_at"].as_str().unwrap().ends_with('Z'));
     assert_eq!(connection_of(&world, "bob").await, Value::Null);
 
@@ -79,7 +80,39 @@ async fn connecting_is_finished_by_the_user_who_started_it() {
 }
 
 #[tokio::test]
-async fn only_a_person_in_the_shell_connects() {
+async fn a_disconnected_account_no_longer_logs_in_as_the_user() {
+    let world = World::new().await;
+    world.connect_admin().await;
+    let admin = world.token_of("admin").await;
+    let gone = world.call("DELETE", "/account/connection", &admin).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    assert_eq!(connection_of(&world, "admin").await, Value::Null);
+    assert_eq!(world.log_in("alice").await.failure(), "admin_not_connected");
+
+    let again = world.call("DELETE", "/account/connection", &admin).await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_user_without_a_password_stays_connected() {
+    let world = World::new().await;
+    world.connect_admin().await;
+    world.log_in("ben").await;
+    assert_eq!(
+        connection_of(&world, "ben").await["disconnect_lock"],
+        "no_password"
+    );
+    let ben = world.token_of("ben").await;
+    let refused = world.call("DELETE", "/account/connection", &ben).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+
+    users::upsert(&world.db, "ben", "hash").await.unwrap();
+    let gone = world.call("DELETE", "/account/connection", &ben).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn only_a_person_in_the_shell_connects_and_disconnects() {
     let world = World::new().await;
     let admin = world.user("admin").await;
     let started = world
@@ -98,6 +131,8 @@ async fn only_a_person_in_the_shell_connects() {
         assert_eq!(connect.status, StatusCode::FORBIDDEN);
         let finish = world.finish(&returned, Some(&token)).await;
         assert_eq!(finish.status, StatusCode::FORBIDDEN);
+        let disconnect = world.call("DELETE", "/account/connection", &token).await;
+        assert_eq!(disconnect.status, StatusCode::FORBIDDEN);
     }
     let nobody = world.call("POST", "/oidc/connect", "invalid").await;
     assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);

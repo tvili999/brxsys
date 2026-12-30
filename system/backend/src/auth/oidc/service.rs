@@ -34,10 +34,17 @@ impl AuthState for Oidc {
     }
 }
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisconnectLock {
+    NoPassword,
+}
+
 #[derive(Serialize)]
 pub struct Connection {
     account_name: String,
     connected_at: String,
+    disconnect_lock: Option<DisconnectLock>,
 }
 
 impl Oidc {
@@ -151,7 +158,28 @@ impl Oidc {
         Ok(account.map(|account| Connection {
             account_name: account.name,
             connected_at: utc(&account.connected_at),
+            disconnect_lock: disconnect_lock(user),
         }))
+    }
+
+    pub async fn disconnect(&self, user_id: i64) -> Result<(), ApiError> {
+        let issuer = &self.provider()?.settings.issuer;
+        let user = users::find_by_id(&self.db, user_id)
+            .await?
+            .ok_or(ApiError::Unauthorized)?;
+        if disconnect_lock(&user).is_some() {
+            return Err(ApiError::Conflict(
+                "you have no password, so you could no longer sign in".into(),
+            ));
+        }
+        if !connected_accounts::delete(&self.db, issuer, user_id).await? {
+            return Err(ApiError::NotFound);
+        }
+        tracing::info!(
+            user = user_id,
+            "disconnected the account at the identity provider"
+        );
+        Ok(())
     }
 }
 
@@ -162,4 +190,8 @@ fn account_of(user_id: i64, identity: &Identity) -> NewAccount<'_> {
         subject: &identity.subject,
         name: &identity.name,
     }
+}
+
+fn disconnect_lock(user: &User) -> Option<DisconnectLock> {
+    (!user.has_password).then_some(DisconnectLock::NoPassword)
 }
