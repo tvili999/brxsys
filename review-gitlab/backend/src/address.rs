@@ -101,6 +101,15 @@ pub fn merge_request(url: &str, server: &str) -> Option<MergeRequest> {
     })
 }
 
+pub fn project(url: &str, server: &str) -> Option<String> {
+    let url = Url::parse(url.trim()).ok()?;
+    let path = path_on(&url, server)?;
+    let path = path.split_once("/-/").map_or(path, |(project, _)| project);
+    let path = path.trim_end_matches('/');
+    let parts = path.split('/');
+    (parts.clone().count() >= 2 && parts.clone().all(is_name)).then(|| path.to_owned())
+}
+
 /// Whether it can be a group's or a project's name in an address, which have only these letters.
 fn is_name(part: &str) -> bool {
     let allowed = |letter: char| letter.is_ascii_alphanumeric() || "_-.".contains(letter);
@@ -189,6 +198,19 @@ mod tests {
         ] {
             assert_eq!(found(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn finds_a_project_by_its_address() {
+        let found = |path: &str| project(&format!("{SERVER}{path}"), SERVER);
+        for same in ["a/b", "a/b/", "a/b?x=1#y", "a/b/-/merge_requests/4"] {
+            assert_eq!(found(same).as_deref(), Some("a/b"), "{same}");
+        }
+        assert_eq!(found("a/b.c/d_e").as_deref(), Some("a/b.c/d_e"));
+        for wrong in ["", "a", "a//b", "a/b%2Fc", "a/-/b"] {
+            assert_eq!(found(wrong), None, "{wrong}");
+        }
+        assert_eq!(project("https://git.example.org/a/b", SERVER), None);
     }
 
     #[test]

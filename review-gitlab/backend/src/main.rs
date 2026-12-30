@@ -8,6 +8,7 @@ mod error;
 mod gitlab;
 mod keys;
 mod positions;
+mod projects;
 mod reviews;
 mod servers;
 mod spa;
@@ -64,6 +65,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .nest("/api", api)
         .merge(reviews::router())
         .merge(discussions::router())
+        .merge(projects::router())
         // The answers are one user's, so the browser doesn't keep them for the next one.
         .layer(SetResponseHeaderLayer::overriding(
             CACHE_CONTROL,

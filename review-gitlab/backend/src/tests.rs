@@ -3,6 +3,7 @@
 mod accounts;
 mod discussions;
 mod failures;
+mod projects;
 mod reviews;
 mod security;
 mod servers;

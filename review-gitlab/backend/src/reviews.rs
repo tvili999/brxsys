@@ -29,7 +29,7 @@ async fn provider(_user: User, State(state): State<AppState>) -> Result<Json<Pro
     Ok(Json(Provider {
         name: "GitLab".into(),
         addresses: servers.into_iter().map(|server| server.address).collect(),
-        projects: false,
+        projects: true,
         discussions: true,
     }))
 }
@@ -76,43 +76,58 @@ pub struct Opened<'a> {
     pub at: address::MergeRequest,
 }
 
-pub async fn open<'a>(
-    User(user): User,
-    state: &'a AppState,
-    url: &str,
-) -> Result<Opened<'a>, Refusal> {
-    let wrong = |error: String| Refusal::new(StatusCode::BAD_REQUEST, error);
+pub async fn open<'a>(user: User, state: &'a AppState, url: &str) -> Result<Opened<'a>, Refusal> {
+    let server = server_of(state, url).await?;
+    let at = address::merge_request(url, &server.address).ok_or_else(|| {
+        let name = address::short(&server.address);
+        let error = format!("This isn’t the address of a merge request at {name}.");
+        Refusal::new(StatusCode::BAD_REQUEST, error)
+    })?;
+    let session = connect(user, state, &server).await?;
+    Ok(Opened {
+        server,
+        session,
+        at,
+    })
+}
+
+pub async fn server_of(state: &AppState, url: &str) -> Result<Server, Refusal> {
     let mut servers = state.store.servers().await?;
     let address = address::server_of(url, servers.iter().map(|it| it.address.as_str()));
     let Some(at) = servers
         .iter()
         .position(|it| Some(it.address.as_str()) == address)
     else {
-        return Err(wrong(
-            "No GitLab server is set up for this address. Add it in the GitLab package’s settings."
-                .into(),
+        return Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "No GitLab server is set up for this address. Add it in the GitLab package’s settings.",
         ));
     };
-    let server = servers.swap_remove(at);
-    let name = address::short(&server.address);
-    let at = address::merge_request(url, &server.address).ok_or_else(|| {
-        wrong(format!(
-            "This isn’t the address of a merge request at {name}."
-        ))
-    })?;
+    Ok(servers.swap_remove(at))
+}
+
+pub async fn connect<'a>(
+    User(user): User,
+    state: &'a AppState,
+    server: &Server,
+) -> Result<Session<'a>, Refusal> {
     let Some(token) = state.store.token(server.id, user, &server.address).await? else {
+        let name = address::short(&server.address);
         let error = format!("Connect your account at {name} first.");
-        return Err(Refusal::connect(error, connect_page(&server, None)));
+        return Err(Refusal::connect(error, connect_page(server, None)));
     };
-    let session = state
+    state
         .gitlab
         .session(&server.address, Some(token))
-        .map_err(|failure| Refusal::new(failure.status(), failure.says(&server.address)))?;
-    Ok(Opened {
-        server,
-        session,
-        at,
-    })
+        .map_err(|failure| refusal(server, &failure))
+}
+
+pub fn refusal(server: &Server, failure: &Failure) -> Refusal {
+    let says = failure.says(&server.address);
+    match failure {
+        Failure::Token(refused) => Refusal::connect(says, connect_page(server, Some(*refused))),
+        _ => Refusal::new(failure.status(), says),
+    }
 }
 
 /// The page to connect an account, which says what's wrong with the token there was.
@@ -138,10 +153,6 @@ impl Opened<'_> {
     pub fn refusal(&self, failure: Failure) -> Refusal {
         let address = &self.server.address;
         match failure {
-            Failure::Token(refused) => Refusal::connect(
-                failure.says(address),
-                connect_page(&self.server, Some(refused)),
-            ),
             Failure::NotFound => Refusal::new(
                 StatusCode::NOT_FOUND,
                 format!(
@@ -152,7 +163,7 @@ impl Opened<'_> {
                 ),
             ),
             Failure::Unsure(failure) => self.refusal(*failure).unsure(),
-            _ => Refusal::new(failure.status(), failure.says(address)),
+            _ => refusal(&self.server, &failure),
         }
     }
 
