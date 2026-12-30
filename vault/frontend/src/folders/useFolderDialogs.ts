@@ -9,7 +9,7 @@ export type FolderDialog =
 
 type Options = {
   reload: () => Promise<void>
-  onDone: (row: string | null, openedFolder: FolderNode | null) => void
+  onDone: (row: string | null, openedFolder: FolderNode | null, isNew: boolean) => void
 }
 
 export function useFolderDialogs({ reload, onDone }: Options) {
@@ -18,16 +18,16 @@ export function useFolderDialogs({ reload, onDone }: Options) {
   const [error, setError] = useState<string | null>(null)
   const running = useRef(false)
 
-  const run = async (change: () => Promise<{ row: string | null; opens: FolderNode | null }>) => {
+  const run = async (change: () => Promise<{ row: string | null; opens: FolderNode | null; isNew?: boolean }>) => {
     if (running.current) return
     running.current = true
     setBusy(true)
     setError(null)
     try {
-      const { row, opens } = await change()
+      const { row, opens, isNew = false } = await change()
       await reload()
       setDialog(null)
-      onDone(row, opens)
+      onDone(row, opens, isNew)
     } catch (err) {
       setError(errorMessage(err))
       await reload()
@@ -55,7 +55,7 @@ export function useFolderDialogs({ reload, onDone }: Options) {
       run(async () => {
         const body = { name, parent_id: parent?.id ?? null }
         const created = await api<Folder>('folders', { method: 'POST', body })
-        return { row: folderRow(created.id), opens: parent }
+        return { row: folderRow(created.id), opens: parent, isNew: true }
       }),
     rename: (folder: FolderNode, name: string) =>
       run(async () => {

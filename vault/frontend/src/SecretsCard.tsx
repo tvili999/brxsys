@@ -1,15 +1,17 @@
 import { Banner, Button, Card, CardHeader, EmptyState } from '@brxsys/ui-kit'
-import { FolderPlus, KeyRound, Plus } from '@brxsys/ui-kit/icons'
+import { FolderPlus, KeyRound, Plus, SearchX } from '@brxsys/ui-kit/icons'
 import { FolderDialogs } from './folders/FolderDialogs'
 import { FolderMenu } from './folders/FolderMenu'
+import { SearchBox } from './folders/SearchBox'
 import { SecretTree } from './folders/SecretTree'
 import { useSecretsCard } from './useSecretsCard'
 import type { Vault } from './useVault'
 
 export function SecretsCard({ vault }: { vault: Vault }) {
-  const { entries, tree, error } = vault
-  const { treeRef, dialogs, toggle, pick } = useSecretsCard(vault)
+  const { entries, tree, search, error } = vault
+  const { treeRef, dialogs, isOpen, toggle, pick, focusFirstRow } = useSecretsCard(vault)
   const isEmpty = entries?.length === 0 && tree.folders.length === 0
+  const nothingFound = search.isActive && search.results.entries.length + search.results.folders.length === 0
   return (
     <Card className="secrets-card">
       <CardHeader
@@ -43,11 +45,13 @@ export function SecretsCard({ vault }: { vault: Vault }) {
         </div>
       )}
       {isEmpty && <EmptyState icon={<KeyRound />} title="No secrets yet" />}
-      {entries && !isEmpty && (
+      {entries && !isEmpty && <SearchBox search={search} onLeaveDown={focusFirstRow} />}
+      {entries && nothingFound && <EmptyState role="status" icon={<SearchX />} title="No secret matches the search" />}
+      {entries && !isEmpty && !nothingFound && (
         <SecretTree
           ref={treeRef}
-          tree={tree}
-          isOpen={vault.openFolders.isOpen}
+          tree={search.results}
+          isOpen={isOpen}
           onToggle={toggle}
           onOpenSecret={(entry) => vault.showEntry(entry.id)}
           folderMenu={(folder) => <FolderMenu name={folder.name} onPick={(action) => pick(action, folder)} />}
