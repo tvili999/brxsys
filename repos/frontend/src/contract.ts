@@ -5,7 +5,7 @@ import { packageUrl } from '@brxsys/client'
 export const PROVIDER_LABEL = 'brxsys.review-provider=1'
 
 /** Without `discussions` it only has the changes. */
-export type Provider = { name: string; addresses: string[]; projects: boolean; reviews: boolean; discussions: boolean; commits: boolean; merging: boolean }
+export type Provider = { name: string; addresses: string[]; projects: boolean; reviews: boolean; graph: boolean; discussions: boolean; commits: boolean; merging: boolean }
 
 export type ReviewState = 'open' | 'draft' | 'merged' | 'closed'
 
@@ -80,6 +80,7 @@ export function readProvider(data: unknown): Provider {
     addresses: from.addresses.filter((address) => typeof address === 'string'),
     projects: from.projects === true,
     reviews: from.reviews === true,
+    graph: from.graph === true,
     discussions: from.discussions === true,
     commits: from.commits === true,
     merging: from.merging === true,

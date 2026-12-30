@@ -75,6 +75,7 @@ export function ProblemNotice({ problem, address, fix, onRetry }: { problem: Pro
     case 'unreachable':
       return <Notice title="The provider can’t be reached" what={`${problem.said} Try again in a moment.`} onRetry={onRetry} />
     case 'refused':
+    case 'outdated':
       return <Notice title="The merge request didn’t open" what={problem.said} onRetry={onRetry} />
   }
 }

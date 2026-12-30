@@ -4,7 +4,7 @@ import { OpenProject } from './openProject'
 
 const address = 'https://git.example.com/example/shop'
 const settle = () => new Promise((done) => setTimeout(done, 5))
-const known: Known = { pkg: 'git', name: 'Git', addresses: ['https://git.example.com/'], projects: true, reviews: true, discussions: false, commits: false, merging: false }
+const known: Known = { pkg: 'git', name: 'Git', addresses: ['https://git.example.com/'], projects: true, reviews: true, graph: false, discussions: false, commits: false, merging: false }
 
 function world(provider: Partial<Known> = {}, guessed: Known | null = null) {
   const world = { packages: ['git'] as string[] | null, asked: [] as string[], projectStatus: 200 }
@@ -67,6 +67,24 @@ describe('an open project', () => {
     expect(project.snapshot()).toMatchObject({ list: null, project: { name: 'shop' } })
   })
 
+  it('has a graph where the provider can give one, and asks only for the view that’s shown', async () => {
+    const { world: git, project } = world({ graph: true })
+    project.open()
+    await settle()
+    expect(project.snapshot().graph).not.toBeNull()
+    git.asked = []
+    await project.lookAgain('reviews')
+    expect(git.asked).toEqual(['project', 'reviews'])
+    git.asked = []
+    await project.lookAgain('graph')
+    expect(git.asked).not.toContain('list')
+    expect(git.asked.slice(0, 1)).toEqual(['project'])
+    const without = world()
+    without.project.open()
+    await settle()
+    expect(without.project.snapshot().graph).toBeNull()
+  })
+
   it('says when there’s no provider, and looks again', async () => {
     const { world: git, project } = world()
     git.packages = []
@@ -74,7 +92,7 @@ describe('an open project', () => {
     await settle()
     expect(project.snapshot().problem).toEqual({ kind: 'no-provider', host: 'git.example.com', silent: [] })
     git.packages = ['git']
-    await project.lookAgain()
+    await project.lookAgain('reviews')
     expect(project.snapshot()).toMatchObject({ problem: null, project: { name: 'shop' } })
     git.packages = null
     const other = world()

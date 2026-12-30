@@ -39,8 +39,7 @@ impl Refusal {
         self
     }
 
-    pub fn outdated() -> Self {
-        let error = "There’s a newer version of this merge request, so nothing was done.";
+    pub fn outdated(error: &str) -> Self {
         let mut refusal = Self::new(StatusCode::CONFLICT, error);
         refusal.1.outdated = true;
         refusal

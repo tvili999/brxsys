@@ -5,7 +5,7 @@ import { EVERY_OPEN_ONE, readReviewPage } from './reviews'
 
 const PROJECT = 'https://git.example.com/example/shop'
 const PER_PAGE = 2
-const provider: Known = { pkg: 'git', name: 'Git', addresses: [], projects: true, reviews: true, discussions: false, commits: false, merging: false }
+const provider: Known = { pkg: 'git', name: 'Git', addresses: [], projects: true, reviews: true, graph: false, discussions: false, commits: false, merging: false }
 const listed = (number: number) => ({
   title: `Change ${number}`,
   number: `!${number}`,

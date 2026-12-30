@@ -8,6 +8,7 @@ use tower::ServiceExt;
 
 use crate::samples;
 
+mod graph;
 mod merging;
 mod projects;
 mod reviews;

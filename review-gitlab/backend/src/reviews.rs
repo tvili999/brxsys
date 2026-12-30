@@ -31,6 +31,7 @@ async fn provider(_user: User, State(state): State<AppState>) -> Result<Json<Pro
         addresses: servers.into_iter().map(|server| server.address).collect(),
         projects: true,
         reviews: true,
+        graph: true,
         discussions: true,
         commits: true,
         merging: true,

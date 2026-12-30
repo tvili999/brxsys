@@ -17,6 +17,10 @@ It has a few projects too: one with the merge requests above, one without a grou
 that's easy to show wrong, one that answers slowly, and one that was renamed. An address that isn't one of
 theirs is a project that isn't there. The merge requests are listed five at a time, to see how more are loaded.
 
+The project with the merge requests has a graph, 15 commits at a time: a branch that starts from another one, branches that
+are merged into one another, a merge of three, a second root, tags, and a commit that's on no branch and must not be
+drawn. The other projects have an empty repository.
+
 `docker-compose.yml` tunnels it into a running system as `dev_review-test`. `scripts/build-brx.sh
 review-test` builds the package.
 

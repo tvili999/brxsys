@@ -29,7 +29,7 @@ export function CommitCard({ commit, base }: { commit: Commit; base: string }) {
   )
 }
 
-function WrittenAt({ at }: { at: string }) {
+export function WrittenAt({ at }: { at: string }) {
   const text = writtenAt(at)
   if (!text) return null
   return (
@@ -39,7 +39,7 @@ function WrittenAt({ at }: { at: string }) {
   )
 }
 
-function CutWhenLong({ children }: { children: ReactNode }) {
+export function CutWhenLong({ children }: { children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   const [isLong, setLong] = useState(false)
   const [isWhole, setWhole] = useState(false)

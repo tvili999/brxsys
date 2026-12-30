@@ -11,10 +11,10 @@ pub struct SampleCommit {
     pub files: Vec<File>,
 }
 
-const ANNA: &str = "Anna Example";
-const BEN: &str = "Ben Example";
+pub const ANNA: &str = "Anna Example";
+pub const BEN: &str = "Ben Example";
 
-fn commit(author: &'static str, message: &str, files: Vec<File>) -> SampleCommit {
+pub fn commit(author: &'static str, message: &str, files: Vec<File>) -> SampleCommit {
     SampleCommit {
         author,
         message: message.into(),
@@ -89,7 +89,7 @@ pub fn files_of_many() -> Vec<File> {
     many().into_iter().flat_map(|commit| commit.files).collect()
 }
 
-const WRAPPED_WITH_TRAILERS: &str = "\
+pub const WRAPPED_WITH_TRAILERS: &str = "\
 Stop a run from the API
 
 Whoever opened the board can stop what a card's stage started. The lines
@@ -100,7 +100,7 @@ Reviewed-by: Anna Example <anna@example.com>
 Co-authored-by: Cara Example <cara@example.com>
 ";
 
-const MARKDOWN: &str = "\
+pub const MARKDOWN: &str = "\
 Start a stage's pipeline when a card enters it
 
 **Scope:**

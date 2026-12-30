@@ -2,6 +2,7 @@ import { Button, Card, Container, PageHeader } from '@brxsys/ui-kit'
 import { ArrowLeft } from '@brxsys/ui-kit/icons'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { AddressForm } from './AddressForm'
+import { CommitPage } from './CommitPage'
 import { favoritesOf } from './favorites'
 import { Home } from './home'
 import { browserStorage } from './kept'
@@ -44,11 +45,12 @@ export function OpenPage() {
 
   const review = place.kind === 'review' ? place.address : null
   useLayoutEffect(() => {
-    if (place.kind !== 'project') window.scrollTo(0, 0)
+    if (place.kind !== 'project' && place.kind !== 'graph') window.scrollTo(0, 0)
   }, [place.kind, review])
 
   if (place.kind === 'projects') return <ProjectsPage home={home} onOpen={openAddress} />
-  if (place.kind === 'project') return <ProjectPage key={place.project} open={project!} home={home} tasks={tasks} filter={place.filter} onPlace={replacePlace} />
+  if (place.kind === 'project' || place.kind === 'graph') return <ProjectPage key={place.project} open={project!} home={home} tasks={tasks} place={place} onPlace={replacePlace} />
+  if (place.kind === 'commit') return <CommitPage key={place.commit} open={project!} place={place} />
 
   const showCommit = (commit: string | null) => {
     const picked: Place = { ...place, commit }

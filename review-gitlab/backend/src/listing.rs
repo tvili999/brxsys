@@ -81,6 +81,7 @@ impl OpenedProject<'_> {
     }
 
     fn listed(&self, found: Found) -> Result<ListedReview, Failure> {
+        let from_fork = found.is_from_fork();
         let at = address::MergeRequest {
             project: self.path.clone(),
             iid: found.merge_request.iid,
@@ -105,6 +106,7 @@ impl OpenedProject<'_> {
             url,
             updated_at: found.updated_at,
             comments: found.user_notes_count,
+            from_fork,
         })
     }
 }
@@ -115,4 +117,36 @@ struct Found {
     merge_request: MergeRequest,
     updated_at: String,
     user_notes_count: Option<u32>,
+    source_project_id: Option<u64>,
+    target_project_id: Option<u64>,
+}
+
+impl Found {
+    fn is_from_fork(&self) -> bool {
+        self.source_project_id != self.target_project_id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn is_from_fork(source: Option<u64>) -> bool {
+        let found: Found = serde_json::from_value(json!({
+            "iid": 1, "title": "", "state": "opened", "source_branch": "main",
+            "target_branch": "main", "web_url": "", "updated_at": "",
+            "source_project_id": source, "target_project_id": 7,
+        }))
+        .unwrap();
+        found.is_from_fork()
+    }
+
+    #[test]
+    fn a_branch_of_another_project_isnt_taken_for_the_projects_own() {
+        assert!(!is_from_fork(Some(7)));
+        assert!(is_from_fork(Some(8)));
+        assert!(is_from_fork(None));
+    }
 }
