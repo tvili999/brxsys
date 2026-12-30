@@ -481,6 +481,7 @@ mod tests {
             let store = Arc::new(Store::open(dir.path()).await.unwrap());
             let state = AppState {
                 store: Ok(store.clone()),
+                own_package: None,
             };
             Self {
                 app: app(state, None),

@@ -320,6 +320,7 @@ mod tests {
             .unwrap();
         let app = Router::new().nest("/api", router()).with_state(AppState {
             store: Ok(Arc::new(store)),
+            own_package: None,
         });
 
         let user = [("x-brxsys-user", "1"), ("x-brxsys-source-pkg", "vault")];

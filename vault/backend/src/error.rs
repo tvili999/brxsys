@@ -18,6 +18,7 @@ pub enum ApiError {
     MadeForUser,
     /// The call carries neither a user nor a package: it has no key, or one the system doesn't know.
     NoCaller,
+    OnlyOnOwnPage,
     NotFound,
     /// Not found, saying what.
     Missing(String),
@@ -97,6 +98,10 @@ impl IntoResponse for ApiError {
             Self::NoCaller => (
                 StatusCode::UNAUTHORIZED,
                 "call with a key: Authorization: Bearer <key>".into(),
+            ),
+            Self::OnlyOnOwnPage => (
+                StatusCode::FORBIDDEN,
+                "only the vault's own page can do this, for its user".into(),
             ),
             Self::NotFound => (StatusCode::NOT_FOUND, "not found".into()),
             Self::Missing(message) => (StatusCode::NOT_FOUND, message),

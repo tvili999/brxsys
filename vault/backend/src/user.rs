@@ -5,10 +5,12 @@
 
 use axum::{extract::FromRequestParts, http::request::Parts};
 
-use crate::error::ApiError;
+use crate::{AppState, error::ApiError};
 
 /// Set by the system on a package's call made for a user.
 const MADE_FOR_USER: &str = "x-brxsys-for-user";
+
+const SOURCE_PACKAGE: &str = "x-brxsys-source-pkg";
 
 /// The agent package, which says who its conversations are with. One in development calls with a
 /// user's token, so as that user.
@@ -32,6 +34,26 @@ impl<S: Send + Sync> FromRequestParts<S> for User {
             .and_then(|id| id.parse().ok())
             .map(Self)
             .ok_or(ApiError::Unauthorized)
+    }
+}
+
+pub struct UserOnOwnPage(pub User);
+
+impl FromRequestParts<AppState> for UserOnOwnPage {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let calling_package = parts
+            .headers
+            .get(SOURCE_PACKAGE)
+            .and_then(|value| value.to_str().ok());
+        if calling_package.is_none() || calling_package != state.own_package.as_deref() {
+            return Err(ApiError::OnlyOnOwnPage);
+        }
+        User::from_request_parts(parts, state)
+            .await
+            .map(Self)
+            .map_err(|_| ApiError::OnlyOnOwnPage)
     }
 }
 
@@ -76,7 +98,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Caller {
         }
         parts
             .headers
-            .get("x-brxsys-source-pkg")
+            .get(SOURCE_PACKAGE)
             .and_then(|value| value.to_str().ok())
             .map(|name| Self::Package {
                 name: name.to_owned(),

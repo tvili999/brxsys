@@ -197,6 +197,7 @@ mod tests {
             let store = Arc::new(Store::open(dir.path()).await.unwrap());
             let state = AppState {
                 store: Ok(store.clone()),
+                own_package: Some("vault".into()),
             };
             Self {
                 app: app(state, None),
@@ -423,8 +424,15 @@ mod tests {
             let ids = entry.body.fields.iter().map(|field| &field.id);
             ids.map(|field| format!("/api/entries/{}/fields/{field}", entry.id))
         });
-        for path in fields {
-            let request = Request::get(path).header("x-brxsys-user", "1");
+        let otp = api.store.find(None, "otp").await.unwrap();
+        let setup_key = format!(
+            "/api/entries/{}/fields/{}/setup-key",
+            otp.id, otp.body.fields[0].id
+        );
+        for path in fields.chain([setup_key]) {
+            let request = Request::get(path)
+                .header("x-brxsys-user", "1")
+                .header("x-brxsys-source-pkg", "vault");
             let request = request.body(Body::empty()).unwrap();
             let response = api.app.clone().oneshot(request).await.unwrap();
             assert_eq!(response.status(), 200);

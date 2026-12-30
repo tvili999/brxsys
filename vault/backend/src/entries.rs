@@ -24,7 +24,8 @@ use crate::{
     patch::Patch,
     setup_key_input,
     store::{Draft, DraftField, Entry, Field, FileInfo, Kind, NewFile, Store},
-    user::User,
+    totp::SetupKey,
+    user::{User, UserOnOwnPage},
 };
 
 pub const MAX_NAME: usize = 64;
@@ -48,6 +49,7 @@ pub fn router() -> Router<AppState> {
         .route("/entries/move", post(move_to_folder))
         .route("/entries/{id}", axum::routing::put(update).delete(delete))
         .route("/entries/{id}/fields/{field}", get(field))
+        .route("/entries/{id}/fields/{field}/setup-key", get(setup_key))
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 
@@ -228,6 +230,42 @@ async fn field(
         return Ok(download(file, content));
     }
     Ok(Json(json!({ "value": field.value.unwrap_or_default() })).into_response())
+}
+
+#[derive(Serialize)]
+pub struct SetupKeyView {
+    setup_key: SetupKey,
+}
+
+impl SetupKeyView {
+    pub fn of(field: &Field) -> Result<Self, ApiError> {
+        match &field.totp {
+            Some(totp) => Ok(Self {
+                setup_key: totp.key.clone(),
+            }),
+            None => Err(ApiError::Missing(format!(
+                "{} has no setup key",
+                field.name
+            ))),
+        }
+    }
+}
+
+async fn setup_key(
+    State(state): State<AppState>,
+    UserOnOwnPage(user): UserOnOwnPage,
+    Path((id, field_id)): Path<(String, String)>,
+) -> Result<Json<SetupKeyView>, ApiError> {
+    let entry = store(&state)?.get(user, &id).await?;
+    let field = entry.body.into_readable_field(&field_id)?;
+    let view = SetupKeyView::of(&field)?;
+    tracing::info!(
+        user = user.0,
+        entry = entry.name,
+        field = field.name,
+        "read a setup key"
+    );
+    Ok(Json(view))
 }
 
 /// A file field's contents, as it was uploaded.

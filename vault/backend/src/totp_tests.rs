@@ -13,6 +13,20 @@ const USER: Caller = &[("x-brxsys-user", "1"), ("x-brxsys-source-pkg", "vault")]
 const OTHER_USER: Caller = &[("x-brxsys-user", "2"), ("x-brxsys-source-pkg", "vault")];
 const PACKAGE: Caller = &[("x-brxsys-source-pkg", "environment-incus")];
 
+const TOKEN_OF_USER: Caller = &[("x-brxsys-user", "1")];
+const OTHER_PACKAGES_PAGE: Caller = &[("x-brxsys-user", "1"), ("x-brxsys-source-pkg", "agent")];
+const OWN_BACKEND: Caller = &[("x-brxsys-source-pkg", "vault")];
+const MADE_FOR_USER: Caller = &[
+    ("x-brxsys-user", "1"),
+    ("x-brxsys-source-pkg", "environment-incus"),
+    ("x-brxsys-for-user", "1"),
+];
+const MADE_FOR_USER_BY_OWN_BACKEND: Caller = &[
+    ("x-brxsys-user", "1"),
+    ("x-brxsys-source-pkg", "vault"),
+    ("x-brxsys-for-user", "1"),
+];
+
 const KEY: &str = "JBSWY3DPEHPK3PXP";
 const OTHER_KEY: &str = "GEZDGNBVGY3TQOJQ";
 
@@ -88,14 +102,17 @@ struct Saved {
     path: String,
     field_id: String,
     field: String,
+    setup_key: String,
 }
 
 impl Saved {
     fn of(collection: &str, entry: &Value) -> Self {
         let path = format!("/api/{collection}/{}", entry["id"].as_str().unwrap());
         let field_id = entry["fields"][0]["id"].as_str().unwrap().to_owned();
+        let field = format!("{path}/fields/{field_id}");
         Self {
-            field: format!("{path}/fields/{field_id}"),
+            setup_key: format!("{field}/setup-key"),
+            field,
             path,
             field_id,
         }
@@ -356,4 +373,48 @@ async fn packages_and_the_chat_do_not_support_codes_yet() {
             .await;
         assert_eq!(shown["fields"][0]["kind"], "unknown");
     }
+}
+
+#[tokio::test]
+async fn only_the_vaults_own_page_gets_the_setup_key() {
+    let api = Api::new().await;
+    let entry = api
+        .new_entry("github", true, otp("jbsw y3dp-ehpk 3pxp"))
+        .await;
+    let (temporary, _) = api.new_temporary(otp(KEY)).await;
+    for saved in [entry, temporary] {
+        let read = api.get(&saved.setup_key).await;
+        assert_eq!(read, (200, json!({ "setup_key": KEY })));
+        for caller in [
+            TOKEN_OF_USER,
+            PACKAGE,
+            OTHER_PACKAGES_PAGE,
+            OWN_BACKEND,
+            MADE_FOR_USER,
+            MADE_FOR_USER_BY_OWN_BACKEND,
+            &[],
+        ] {
+            let (status, refused) = api
+                .api
+                .call(caller, "GET", &saved.setup_key, Value::Null)
+                .await;
+            assert_eq!(status, 403, "{caller:?}");
+            assert!(!refused.to_string().contains(KEY));
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_setup_key_of_what_has_none_or_is_someone_elses_is_not_there() {
+    let api = Api::new().await;
+    let mine = api.new_entry("mine", false, otp(KEY)).await;
+    let read = api
+        .api
+        .call(OTHER_USER, "GET", &mine.setup_key, Value::Null)
+        .await;
+    assert_eq!(read, (404, json!({ "error": "not found" })));
+    let password = json!([{ "name": "password", "kind": "secret", "value": "hunter2" }]);
+    let password = api.new_entry("login", true, password).await;
+    let read = api.get(&password.setup_key).await;
+    assert_eq!(read, (404, json!({ "error": "password has no setup key" })));
 }
