@@ -9,7 +9,7 @@
   container-type: inline-size;
 }
 
-.tree-button,
+.tree-row,
 .tree-empty {
   --step: 20px;
   --deepest-indent: 24cqi;
@@ -19,6 +19,7 @@
 }
 
 .tree-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -27,6 +28,18 @@
 
 .tree-row:hover {
   background: var(--bx-surface-2);
+}
+
+.tree-row--selected,
+.tree-row--selected:hover {
+  background: var(--bx-accent-soft);
+}
+
+.tree-row > .tree-check {
+  position: absolute;
+  top: 10px;
+  left: calc(4px + var(--indent));
+  cursor: pointer;
 }
 
 .tree-button {
@@ -127,7 +140,7 @@
 }
 
 @media (width < 640px) {
-  .tree-button,
+  .tree-row,
   .tree-empty {
     --shortest-name: 80px;
     --count-and-menu: 97px;
@@ -157,13 +170,13 @@
 }
 
 @container (width < 280px) {
-  .tree-button,
+  .tree-row,
   .tree-empty {
     --icons: 24px;
   }
 
   .tree-folder .tree-chevron ~ .lucide,
-  .tree-secret .tree-chevron {
+  .tree-secret .tree-chevron ~ .lucide {
     display: none;
   }
 }

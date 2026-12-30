@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { api, errorMessage, type Folder } from '../api'
+import { createFolder, moveFolder } from './requests'
 import { folderRow } from './rows'
 import type { FolderNode } from './tree'
 
@@ -37,9 +38,6 @@ export function useFolderDialogs({ reload, onDone }: Options) {
     }
   }
 
-  const patch = (folder: FolderNode, body: { name: string } | { parent_id: number | null }) =>
-    api<Folder>(`folders/${folder.id}`, { method: 'PATCH', body })
-
   return {
     dialog,
     busy,
@@ -53,18 +51,17 @@ export function useFolderDialogs({ reload, onDone }: Options) {
     },
     create: (name: string, parent: FolderNode | null) =>
       run(async () => {
-        const body = { name, parent_id: parent?.id ?? null }
-        const created = await api<Folder>('folders', { method: 'POST', body })
+        const created = await createFolder(name, parent)
         return { row: folderRow(created.id), opens: parent, isNew: true }
       }),
     rename: (folder: FolderNode, name: string) =>
       run(async () => {
-        await patch(folder, { name })
+        await api<Folder>(`folders/${folder.id}`, { method: 'PATCH', body: { name } })
         return { row: folderRow(folder.id), opens: null }
       }),
     move: (folder: FolderNode, parent: FolderNode | null) =>
       run(async () => {
-        await patch(folder, { parent_id: parent?.id ?? null })
+        await moveFolder(folder, parent)
         return { row: folderRow(folder.id), opens: parent }
       }),
     remove: (folder: FolderNode) =>

@@ -4,6 +4,7 @@ import { useOpenFolders } from './folders/openFolders'
 import { secretRow } from './folders/rows'
 import { buildTree } from './folders/tree'
 import { useSearch } from './folders/useSearch'
+import { useSelection } from './folders/useSelection'
 
 const REFRESH_EVERY = 30_000
 
@@ -58,6 +59,7 @@ export function useVault() {
 
   const tree = useMemo(() => buildTree(folders, entries ?? []), [folders, entries])
   const search = useSearch(folders, entries, tree)
+  const selection = useSelection(entries)
 
   const show = (next: View, row: string | null = null) => {
     if (view.kind === 'list') setPlace({ scroll: window.scrollY, row })
@@ -70,6 +72,7 @@ export function useVault() {
     tree,
     openFolders,
     search,
+    selection,
     temporary: temporary.filter((entry) => new Date(entry.expires_at).getTime() > now),
     now,
     error,

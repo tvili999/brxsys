@@ -61,7 +61,7 @@
 }
 
 .folder-choice {
-  padding-left: calc(10px + min(calc(var(--depth) * 18px), 40cqi));
+  padding-left: calc(10px + min(calc(var(--depth, 0) * 18px), 40cqi));
 }
 
 .folder-choice:disabled {

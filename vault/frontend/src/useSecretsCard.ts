@@ -1,15 +1,25 @@
+import { useToast } from '@brxsys/ui-kit'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { Entry } from './api'
 import type { FolderAction } from './folders/FolderMenu'
-import { focusRow } from './folders/rows'
+import { countOf, movedTo, type Place } from './folders/moving'
+import { focusRow, folderRow, secretRow } from './folders/rows'
 import type { FolderNode } from './folders/tree'
 import { useFolderDialogs } from './folders/useFolderDialogs'
+import { useMoveSecrets } from './folders/useMoveSecrets'
 import type { Vault } from './useVault'
 
+const rowsOf = (secrets: Entry[]) => secrets.map(({ id }) => secretRow(id))
+
+const rowsAround = ({ id, around }: Place) =>
+  id === null ? [] : [id, ...around.map((folder) => folder.id)].map(folderRow)
+
 export function useSecretsCard(vault: Vault) {
-  const { tree, openFolders, search, place } = vault
+  const { tree, openFolders, search, selection, place } = vault
+  const toast = useToast()
   const treeRef = useRef<HTMLUListElement>(null)
   const placeAtStart = useRef(place)
-  const [changed, setChanged] = useState<{ row: string | null } | null>(null)
+  const [changed, setChanged] = useState<{ rows: (string | null)[] } | null>(null)
 
   useLayoutEffect(() => {
     if (!placeAtStart.current) return
@@ -18,7 +28,7 @@ export function useSecretsCard(vault: Vault) {
   }, [])
 
   useEffect(() => {
-    if (changed && treeRef.current) focusRow(treeRef.current, changed.row)
+    if (changed && treeRef.current) focusRow(treeRef.current, ...changed.rows)
   }, [changed])
 
   const dialogs = useFolderDialogs({
@@ -26,7 +36,17 @@ export function useSecretsCard(vault: Vault) {
     onDone: (row, opened, isNew) => {
       if (isNew) search.clear()
       openFolders.reveal(opened, tree)
-      setChanged({ row })
+      setChanged({ rows: [row] })
+    },
+  })
+
+  const move = useMoveSecrets({
+    secrets: selection.selected,
+    reload: vault.load,
+    onMoved: (moved, place) => {
+      toast({ message: movedTo(countOf(moved), place) })
+      selection.clear()
+      setChanged({ rows: [...rowsAround(place), ...rowsOf(moved)] })
     },
   })
 
@@ -40,7 +60,12 @@ export function useSecretsCard(vault: Vault) {
   return {
     treeRef,
     dialogs,
+    move,
     pick,
+    clearSelection: () => {
+      selection.clear()
+      setChanged({ rows: rowsOf(selection.selected) })
+    },
     isOpen: search.isActive ? search.isOpen : openFolders.isOpen,
     toggle: (folder: FolderNode) => (search.isActive ? search.toggle(folder) : openFolders.toggle(folder, tree)),
     focusFirstRow: () => {

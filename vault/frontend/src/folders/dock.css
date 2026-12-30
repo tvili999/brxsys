@@ -1,0 +1,38 @@
+:root:has(.tree-dock) {
+  scroll-padding-bottom: 80px;
+}
+
+:root:has(.tree-dock) .bx-toaster {
+  bottom: 80px;
+}
+
+.tree-dock {
+  position: sticky;
+  bottom: 8px;
+  z-index: 2;
+  min-height: 56px;
+  border-radius: 14px;
+  background: var(--bx-surface);
+  box-shadow: var(--bx-shadow-overlay);
+}
+
+.selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--bx-line);
+}
+
+.selection-count {
+  flex: 1;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+@media (width < 640px), (pointer: coarse) {
+  .selection-bar > .bx-button {
+    height: 40px;
+  }
+}
