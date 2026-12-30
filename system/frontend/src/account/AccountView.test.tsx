@@ -1,7 +1,14 @@
 import '../testing/browserGlobals'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { returnAddress, type Account, type DisconnectLock } from './account'
+import { ApiError } from '../api'
+import {
+  accountErrorText,
+  accountFrom,
+  returnAddress,
+  type Account,
+  type DisconnectLock,
+} from './account'
 import { AccountView } from './AccountView'
 import type { AccountConnectionViewModel } from './useAccountConnection'
 
@@ -34,11 +41,11 @@ function connected(disconnectLock: DisconnectLock | null): Account {
   }
 }
 
-function shown(account: Account) {
+function shown(account: Account, connection: Partial<AccountConnectionViewModel> = {}) {
   const html = renderToStaticMarkup(
     <AccountView
       account={account}
-      connection={idle}
+      connection={{ ...idle, ...connection }}
       returnAddress={returnAddress('https://brx.example.com')}
     />,
   )
@@ -80,5 +87,41 @@ describe('AccountView', () => {
     const { page, disconnect } = shown(connected('password_login_off'))
     expect(disconnect).toEqual({ disabled: true })
     expect(page).toContain('while password login is off')
+  })
+
+  it('shows why connecting failed, also next to a connected account', () => {
+    for (const account of [notConnected, connected(null)]) {
+      const { page } = shown(account, { connectFailure: 'belongs_to_another_user' })
+      expect(page).toContain('This account belongs to another user')
+    }
+  })
+})
+
+describe('accountErrorText', () => {
+  it('says what the system refused', () => {
+    expect(accountErrorText(new ApiError(409, 'you have no password'))).toBe('you have no password')
+  })
+
+  it("says that the system doesn't answer, instead of the browser's error", () => {
+    for (const err of [new TypeError('Failed to fetch'), new ApiError(502, 'HTTP 502')]) {
+      expect(accountErrorText(err)).toBe("This system doesn't answer. Try again in a moment.")
+    }
+  })
+})
+
+describe('accountFrom', () => {
+  it('reads the answer of the system', () => {
+    const connection = {
+      account_name: 'anna.smith',
+      connected_at: '2026-11-12T09:30:00Z',
+      disconnect_lock: 'no_password' as const,
+    }
+    const provider = { name: 'Authentik' }
+    expect(accountFrom({ username: 'anna', provider, connection }).connection).toEqual({
+      accountName: 'anna.smith',
+      connectedAt: '2026-11-12T09:30:00Z',
+      disconnectLock: 'no_password',
+    })
+    expect(accountFrom({ username: 'anna', provider, connection: null })).toEqual(notConnected)
   })
 })

@@ -1,4 +1,7 @@
+import { ApiError } from '../api'
 import type { IdentityProvider } from '../login/loginOptions'
+import { SYSTEM_UNREACHABLE } from '../login/providerFailure'
+import { CALLBACK_PATH } from '../login/providerReturn'
 
 export type DisconnectLock = 'no_password' | 'password_login_off'
 
@@ -23,6 +26,34 @@ export function disconnectLockText(lock: DisconnectLock, providerName: string): 
   }
 }
 
+export function accountErrorText(err: unknown): string {
+  if (err instanceof ApiError && err.status < 500) return err.message
+  const { title, nextStep } = SYSTEM_UNREACHABLE
+  return `${title}. ${nextStep}`
+}
+
 export function returnAddress(origin: string): string {
-  return `${origin}/login/callback`
+  return `${origin}${CALLBACK_PATH}`
+}
+
+export type AccountAnswer = {
+  username: string
+  provider: IdentityProvider | null
+  connection: {
+    account_name: string
+    connected_at: string
+    disconnect_lock: DisconnectLock | null
+  } | null
+}
+
+export function accountFrom({ username, provider, connection }: AccountAnswer): Account {
+  return {
+    username,
+    provider,
+    connection: connection && {
+      accountName: connection.account_name,
+      connectedAt: connection.connected_at,
+      disconnectLock: connection.disconnect_lock,
+    },
+  }
 }

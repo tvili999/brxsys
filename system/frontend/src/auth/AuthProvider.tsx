@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ApiError, apiFetch, type ApiOptions } from '../api'
-import { AuthContext, type AuthContextValue, type User } from './AuthContext'
+import { AuthContext, type AuthContextValue, type Session, type User } from './AuthContext'
 
 const TOKEN_KEY = 'brxsys.token'
 const RETRY_MS = 2000
@@ -23,8 +23,6 @@ function writeToken(token: string | null) {
   }
 }
 
-type LoginResponse = { token: string; user: User }
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setTokenState] = useState(readToken)
   // null while a stored token hasn't been validated yet.
@@ -35,6 +33,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setTokenState(token)
     setUser(user)
   }, [])
+
+  const startSession = useCallback(
+    ({ token, user }: Session) => setSession(token, user),
+    [setSession],
+  )
 
   const logout = useCallback(() => setSession(null, null), [setSession])
 
@@ -76,13 +79,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (username: string, password: string) => {
-      const res = await apiFetch<LoginResponse>('/api/auth/login', {
+      const session = await apiFetch<Session>('/api/auth/login', {
         method: 'POST',
         body: { username, password },
       })
-      setSession(res.token, res.user)
+      startSession(session)
     },
-    [setSession],
+    [startSession],
   )
 
   const authFetch = useCallback(
@@ -103,10 +106,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       token,
       login,
+      startSession,
       logout,
       authFetch,
     }),
-    [token, user, login, logout, authFetch],
+    [token, user, login, startSession, logout, authFetch],
   )
 
   return <AuthContext value={value}>{children}</AuthContext>

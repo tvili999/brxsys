@@ -1,4 +1,4 @@
-use crate::settings::Settings;
+use super::super::settings::Settings;
 
 fn read(name: &str, value: &str) -> Result<Settings, String> {
     Settings::read(|asked| (asked == name).then(|| value.to_owned()))

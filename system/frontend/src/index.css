@@ -155,31 +155,6 @@
   overflow-wrap: anywhere;
 }
 
-.login-preview {
-  display: flex;
-  flex-direction: column;
-  min-height: 100vh;
-  min-height: 100svh;
-}
-
-.login-preview .login {
-  flex: 1;
-  min-height: 0;
-}
-
-.login-preview-bar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  padding-top: max(16px, env(safe-area-inset-top));
-}
-
-.login-preview-select {
-  flex: 0 1 400px;
-  min-width: 0;
-}
-
 /* The signed-in frame: the top bar, then the page. */
 .shell {
   display: flex;

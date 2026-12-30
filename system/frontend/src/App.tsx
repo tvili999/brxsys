@@ -1,6 +1,8 @@
 import { useAuth } from './auth/AuthContext'
 import { AppShell } from './components/AppShell'
+import { LoadingPage } from './components/LoadingPage'
 import { Redirect } from './components/Redirect'
+import { CALLBACK_PATH } from './login/providerReturn'
 import { ModalHost } from './modals/ModalHost'
 import { NotificationsProvider } from './notifications/NotificationsProvider'
 import { PagesProvider } from './package-pages/PagesProvider'
@@ -10,6 +12,7 @@ import { LoginPage } from './pages/LoginPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { PackagePage } from './pages/PackagePage'
 import { PackageSettingsPage } from './pages/PackageSettingsPage'
+import { ProviderReturnPage } from './pages/ProviderReturnPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { parsePackageSettingsPath } from './pages/settings/package/sections'
 import { SETTINGS_SECTIONS } from './pages/settings/sections'
@@ -37,13 +40,11 @@ function App() {
   useThemeColor()
   useServiceWorkerToken(status === 'authenticated' ? token : null, status !== 'loading')
 
+  if (path === CALLBACK_PATH) return <ProviderReturnPage />
+
   switch (status) {
     case 'loading':
-      return (
-        <main className="app-center" aria-busy>
-          <span className="bx-spinner" aria-label="Loading" />
-        </main>
-      )
+      return <LoadingPage />
     case 'anonymous':
       return <LoginPage />
     case 'authenticated': {

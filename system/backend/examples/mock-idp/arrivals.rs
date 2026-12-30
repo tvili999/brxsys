@@ -14,7 +14,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Serialize;
 
-use crate::Idp;
+use super::Idp;
 
 const KEPT_ARRIVALS: usize = 200;
 const MAX_BODY_BYTES: usize = 64 * 1024;

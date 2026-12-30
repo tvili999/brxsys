@@ -3,6 +3,8 @@ import type { ApiOptions } from '../api'
 
 export type User = { id: number; username: string }
 
+export type Session = { token: string; user: User }
+
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous'
 
 export type AuthContextValue = {
@@ -10,6 +12,7 @@ export type AuthContextValue = {
   user: User | null
   token: string | null
   login: (username: string, password: string) => Promise<void>
+  startSession: (session: Session) => void
   logout: () => void
   /** apiFetch with the bearer token attached; a 401 response logs the user out. */
   authFetch: <T>(path: string, options?: Omit<ApiOptions, 'token'>) => Promise<T>
