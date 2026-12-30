@@ -7,7 +7,9 @@ mod large;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use brxsys_review_provider_api::{Commit, Commits, File, Files, Merged, Review, State};
+use brxsys_review_provider_api::{
+    Commit, Commits, File, Files, ListedReview, Merged, Review, State,
+};
 
 use commits::SampleCommit;
 
@@ -57,6 +59,30 @@ impl Sample {
             target_branch: "main".into(),
             url: self.address(),
             version: self.version(),
+        }
+    }
+
+    pub fn listed(&self) -> ListedReview {
+        let Review {
+            title,
+            number,
+            state,
+            author,
+            source_branch,
+            target_branch,
+            url,
+            ..
+        } = self.review();
+        ListedReview {
+            title,
+            number,
+            state,
+            author,
+            source_branch,
+            target_branch,
+            url,
+            updated_at: format!("2026-05-{:02}T09:30:00Z", self.number - 40),
+            comments: Some(self.number % 4),
         }
     }
 

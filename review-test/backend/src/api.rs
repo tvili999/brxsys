@@ -8,8 +8,8 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
-    http::StatusCode,
+    extract::{self, FromRequestParts, Path, State},
+    http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -17,11 +17,11 @@ use brxsys_review_provider_api::{
     COMMIT_FILES_PATH, COMMIT_PATH, COMMITS_PATH, Commit, Commits, Error, FILES_PATH, Files,
     PROVIDER_PATH, Provider, REVIEW_PATH, Review,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     merging::{self, Changes},
-    projects,
+    projects, reviews,
     samples::{self, ADDRESS, Behaviour, HOST, Sample},
     user::User,
 };
@@ -65,6 +65,21 @@ impl IntoResponse for Refusal {
     }
 }
 
+/// The query. Unlike axum's own, its error is in the API's form.
+pub struct Query<T>(pub T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Query<T> {
+    type Rejection = Refusal;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Refusal> {
+        let query = extract::Query::from_request_parts(parts, state).await;
+        query.map(|extract::Query(query)| Self(query)).map_err(|_| {
+            let error = "The request isn’t in the form it should be.";
+            Refusal::new(StatusCode::BAD_REQUEST, error)
+        })
+    }
+}
+
 pub fn router() -> Router {
     Router::new()
         .route(PROVIDER_PATH, get(provider))
@@ -75,6 +90,7 @@ pub fn router() -> Router {
         .route(COMMIT_FILES_PATH, get(commit_files))
         .merge(merging::router())
         .merge(projects::router())
+        .merge(reviews::router())
         .route("/api/health", get(StatusCode::OK))
         .route("/api/samples", get(list))
         .route("/api/account", get(account).put(connect).delete(disconnect))
@@ -86,6 +102,7 @@ async fn provider(_user: User) -> Json<Provider> {
         name: "Example Git".into(),
         addresses: vec![ADDRESS.into()],
         projects: true,
+        reviews: true,
         discussions: false,
         commits: true,
         merging: true,

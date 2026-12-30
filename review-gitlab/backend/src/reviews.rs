@@ -30,6 +30,7 @@ async fn provider(_user: User, State(state): State<AppState>) -> Result<Json<Pro
         name: "GitLab".into(),
         addresses: servers.into_iter().map(|server| server.address).collect(),
         projects: true,
+        reviews: false,
         discussions: true,
         commits: true,
         merging: true,

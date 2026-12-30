@@ -35,6 +35,7 @@ pub const REBASE_PATH: &str = "/review/v1/rebase";
 
 pub const PROJECTS_PATH: &str = "/review/v1/projects";
 pub const PROJECT_PATH: &str = "/review/v1/project";
+pub const REVIEWS_PATH: &str = "/review/v1/reviews";
 
 /// The system sets it to the signed-in user's id.
 pub const USER_HEADER: &str = "x-brxsys-user";
@@ -55,6 +56,8 @@ pub struct Provider {
     pub addresses: Vec<String>,
     #[serde(default)]
     pub projects: bool,
+    #[serde(default)]
+    pub reviews: bool,
     /// Whether it has the discussions too. Without them the viewer only shows the changes.
     #[serde(default)]
     pub discussions: bool,
@@ -80,6 +83,35 @@ pub struct Project {
     pub active_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_reviews: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ListedState {
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Reviews {
+    pub reviews: Vec<ListedReview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ListedReview {
+    pub title: String,
+    pub number: String,
+    pub state: State,
+    pub author: String,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub url: String,
+    pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comments: Option<u32>,
 }
 
 /// A merge request, or whatever the provider's service calls it.
@@ -413,6 +445,7 @@ mod tests {
             merge,
             projects,
             project,
+            reviews,
             error,
         ] = examples[..]
         else {
@@ -428,6 +461,7 @@ mod tests {
         same::<Merge>(merge);
         same::<Projects>(projects);
         same::<Project>(project);
+        same::<Reviews>(reviews);
         same::<Error>(error);
     }
 
@@ -436,6 +470,13 @@ mod tests {
         let provider = json!({ "name": "Git", "addresses": [] });
         let provider: Provider = serde_json::from_value(provider).unwrap();
         assert!(!provider.projects);
+    }
+
+    #[test]
+    fn a_provider_that_says_nothing_of_reviews_lists_none() {
+        let provider = json!({ "name": "Git", "addresses": [] });
+        let provider: Provider = serde_json::from_value(provider).unwrap();
+        assert!(!provider.reviews);
     }
 
     #[test]

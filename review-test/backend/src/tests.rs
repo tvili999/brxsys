@@ -10,6 +10,7 @@ use crate::samples;
 
 mod merging;
 mod projects;
+mod reviews;
 
 struct Client(axum::Router);
 
