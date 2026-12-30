@@ -1,8 +1,9 @@
 import { cx } from '@brxsys/ui-kit'
 import { ChevronRight, Folder, FolderOpen, KeyRound } from '@brxsys/ui-kit/icons'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, Ref } from 'react'
 import type { Entry } from '../api'
 import { ScopePill } from '../ScopePill'
+import { folderRow, moveWithKey, secretRow } from './rows'
 import type { FolderNode, Tree } from './tree'
 import './tree.css'
 
@@ -14,9 +15,17 @@ type Actions = {
 
 const indented = (depth: number) => ({ '--depth': depth }) as CSSProperties
 
-export function SecretTree({ tree, ...actions }: { tree: Tree } & Actions) {
+export function SecretTree({ tree, ref, ...actions }: { tree: Tree; ref: Ref<HTMLUListElement> } & Actions) {
   return (
-    <ul className="secret-tree" aria-label="Secrets">
+    <ul
+      ref={ref}
+      className="secret-tree"
+      aria-label="Secrets"
+      onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+        if (moveWithKey(event.currentTarget, event.key)) event.preventDefault()
+      }}
+    >
       <Level folders={tree.folders} entries={tree.entries} depth={0} {...actions} />
     </ul>
   )
@@ -31,10 +40,10 @@ function Level({
   return (
     <>
       {folders.map((folder) => (
-        <FolderItem key={folder.id} folder={folder} depth={depth} {...actions} />
+        <FolderItem key={folderRow(folder.id)} folder={folder} depth={depth} {...actions} />
       ))}
       {entries.map((entry) => (
-        <SecretItem key={entry.id} entry={entry} depth={depth} onOpen={actions.onOpenSecret} />
+        <SecretItem key={secretRow(entry.id)} entry={entry} depth={depth} onOpen={actions.onOpenSecret} />
       ))}
     </>
   )
@@ -50,6 +59,7 @@ function FolderItem({ folder, depth, ...actions }: { folder: FolderNode; depth: 
           type="button"
           className="tree-button tree-folder"
           style={indented(depth)}
+          data-tree-row={folderRow(folder.id)}
           aria-expanded={open}
           title={folder.path}
           onClick={() => actions.onToggle(folder)}
@@ -88,6 +98,7 @@ function SecretItem({ entry, depth, onOpen }: { entry: Entry; depth: number; onO
           type="button"
           className={cx('tree-button tree-secret', entry.overridden && 'tree-secret--overridden')}
           style={indented(depth)}
+          data-tree-row={secretRow(entry.id)}
           onClick={() => onOpen(entry)}
         >
           <span className="tree-name">

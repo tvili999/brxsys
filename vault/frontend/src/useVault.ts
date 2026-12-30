@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, errorMessage, type Entry, type Folder, type TemporaryEntry } from './api'
 import { useOpenFolders } from './folders/openFolders'
+import { secretRow } from './folders/rows'
 import { buildTree } from './folders/tree'
 
 const REFRESH_EVERY = 30_000
@@ -9,6 +10,8 @@ type View =
   | { kind: 'list' }
   | { kind: 'entry'; id: string }
   | { kind: 'edit'; id: string | null; folder: number | null }
+
+export type ListPlace = { scroll: number; row: string | null }
 
 const LIST: View = { kind: 'list' }
 
@@ -19,6 +22,7 @@ export function useVault() {
   const [now, setNow] = useState(() => Date.now())
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState<View>(LIST)
+  const [place, setPlace] = useState<ListPlace | null>(null)
   const newestLoad = useRef(0)
   const openFolders = useOpenFolders()
 
@@ -53,6 +57,12 @@ export function useVault() {
 
   const tree = useMemo(() => buildTree(folders, entries ?? []), [folders, entries])
 
+  const show = (next: View, row: string | null = null) => {
+    if (view.kind === 'list') setPlace({ scroll: window.scrollY, row })
+    setView(next)
+    if (next.kind !== 'list') window.scrollTo(0, 0)
+  }
+
   return {
     entries,
     tree,
@@ -62,23 +72,25 @@ export function useVault() {
     error,
     load,
     view,
+    place,
     entry: view.kind !== 'list' && view.id ? entries?.find((entry) => entry.id === view.id) : undefined,
-    showList: () => setView(LIST),
-    showEntry: (id: string) => setView({ kind: 'entry', id }),
-    editEntry: (id: string) => setView({ kind: 'edit', id, folder: null }),
-    newEntry: (folder: number | null) => setView({ kind: 'edit', id: null, folder }),
+    showList: () => show(LIST),
+    showEntry: (id: string) => show({ kind: 'entry', id }, secretRow(id)),
+    editEntry: (id: string) => show({ kind: 'edit', id, folder: null }),
+    newEntry: (folder: number | null) => show({ kind: 'edit', id: null, folder }),
     saved: (saved: Entry, previous: Entry | undefined) => {
       setEntries((entries) => [...(entries ?? []).filter(({ id }) => id !== saved.id), saved])
       void load()
+      if (!previous) setPlace((place) => ({ scroll: place?.scroll ?? 0, row: secretRow(saved.id) }))
       if (saved.folder_id !== (previous?.folder_id ?? null)) {
         openFolders.reveal(tree.byId.get(saved.folder_id ?? 0) ?? null, tree)
       }
-      setView({ kind: 'entry', id: saved.id })
+      show({ kind: 'entry', id: saved.id })
     },
     deleted: (deleted: Entry) => {
       setEntries((entries) => entries?.filter(({ id }) => id !== deleted.id) ?? null)
       void load()
-      setView(LIST)
+      show(LIST)
     },
     temporaryGone: (entry: TemporaryEntry) => {
       setTemporary((entries) => entries.filter(({ id }) => id !== entry.id))

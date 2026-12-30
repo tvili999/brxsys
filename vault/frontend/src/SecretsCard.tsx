@@ -1,10 +1,12 @@
 import { Banner, Button, Card, CardHeader, EmptyState } from '@brxsys/ui-kit'
 import { KeyRound, Plus } from '@brxsys/ui-kit/icons'
 import { SecretTree } from './folders/SecretTree'
+import { useSecretsCard } from './useSecretsCard'
 import type { Vault } from './useVault'
 
 export function SecretsCard({ vault }: { vault: Vault }) {
   const { entries, tree, error } = vault
+  const { treeRef, toggle } = useSecretsCard(vault)
   const isEmpty = entries?.length === 0 && tree.folders.length === 0
   return (
     <Card>
@@ -25,9 +27,10 @@ export function SecretsCard({ vault }: { vault: Vault }) {
       {isEmpty && <EmptyState icon={<KeyRound />} title="No secrets yet" />}
       {entries && !isEmpty && (
         <SecretTree
+          ref={treeRef}
           tree={tree}
           isOpen={vault.openFolders.isOpen}
-          onToggle={(folder) => vault.openFolders.toggle(folder, tree)}
+          onToggle={toggle}
           onOpenSecret={(entry) => vault.showEntry(entry.id)}
         />
       )}
