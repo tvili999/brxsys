@@ -32,7 +32,7 @@ async fn provider(_user: User, State(state): State<AppState>) -> Result<Json<Pro
         projects: true,
         discussions: true,
         commits: true,
-        merging: false,
+        merging: true,
     }))
 }
 
@@ -149,6 +149,13 @@ impl Opened<'_> {
     pub fn url(&self, rest: &[&str]) -> Url {
         let iid = self.at.iid.to_string();
         let parts = ["projects", &self.at.project, "merge_requests", &iid];
+        self.session.url(&[&parts, rest].concat())
+    }
+
+    /// By the project's id: GitLab takes no changes at the address a project had before it moved.
+    pub fn url_in(&self, project: u64, rest: &[&str]) -> Url {
+        let (project, iid) = (project.to_string(), self.at.iid.to_string());
+        let parts = ["projects", &project, "merge_requests", &iid];
         self.session.url(&[&parts, rest].concat())
     }
 

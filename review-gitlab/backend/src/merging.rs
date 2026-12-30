@@ -1,14 +1,20 @@
-use axum::{Json, Router, extract::State, routing::get};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{Method, StatusCode},
+    routing::{get, put},
+};
 use brxsys_review_provider_api::{
-    Blocked, Choice, MERGING_PATH, Merged, Merging, Pipeline, PipelineState, State as ReviewState,
-    Why,
+    Blocked, Choice, MERGE_PATH, MERGING_PATH, Merge, Merged, Merging, Pipeline, PipelineState,
+    REBASE_PATH, Rebase, State as ReviewState, Why,
 };
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::{
     AppState,
-    error::{Query, Refusal},
-    gitlab::User as Account,
+    error::{Body, Query, Refusal},
+    gitlab::{Failure, Refused, User as Account},
     reviews::{Asked, Commits, Opened, open},
     user::User,
 };
@@ -17,7 +23,10 @@ const LONGEST_REASON: usize = 500;
 const REBASE_FAILED: &str = "Rebase failed: ";
 
 pub fn router() -> Router<AppState> {
-    Router::new().route(MERGING_PATH, get(merging))
+    Router::new()
+        .route(MERGING_PATH, get(merging))
+        .route(MERGE_PATH, put(merge))
+        .route(REBASE_PATH, put(rebase))
 }
 
 async fn merging(
@@ -27,6 +36,73 @@ async fn merging(
 ) -> Result<Json<Merging>, Refusal> {
     let opened = open(user, &state, &asked.url).await?;
     Ok(Json(Standing::read(&opened).await?.merging()))
+}
+
+async fn merge(
+    user: User,
+    State(state): State<AppState>,
+    Query(asked): Query<Asked>,
+    Body(merge): Body<Merge>,
+) -> Result<Json<Merging>, Refusal> {
+    let opened = open(user, &state, &asked.url).await?;
+    let mut standing = Standing::read(&opened).await?;
+    if standing.is_merged() {
+        return Ok(Json(standing.merging()));
+    }
+    let head = standing.head_of(&merge.version)?;
+    let mut body = json!({
+        "sha": head,
+        "should_remove_source_branch": merge.delete_branch,
+    });
+    if !standing.squash().fixed {
+        body["squash"] = merge.squash.into();
+    }
+    match standing.put("merge", body).await {
+        Ok(merge_request) => standing.merge_request = merge_request,
+        Err(Failure::Other(409)) => return Err(Refusal::outdated()),
+        Err(failure) if is_about_the_merge_request(&failure) => {
+            standing = standing.after_refusing(&merge.version, failure).await?;
+        }
+        Err(failure) => return Err(opened.refusal(failure)),
+    }
+    Ok(Json(standing.merging()))
+}
+
+async fn rebase(
+    user: User,
+    State(state): State<AppState>,
+    Query(asked): Query<Asked>,
+    Body(rebase): Body<Rebase>,
+) -> Result<Json<Merging>, Refusal> {
+    let opened = open(user, &state, &asked.url).await?;
+    let mut standing = Standing::read(&opened).await?;
+    standing.head_of(&rebase.version)?;
+    if standing.is_rebasing() {
+        return Ok(Json(standing.merging()));
+    }
+    match standing.put::<Value>("rebase", json!({})).await {
+        Ok(_) => standing.merge_request.start_rebase(),
+        Err(Failure::Forbidden) => {
+            let error = "Only those who can push to the branch can rebase it.";
+            return Err(Refusal::new(StatusCode::FORBIDDEN, error));
+        }
+        Err(failure @ Failure::Other(_)) => {
+            let now = Standing::read(&opened).await.map_err(Refusal::unsure)?;
+            if !now.is_rebasing() {
+                return Err(opened.refusal(failure));
+            }
+            standing = now;
+        }
+        Err(failure) => return Err(opened.refusal(failure)),
+    }
+    Ok(Json(standing.merging()))
+}
+
+fn is_about_the_merge_request(failure: &Failure) -> bool {
+    matches!(
+        failure,
+        Failure::Other(_) | Failure::Forbidden | Failure::Token(Refused::Unknown)
+    )
 }
 
 struct Standing<'a> {
@@ -59,6 +135,40 @@ impl<'a> Standing<'a> {
         })
     }
 
+    async fn put<T: serde::de::DeserializeOwned>(
+        &self,
+        what: &str,
+        body: Value,
+    ) -> Result<T, Failure> {
+        let url = self.opened.url_in(self.merge_request.project_id, &[what]);
+        self.opened.session.write(Method::PUT, url, body).await
+    }
+
+    async fn after_refusing(self, version: &str, failure: Failure) -> Result<Self, Refusal> {
+        let now = Self::read(self.opened).await.map_err(Refusal::unsure)?;
+        if now.is_merged() {
+            return Ok(now);
+        }
+        now.head_of(version)?;
+        let refuse = |status, said: String| Err(Refusal::new(status, said));
+        if !now.merge_request.user.can_merge || !matches!(failure, Failure::Other(_)) {
+            let target = &now.merge_request.target_branch;
+            let said = format!("GitLab doesn’t let your account merge into {target}.");
+            return refuse(StatusCode::FORBIDDEN, said);
+        }
+        if let Some(blocked) = now.blocked() {
+            return refuse(StatusCode::CONFLICT, now.sentence(blocked));
+        }
+        match now.failed() {
+            Some(said) => refuse(StatusCode::CONFLICT, said),
+            None => Err(self.opened.refusal(failure)),
+        }
+    }
+
+    fn is_merged(&self) -> bool {
+        self.merge_request.state == "merged"
+    }
+
     fn is_rebasing(&self) -> bool {
         self.merge_request.rebase_in_progress == Some(true)
     }
@@ -66,6 +176,14 @@ impl<'a> Standing<'a> {
     fn version(&self) -> String {
         let commits = self.merge_request.diff_refs.as_ref();
         commits.map_or_else(String::new, Commits::name)
+    }
+
+    fn head_of(&self, version: &str) -> Result<&str, Refusal> {
+        let commits = self.merge_request.diff_refs.as_ref();
+        commits
+            .filter(|commits| !version.is_empty() && commits.name() == version)
+            .and_then(|commits| commits.head_sha.as_deref())
+            .ok_or_else(Refusal::outdated)
     }
 
     fn pipeline(&self) -> Option<Pipeline> {
@@ -157,6 +275,20 @@ impl<'a> Standing<'a> {
         }
     }
 
+    fn sentence(&self, blocked: Blocked) -> String {
+        let target = &self.merge_request.target_branch;
+        match blocked.why {
+            Why::Behind => format!("It’s behind {target}, so it has to be rebased first."),
+            Why::Rebasing => "It’s being rebased.".into(),
+            Why::Checking => "GitLab is still checking whether it can be merged.".into(),
+            Why::PipelineRunning => "Its pipeline is still running.".into(),
+            Why::PipelineFailed => "Its pipeline failed.".into(),
+            Why::Conflicts => format!("It has conflicts with {target}."),
+            Why::Draft => "It’s still a draft.".into(),
+            Why::Other => blocked.said.unwrap_or_default(),
+        }
+    }
+
     fn merging(self) -> Merging {
         Merging {
             version: self.version(),
@@ -187,9 +319,11 @@ struct Project {
 
 #[derive(Deserialize)]
 struct MergeRequest {
+    project_id: u64,
     state: String,
     #[serde(default)]
     draft: bool,
+    target_branch: String,
     diff_refs: Option<Commits>,
     detailed_merge_status: Option<String>,
     head_pipeline: Option<HeadPipeline>,
@@ -219,6 +353,11 @@ struct Person {
 }
 
 impl MergeRequest {
+    fn start_rebase(&mut self) {
+        self.rebase_in_progress = Some(true);
+        self.merge_error = None;
+    }
+
     fn merged(self) -> Option<Merged> {
         if self.state != "merged" {
             return None;

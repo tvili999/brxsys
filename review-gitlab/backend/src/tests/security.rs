@@ -31,6 +31,8 @@ async fn answers_only_people() {
         (Method::PUT, "/review/v1/discussions/1/comments/1?url=x"),
         (Method::DELETE, "/review/v1/discussions/1/comments/1?url=x"),
         (Method::GET, "/review/v1/merging?url=x"),
+        (Method::PUT, "/review/v1/merge?url=x"),
+        (Method::PUT, "/review/v1/rebase?url=x"),
         (Method::GET, "/review/v1/projects?host=x"),
         (Method::GET, "/review/v1/project?url=x"),
         (Method::GET, "/api/servers"),
