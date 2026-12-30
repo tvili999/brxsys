@@ -2,6 +2,8 @@ import { session } from './session'
 
 export type Kind = 'text' | 'secret' | 'file'
 
+export type FormKind = Kind | 'totp'
+
 export type Field = {
   id: string
   name: string
@@ -52,7 +54,7 @@ export type ShownEntry = {
 export type FieldInput = {
   id?: string
   name: string
-  kind: Kind
+  kind: FormKind
   value?: string
   file?: { name: string; type: string; content: string }
 }

@@ -93,10 +93,21 @@
   gap: 8px;
 }
 
+.field-entered {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.field-setup-key {
+  flex: 1;
+  min-width: 0;
+}
+
 /* Name, kind, value, remove. */
 .field-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 110px minmax(0, 2fr) auto;
+  grid-template-columns: minmax(0, 1fr) 160px minmax(0, 2fr) auto;
   gap: 8px;
   align-items: start;
 }
@@ -253,16 +264,17 @@
     min-width: 0;
   }
 
-  /* The form: name, kind and remove on a line, the value under them. */
+  /* The form: name and remove on a line, the kind and the value under them. */
   .entry-form-row {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .field-row {
-    grid-template-columns: minmax(0, 1fr) 110px auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      'name kind remove'
-      'value value value';
+      'name remove'
+      'kind kind'
+      'value value';
   }
 
   .field-row > :nth-child(1) {

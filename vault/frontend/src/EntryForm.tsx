@@ -4,32 +4,19 @@ import {
   Card,
   CardHeader,
   Field,
-  formatBytes,
-  IconButton,
   Input,
   Select,
   Textarea,
 } from '@brxsys/ui-kit'
-import { Eye, EyeOff, Paperclip, Plus, X } from '@brxsys/ui-kit/icons'
-import { useRef, useState, type FocusEvent, type FormEvent } from 'react'
-import { api, errorMessage, MAX_FILE, readBase64, type Entry, type EntryInput, type FieldInput, type Kind } from './api'
+import { Plus } from '@brxsys/ui-kit/icons'
+import { useState, type FocusEvent, type FormEvent } from 'react'
+import { api, errorMessage, readBase64, type Entry, type EntryInput } from './api'
 import { chosenFolder, folderToSave, type PickedFolder } from './folders/picked'
 import { folderChoices, type Tree } from './folders/tree'
+import { FieldRow } from './form/FieldRow'
+import { fieldInput, KINDS, newRow, savedRow, type Row } from './form/row'
 import { IGNORED, LITERAL } from './inputs'
 import { isSupported } from './unsupported'
-
-type Row = {
-  key: number
-  /** The field it was, when editing; a value left empty keeps the field's own. */
-  id?: string
-  name: string
-  kind: Kind
-  value: string
-  file: File | null
-  /** The stored file's name and size, when there is one. */
-  stored?: { name: string; size: number }
-  shown: boolean
-}
 
 /**
  * Keeps the focused control in view when the keyboard leaves the page only a few lines: WebKit
@@ -57,17 +44,6 @@ function keepInView(event: FocusEvent<HTMLFormElement>) {
   })
 }
 
-let nextKey = 0
-const newRow = (row: Partial<Row> = {}): Row => ({
-  key: nextKey++,
-  name: '',
-  kind: 'secret',
-  value: '',
-  file: null,
-  shown: false,
-  ...row,
-})
-
 /** The form for a new entry, or for changing one. Secrets aren't loaded: left empty, they stay. */
 export function EntryForm({
   entry,
@@ -89,35 +65,13 @@ export function EntryForm({
   const [picked, setPicked] = useState<PickedFolder>(entry || initialFolder === null ? 'untouched' : initialFolder)
   const [description, setDescription] = useState(entry?.description ?? '')
   const [rows, setRows] = useState<Row[]>(() =>
-    entry
-      ? entry.fields.filter(isSupported).map((field) =>
-          newRow({
-            id: field.id,
-            name: field.name,
-            kind: field.kind,
-            value: field.value ?? '',
-            stored: field.file,
-          }),
-        )
-      : [newRow()],
+    entry ? entry.fields.filter(isSupported).map((field) => savedRow(field.name, field)) : [newRow()],
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const change = (key: number, patch: Partial<Row>) =>
-    setRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)))
-
-  const field = async (row: Row): Promise<FieldInput> => {
-    const input: FieldInput = { id: row.id, name: row.name.trim(), kind: row.kind }
-    if (row.kind === 'file') {
-      if (row.file) {
-        input.file = { name: row.file.name, type: row.file.type, content: await readBase64(row.file) }
-      }
-    } else if (row.value !== '' || !row.id) {
-      input.value = row.value
-    }
-    return input
-  }
+  const updateRow = (key: number, change: (row: Row) => Row) =>
+    setRows((rows) => rows.map((row) => (row.key === key ? change(row) : row)))
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -129,7 +83,7 @@ export function EntryForm({
         shared,
         folder_id: folderToSave(picked, tree),
         description: description.trim(),
-        fields: await Promise.all(rows.map(field)),
+        fields: await Promise.all(rows.map((row) => fieldInput(row, readBase64))),
       }
       const saved = await api<Entry>(entry ? `entries/${entry.id}` : 'entries', {
         method: entry ? 'PUT' : 'POST',
@@ -200,62 +154,14 @@ export function EntryForm({
         <div className="entry-form-fields">
           <span className="bx-field-label">Fields</span>
           {rows.map((row) => (
-            <div className="field-row" key={row.key}>
-              <Input
-                mono
-                aria-label="Field name"
-                value={row.name}
-                onChange={(event) => change(row.key, { name: event.target.value })}
-                placeholder="password"
-                required
-                autoComplete="off"
-                {...LITERAL}
-                {...IGNORED}
-              />
-              <Select
-                aria-label="Kind"
-                value={row.kind}
-                onChange={(event) => change(row.key, { kind: event.target.value as Kind })}
-              >
-                <option value="secret">Secret</option>
-                <option value="text">Text</option>
-                <option value="file">File</option>
-              </Select>
-              {row.kind === 'file' ? (
-                <FilePicker row={row} onChange={(file) => change(row.key, { file })} onError={setError} />
-              ) : (
-                <div className="field-input">
-                  <Textarea
-                    rows={1}
-                    aria-label="Value"
-                    className={row.kind === 'secret' && !row.shown ? 'bx-mono field-masked' : 'bx-mono'}
-                    value={row.value}
-                    onChange={(event) => change(row.key, { value: event.target.value })}
-                    placeholder={row.id && row.kind === 'secret' ? 'Unchanged' : undefined}
-                    autoComplete="off"
-                    {...LITERAL}
-                    {...IGNORED}
-                  />
-                  {row.kind === 'secret' && (
-                    <IconButton
-                      size="sm"
-                      variant="ghost"
-                      label={row.shown ? 'Hide' : 'Show'}
-                      icon={row.shown ? <EyeOff /> : <Eye />}
-                      onClick={() => change(row.key, { shown: !row.shown })}
-                    />
-                  )}
-                </div>
-              )}
-              <IconButton
-                size="sm"
-                variant="ghost"
-                label="Remove"
-                icon={<X />}
-                disabled={rows.length === 1}
-                onClick={() => setRows((rows) => rows.filter((other) => other.key !== row.key))}
-              />
-            </div>
+            <FieldRow
+              key={row.key}
+              row={row}
+              kinds={KINDS}
+              onChange={(change) => updateRow(row.key, change)}
+              onRemove={rows.length > 1 ? () => setRows((rows) => rows.filter(({ key }) => key !== row.key)) : undefined}
+              onError={setError}
+            />
           ))}
           <div>
             <Button size="sm" variant="ghost" icon={<Plus />} onClick={() => setRows((rows) => [...rows, newRow()])}>
@@ -274,42 +180,5 @@ export function EntryForm({
         </div>
       </form>
     </Card>
-  )
-}
-
-function FilePicker({
-  row,
-  onChange,
-  onError,
-}: {
-  row: Row
-  onChange: (file: File) => void
-  onError: (error: string) => void
-}) {
-  const input = useRef<HTMLInputElement>(null)
-  const current = row.file ? { name: row.file.name, size: row.file.size } : row.stored
-  return (
-    <div className="field-input">
-      <Button size="sm" icon={<Paperclip />} onClick={() => input.current?.click()}>
-        {current ? 'Replace' : 'Choose file'}
-      </Button>
-      {current && (
-        <span className="field-file">
-          {current.name} <span className="field-meta">{formatBytes(current.size)}</span>
-        </span>
-      )}
-      <input
-        ref={input}
-        type="file"
-        hidden
-        onChange={(event) => {
-          const file = event.target.files?.[0]
-          event.target.value = ''
-          if (!file) return
-          if (file.size > MAX_FILE) onError(`${file.name} is larger than 1 MB`)
-          else onChange(file)
-        }}
-      />
-    </div>
   )
 }

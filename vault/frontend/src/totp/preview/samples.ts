@@ -1,0 +1,1 @@
+export const SAMPLE_KEY = 'JBSWY3DPEHPK3PXP'
