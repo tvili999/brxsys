@@ -34,6 +34,8 @@ services:
       start_interval: 5s
     volumes:
       - ..:/app
+      # The package's data dir, as the system mounts it: the favorites.
+      - data:/data
       # pnpm workspace installs live in volumes, so they don't mix with node_modules on the host.
       - node-modules:/app/node_modules
       - ui-kit-node-modules:/app/ui-kit/node_modules
@@ -69,6 +71,7 @@ networks:
     external: true
 
 volumes:
+  data:
   node-modules:
   ui-kit-node-modules:
   frontend-node-modules:
