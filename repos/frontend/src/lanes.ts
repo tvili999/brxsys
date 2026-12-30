@@ -44,6 +44,10 @@ export class History {
     return this.wanted.size === 0
   }
 
+  has(id: string) {
+    return this.seen.has(id)
+  }
+
   add(childrenFirst: ProjectCommit[]) {
     for (const commit of childrenFirst) {
       if (this.seen.has(commit.id) || !this.wanted.delete(commit.id)) continue
