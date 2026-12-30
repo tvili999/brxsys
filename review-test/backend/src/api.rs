@@ -103,6 +103,7 @@ async fn provider(_user: User) -> Json<Provider> {
         addresses: vec![ADDRESS.into()],
         projects: true,
         reviews: true,
+        graph: false,
         discussions: false,
         commits: true,
         merging: true,

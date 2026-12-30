@@ -83,6 +83,7 @@ impl Sample {
             url,
             updated_at: format!("2026-05-{:02}T09:30:00Z", self.number - 40),
             comments: Some(self.number % 4),
+            from_fork: false,
         }
     }
 
