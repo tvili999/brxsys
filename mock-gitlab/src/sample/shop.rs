@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     diff::File,
+    merging::MergeSettings,
     model::{DEVELOPER, MAINTAINER, MergeRequest, Project},
     repository::{DEFAULT_BRANCH, Signature},
 };
@@ -27,6 +28,7 @@ pub fn shop() -> (Project, Vec<MergeRequest>) {
         description: "The web shop",
         created_at: days_ago(300),
         repository: history.repository,
+        merging: MergeSettings::default(),
     };
     (project, merge_requests)
 }
@@ -118,7 +120,7 @@ fn open_merge_requests(history: &mut History) -> Vec<MergeRequest> {
         vec![examples],
     );
     history.commit_step("feature-5-examples", examples);
-    history.accept(&mut banner, SHOP, anna(), days_ago(1));
+    history.accept(&mut banner, SHOP, (ANNA, anna()), days_ago(1));
     vec![
         MergeRequest {
             description: "The basket says when the order arrives.\n\n- [x] Weekends are skipped",

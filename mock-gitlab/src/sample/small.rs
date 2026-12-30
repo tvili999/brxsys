@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     diff::File,
+    merging::{MergeSettings, SquashOption},
     model::{DEVELOPER, MAINTAINER, MergeRequest, Project},
     repository::{Person, Signature},
 };
@@ -84,6 +85,7 @@ pub fn api() -> (Project, Vec<MergeRequest>) {
         description: "What the shop talks to",
         created_at: days_ago(200),
         repository: history.repository,
+        merging: MergeSettings::default(),
     };
     (project, vec![limit])
 }
@@ -115,6 +117,10 @@ pub fn handbook() -> (Project, Vec<MergeRequest>) {
         description: "How we write",
         created_at: days_ago(250),
         repository: history.repository,
+        merging: MergeSettings {
+            squash_option: SquashOption::Always,
+            ..MergeSettings::default()
+        },
     };
     (project, vec![escaped, tone])
 }
@@ -128,6 +134,7 @@ pub fn empty() -> Project {
         description: "Nothing was pushed to it yet",
         created_at: days_ago(20),
         repository: History::new(105).repository,
+        merging: MergeSettings::default(),
     }
 }
 
@@ -141,6 +148,7 @@ pub fn notes_of_cara() -> Project {
         description: "Only cara sees it",
         created_at: days_ago(70),
         repository: started(106, ben(), texts).repository,
+        merging: MergeSettings::default(),
     }
 }
 
@@ -161,6 +169,7 @@ pub fn libraries() -> Vec<Project> {
                 description: "Used by several projects",
                 created_at: days_ago(190 - age as i64),
                 repository: history.repository,
+                merging: MergeSettings::default(),
             }
         })
         .collect()

@@ -6,6 +6,7 @@ mod failures;
 mod history;
 mod lists;
 mod merge_requests;
+mod merge_status;
 mod page;
 mod positions;
 mod push;

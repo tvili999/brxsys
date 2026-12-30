@@ -3,6 +3,7 @@
 mod discussions;
 mod files;
 mod history;
+mod merging;
 mod messages;
 mod monorepo;
 mod people;
@@ -39,6 +40,9 @@ pub fn gitlab() -> Gitlab {
     }
     projects.extend([small::empty(), small::notes_of_cara()]);
     projects.extend(small::libraries());
+    let (invoices, opened) = merging::invoices();
+    projects.push(invoices);
+    merge_requests.extend(opened);
     let mut gitlab = Gitlab {
         users: vec![
             user(ANNA, "anna", "Anna Example"),

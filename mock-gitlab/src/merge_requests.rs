@@ -13,7 +13,7 @@ use crate::{
     auth::Caller,
     discussions::Kind,
     error::{ApiError, ApiResult},
-    model::{DEVELOPER, Gitlab, MergeRequest, Project, time},
+    model::{Gitlab, MergeRequest, Project, time},
     paging::Paging,
     params::Params,
     projects::{find_project, visible_project},
@@ -135,8 +135,9 @@ fn merge_request_json(
     let iid = merge_request.iid;
     let author = gitlab.user_json(merge_request.author, url);
     let refs = &merge_request.latest().refs;
-    let merged = merge_request.state == "merged";
-    let ended = |state| (merge_request.state == state).then(|| time(merge_request.updated_at));
+    let merged = merge_request.merged.as_ref();
+    let merged_by = merged.map(|merged| gitlab.user_json(merged.by, url));
+    let closed = merge_request.state == "closed";
     let status = if merge_request.state != "opened" {
         "not_open"
     } else if merge_request.draft {
@@ -153,10 +154,11 @@ fn merge_request_json(
         "state": merge_request.state,
         "created_at": time(merge_request.created_at),
         "updated_at": time(merge_request.updated_at),
-        "merged_at": ended("merged"),
-        "merge_user": merged.then(|| author.clone()),
-        "closed_at": ended("closed"),
-        "closed_by": (merge_request.state == "closed").then(|| author.clone()),
+        "merged_at": merged.map(|merged| time(merged.at)),
+        "merged_by": merged_by,
+        "merge_user": merged_by,
+        "closed_at": closed.then(|| time(merge_request.updated_at)),
+        "closed_by": closed.then(|| author.clone()),
         "target_branch": DEFAULT_BRANCH,
         "source_branch": merge_request.source_branch,
         "source_project_id": project.id,
@@ -179,12 +181,13 @@ fn merge_request_json(
         "merge_error": null,
         "has_conflicts": false,
         "sha": refs.head,
-        "merge_commit_sha": merge_request.merge_commit,
+        "merge_commit_sha": merged.and_then(|merged| merged.merge_commit.as_ref()),
         "squash_commit_sha": null,
-        "squash": false,
+        "squash": merge_request.squash(project),
+        "squash_on_merge": merge_request.squash_on_merge(project),
         "discussion_locked": merge_request.locked.then_some(true),
         "should_remove_source_branch": null,
-        "force_remove_source_branch": true,
+        "force_remove_source_branch": project.merging.remove_source_branch_after_merge,
         "reference": format!("!{iid}"),
         "references": {
             "short": format!("!{iid}"),
@@ -207,6 +210,6 @@ fn merge_request_json(
         "head_pipeline": null,
         "subscribed": user == Some(merge_request.author),
         "first_contribution": false,
-        "user": { "can_merge": project.level(user) >= DEVELOPER },
+        "user": { "can_merge": project.can_merge(user) },
     })
 }

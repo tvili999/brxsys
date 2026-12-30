@@ -13,6 +13,7 @@ mod discussions;
 mod error;
 mod failures;
 mod merge_requests;
+mod merging;
 mod model;
 mod page;
 mod paging;

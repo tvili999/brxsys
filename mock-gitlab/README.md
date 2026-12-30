@@ -58,6 +58,16 @@ A token is taken from the `PRIVATE-TOKEN` header, from `Authorization: Bearer`, 
 | `example/platform/empty` (105) | anna (maintainer), ben | None: its repository is empty |
 | `example/notes` (106) | cara | None |
 | `example/libraries/…` (201 to 224) | anna (maintainer), ben | None. They're there for a second page of projects. |
+| `example/platform/invoices` (108) | anna (developer), ben (maintainer) | `!1` and `!2` are ready, and only ben may merge them |
+
+How a project merges, and who may do it:
+
+| Project | `merge_method` | `squash_option` | Deletes the branch | Who may merge |
+|---|---|---|---|---|
+| invoices | `ff` | `default_on` | no | Maintainers |
+| handbook | `merge` | `always` | yes | Developers |
+| monorepo | `merge` | `never` | yes | Developers |
+| The others | `merge` | `default_off` | yes | Developers |
 
 ### Commits
 
@@ -86,13 +96,13 @@ exists, and the rest is a 404.
 | `GET /version`, `GET /user` | |
 | `GET /personal_access_tokens/self` | The token of the request: its scopes and when it expires |
 | `GET /projects` | In pages, only what the user may see. `membership`, `search` (in the name and the description), `simple`, `sort`, and `order_by` with `created_at`, `id`, `name`, `path`, `updated_at` or `last_activity_at`. Without a token always `simple`. |
-| `GET /projects/:id` | With the user's `permissions` |
+| `GET /projects/:id` | With the user's `permissions`, and how it merges: `merge_method`, `squash_option`, `remove_source_branch_after_merge`, `only_allow_merge_if_pipeline_succeeds` and `only_allow_merge_if_all_discussions_are_resolved` |
 | `GET /projects/:id/repository/branches`, `GET …/tags` | In pages |
 | `GET /projects/:id/repository/commits` | In pages. `ref_name` (a branch, a tag or a commit), `all`, and `order=topo`, where no parent comes before its child. |
 | `GET …/repository/commits/:sha` | Also by the name of a branch or a tag. With `stats`. |
 | `GET …/repository/commits/:sha/diff` | In pages, with `unidiff`. A merge commit is compared with its first parent. |
 | `GET /projects/:id/merge_requests` | In pages. `state`, `search` (in the title and the description), `source_branch`, `sort`, and `order_by` with `created_at`, `updated_at` or `title`. |
-| `GET /projects/:id/merge_requests/:iid` | |
+| `GET /projects/:id/merge_requests/:iid` | With `user.can_merge`, `squash`, `force_remove_source_branch`, `merged_at` and `merge_user` |
 | `GET …/merge_requests/:iid/commits` | In pages, the newest first |
 | `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |
 | `GET …/diffs` | In pages, with `unidiff` |

@@ -8,6 +8,7 @@ use sha1::{Digest, Sha1};
 use crate::{
     diff::File,
     discussions::Discussion,
+    merging::MergeSettings,
     repository::{DEFAULT_BRANCH, Person, Repository},
 };
 
@@ -63,6 +64,7 @@ pub struct Project {
     pub description: &'static str,
     pub created_at: Time,
     pub repository: Repository,
+    pub merging: MergeSettings,
 }
 
 pub struct MergeRequest {
@@ -78,7 +80,8 @@ pub struct MergeRequest {
     pub locked: bool,
     pub author: u64,
     pub source_branch: String,
-    pub merge_commit: Option<String>,
+    pub merged: Option<Merged>,
+    pub squash: Option<bool>,
     pub created_at: Time,
     pub updated_at: Time,
     /// Oldest first, and there's always one.
@@ -93,6 +96,12 @@ pub struct Version {
     pub refs: DiffRefs,
     pub created_at: Time,
     pub files: Vec<File>,
+}
+
+pub struct Merged {
+    pub by: u64,
+    pub at: Time,
+    pub merge_commit: Option<String>,
 }
 
 /// The commits a diff is between: `base` is where the branch started, `start` where the target
