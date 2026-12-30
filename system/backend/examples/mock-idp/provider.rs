@@ -3,10 +3,11 @@ use std::{collections::HashMap, sync::Arc};
 use axum::{
     Form, Json, Router,
     extract::{Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
-    routing::get,
+    routing::{get, post},
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use jsonwebtoken::get_current_timestamp;
 use reqwest::Url;
 use serde::Deserialize;
@@ -14,9 +15,11 @@ use serde_json::{Value, json};
 
 use crate::{
     Idp,
+    claims::{TOKEN_SECONDS, claims},
     codes::Login,
     people::{PEOPLE, Person},
-    settings::{CLIENT_ID, Settings},
+    random_text,
+    settings::{CLIENT_ID, CLIENT_SECRET, Settings},
 };
 
 const SCOPES: [&str; 3] = ["openid", "profile", "email"];
@@ -28,6 +31,7 @@ pub fn router() -> Router<Arc<Idp>> {
     Router::new()
         .route(&own(".well-known/openid-configuration"), get(discovery))
         .route(&own("jwks/"), get(published_keys))
+        .route("/application/o/token/", post(token))
         .route(
             "/application/o/authorize/",
             get(show_login_page).post(log_in),
@@ -181,4 +185,85 @@ async fn log_in(
     let person = Person::find(&choice.person).ok_or(Refusal::OnOwnPage("Unknown person"))?;
     let code = idp.codes.lock().unwrap().issue(request.login(person));
     Ok(Redirect::to(request.answer(&[("code", &code)]).as_str()))
+}
+
+enum TokenError {
+    InvalidClient,
+    InvalidGrant,
+}
+
+impl IntoResponse for TokenError {
+    fn into_response(self) -> Response {
+        let (error, description) = match self {
+            Self::InvalidClient => (
+                "invalid_client",
+                "Client authentication failed (e.g., unknown client, no client authentication \
+                 included, or unsupported authentication method)",
+            ),
+            Self::InvalidGrant => (
+                "invalid_grant",
+                "The provided authorization grant or refresh token is invalid, expired, revoked, \
+                 does not match the redirection URI used in the authorization request, or was \
+                 issued to another client",
+            ),
+        };
+        let body = json!({
+            "error": error,
+            "error_description": description,
+            "request_id": random_text(),
+        });
+        (StatusCode::BAD_REQUEST, uncached(body)).into_response()
+    }
+}
+
+fn uncached(body: Value) -> impl IntoResponse {
+    (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::PRAGMA, "no-cache"),
+        ],
+        Json(body),
+    )
+}
+
+async fn token(
+    State(idp): State<Arc<Idp>>,
+    headers: HeaderMap,
+    Form(parameters): Form<Parameters>,
+) -> Result<impl IntoResponse, TokenError> {
+    let parameter = |name: &str| parameters.get(name).map(String::as_str);
+    if !is_our_client(&headers) {
+        return Err(TokenError::InvalidClient);
+    }
+    if parameter("grant_type") != Some("authorization_code") {
+        return Err(TokenError::InvalidGrant);
+    }
+    let now = get_current_timestamp();
+    let login = idp
+        .codes
+        .lock()
+        .unwrap()
+        .redeem(
+            parameter("code").unwrap_or_default(),
+            parameter("redirect_uri").unwrap_or_default(),
+            parameter("code_verifier"),
+            now,
+        )
+        .ok_or(TokenError::InvalidGrant)?;
+    let claims = claims(&login, &idp.settings.issuer(), now);
+    Ok(uncached(json!({
+        "access_token": random_text(),
+        "token_type": "Bearer",
+        "scope": login.scopes.join(" "),
+        "expires_in": TOKEN_SECONDS,
+        "id_token": idp.keys.sign(&claims),
+    })))
+}
+
+fn is_our_client(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok()?.strip_prefix("Basic "))
+        .and_then(|encoded| STANDARD.decode(encoded).ok())
+        .is_some_and(|sent| sent == format!("{CLIENT_ID}:{CLIENT_SECRET}").as_bytes())
 }

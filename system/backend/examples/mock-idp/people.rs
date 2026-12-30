@@ -1,4 +1,5 @@
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Person {
@@ -50,5 +51,12 @@ pub const PEOPLE: [Person; 6] = [
 impl Person {
     pub fn find(username: &str) -> Option<&'static Self> {
         PEOPLE.iter().find(|person| person.username == username)
+    }
+
+    pub fn sub(&self) -> String {
+        format!(
+            "{:x}",
+            Sha256::digest(format!("mock-idp {}", self.username))
+        )
     }
 }

@@ -1,6 +1,7 @@
 use aws_lc_rs::{
+    rand::SystemRandom,
     rsa::{KeyPair, KeySize},
-    signature::KeyPair as _,
+    signature::{KeyPair as _, RSA_PKCS1_SHA256},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
@@ -31,5 +32,21 @@ impl Keys {
                 "e": encoded(key.exponent().big_endian_without_leading_zero()),
             }]
         })
+    }
+
+    pub fn sign(&self, claims: &Value) -> String {
+        let header = json!({ "alg": "RS256", "kid": self.id, "typ": "JWT" });
+        let part = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
+        let signed = format!("{}.{}", part(&header), part(claims));
+        let mut signature = vec![0; self.published.public_modulus_len()];
+        self.published
+            .sign(
+                &RSA_PKCS1_SHA256,
+                &SystemRandom::new(),
+                signed.as_bytes(),
+                &mut signature,
+            )
+            .expect("failed to sign");
+        format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature))
     }
 }

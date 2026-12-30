@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use reqwest::Url;
 
 pub const CLIENT_ID: &str = "brxsys";
+pub const CLIENT_SECRET: &str = "mock-secret";
 
 const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:8930";
 const DEFAULT_EXTERNAL_URL: &str = "http://localhost:8930";
