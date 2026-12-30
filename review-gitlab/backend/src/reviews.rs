@@ -29,6 +29,7 @@ async fn provider(_user: User, State(state): State<AppState>) -> Result<Json<Pro
     Ok(Json(Provider {
         name: "GitLab".into(),
         addresses: servers.into_iter().map(|server| server.address).collect(),
+        projects: false,
         discussions: true,
     }))
 }
