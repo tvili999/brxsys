@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use serde_json::{Value, json};
 
@@ -17,6 +17,7 @@ use crate::{
     page,
     push::{self, Push},
     sample,
+    situations::Situation,
 };
 
 pub fn router() -> Router<Shared> {
@@ -24,6 +25,7 @@ pub fn router() -> Router<Shared> {
         .route("/reset", post(reset))
         .route("/requests", get(requests).delete(clear))
         .route(&format!("{PATH}/push"), post(push))
+        .route(PATH, put(situation))
         .route("/failures", get(failures).post(fail).delete(work))
         .route("/failures/{id}", delete(work_again))
         .merge(page::api())
@@ -113,4 +115,18 @@ async fn push(
     let version = push::push(&mut gitlab, at, &push)?;
     gitlab.revision += 1;
     Ok((StatusCode::CREATED, Json(json!({ "version_id": version }))))
+}
+
+async fn situation(
+    State(mock): State<Shared>,
+    Path((project, iid)): Path<(String, String)>,
+    situation: Result<Json<Situation>, JsonRejection>,
+) -> ApiResult<StatusCode> {
+    let Json(situation) = situation.map_err(|error| ApiError::invalid(&error.body_text()))?;
+    situation.check()?;
+    let mut gitlab = mock.gitlab();
+    let at = merge_requests::locate(&gitlab, &project, &iid, |_| true)?;
+    situation.put(&mut gitlab.merge_requests[at]);
+    gitlab.revision += 1;
+    Ok(StatusCode::NO_CONTENT)
 }

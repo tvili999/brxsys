@@ -50,7 +50,7 @@ async fn branches(
             "merged": !default && on_default.contains(head.as_str()),
             "protected": default,
             "developers_can_push": false,
-            "developers_can_merge": false,
+            "developers_can_merge": default && project.merging.developers_can_merge,
             "can_push": project.level(user) >= needed,
             "default": default,
             "web_url": format!("{}/{}/-/tree/{name}", mock.url.base, project.path),

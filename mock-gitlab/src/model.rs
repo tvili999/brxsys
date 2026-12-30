@@ -8,7 +8,10 @@ use sha1::{Digest, Sha1};
 use crate::{
     diff::File,
     discussions::Discussion,
-    repository::{DEFAULT_BRANCH, Person, Repository},
+    merging::MergeSettings,
+    pipelines::Pipeline,
+    rebasing::Rebase,
+    repository::{DEFAULT_BRANCH, Person, Repository, Signature},
 };
 
 pub type Time = DateTime<Utc>;
@@ -63,6 +66,7 @@ pub struct Project {
     pub description: &'static str,
     pub created_at: Time,
     pub repository: Repository,
+    pub merging: MergeSettings,
 }
 
 pub struct MergeRequest {
@@ -78,7 +82,13 @@ pub struct MergeRequest {
     pub locked: bool,
     pub author: u64,
     pub source_branch: String,
-    pub merge_commit: Option<String>,
+    pub merged: Option<Merged>,
+    pub rebase: Option<Rebase>,
+    pub merge_error: Option<&'static str>,
+    pub squash: Option<bool>,
+    pub remove_source_branch: Option<bool>,
+    pub made_to_conflict: bool,
+    pub made_merge_status: Option<String>,
     pub created_at: Time,
     pub updated_at: Time,
     /// Oldest first, and there's always one.
@@ -93,6 +103,14 @@ pub struct Version {
     pub refs: DiffRefs,
     pub created_at: Time,
     pub files: Vec<File>,
+    pub pipeline: Option<Pipeline>,
+}
+
+pub struct Merged {
+    pub by: u64,
+    pub at: Time,
+    pub merge_commit: Option<String>,
+    pub squash_commit: Option<String>,
 }
 
 /// The commits a diff is between: `base` is where the branch started, `start` where the target
@@ -110,6 +128,10 @@ pub struct DiffRefs {
 impl MergeRequest {
     pub fn latest(&self) -> &Version {
         self.versions.last().expect("there's always a version")
+    }
+
+    pub fn latest_mut(&mut self) -> &mut Version {
+        self.versions.last_mut().expect("there's always a version")
     }
 
     pub fn merge_message(&self, project: &str) -> String {
@@ -174,15 +196,27 @@ impl Gitlab {
 
     pub fn try_merging(&mut self, at: usize) {
         let merge_request = &self.merge_requests[at];
-        let author = self.user(merge_request.author).person();
-        let mut projects = self.projects.iter_mut();
-        let project = projects
-            .find(|it| it.id == merge_request.project)
-            .expect("ids come from the data");
+        let version = merge_request.latest();
+        let has_changes = !version.files.is_empty();
+        if merge_request.state != "opened" || !has_changes || merge_request.made_to_conflict {
+            return;
+        }
+        let project = self.project(merge_request.project);
+        let repository = &project.repository;
+        let target = &repository.branches[DEFAULT_BRANCH];
+        let Some(changes) = repository.changes_onto(target, &version.files) else {
+            return;
+        };
+        let parents = vec![target.clone(), version.refs.head.clone()];
         let message = merge_request.merge_message(project.path);
-        project
-            .repository
-            .add_trial_merge(merge_request, &message, author);
+        let newest = repository.newest_commit_at();
+        let at = newest.map_or(merge_request.updated_at, |newest| {
+            newest.max(merge_request.updated_at)
+        });
+        let signature = Signature::by(self.user(merge_request.author).person(), at);
+        let project = merge_request.project;
+        self.repository_mut(project)
+            .add_unreferenced(parents, &message, signature, changes);
     }
 
     /// The user as they're shown in other things, e.g. a note's author. `url` is the mock's.

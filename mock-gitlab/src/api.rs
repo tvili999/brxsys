@@ -4,13 +4,13 @@ use axum::{Json, Router, extract::State, middleware, routing::get};
 use serde_json::{Value, json};
 
 use crate::{
-    Shared,
+    Shared, accepting,
     auth::Caller,
     commits, discussions,
     error::{ApiError, ApiResult},
     merge_requests,
     model::time,
-    projects, refs, traffic, versions,
+    projects, rebasing, refs, traffic, versions,
 };
 
 pub fn router(mock: Shared) -> Router<Shared> {
@@ -22,6 +22,8 @@ pub fn router(mock: Shared) -> Router<Shared> {
         .merge(commits::router())
         .merge(refs::router())
         .merge(merge_requests::router())
+        .merge(accepting::router())
+        .merge(rebasing::router())
         .merge(versions::router())
         .merge(discussions::router())
         .fallback(async || ApiError::no_route())

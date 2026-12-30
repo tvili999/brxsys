@@ -5,7 +5,7 @@ use std::{
 
 use crate::{
     diff::File,
-    model::{MergeRequest, Time, sha},
+    model::{Time, sha},
 };
 
 pub const DEFAULT_BRANCH: &str = "main";
@@ -36,6 +36,7 @@ impl Signature {
     }
 }
 
+#[derive(Clone)]
 pub struct Commit {
     pub id: String,
     pub parents: Vec<String>,
@@ -120,21 +121,6 @@ impl Repository {
         let id = self.add_unreferenced(parents, message, signature, changes);
         self.branches.insert(branch.to_owned(), id.clone());
         id
-    }
-
-    pub fn add_trial_merge(&mut self, merge_request: &MergeRequest, message: &str, by: Person) {
-        let version = merge_request.latest();
-        if merge_request.state != "opened" || version.files.is_empty() {
-            return;
-        }
-        let target = self.branches[DEFAULT_BRANCH].clone();
-        let newest = self.newest_commit_at().unwrap_or(merge_request.updated_at);
-        self.add_unreferenced(
-            vec![target, version.refs.head.clone()],
-            message,
-            Signature::by(by, newest.max(merge_request.updated_at)),
-            version.files.clone(),
-        );
     }
 
     pub fn find(&self, name: &str) -> Option<&Commit> {

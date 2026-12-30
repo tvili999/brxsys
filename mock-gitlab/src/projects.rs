@@ -181,6 +181,9 @@ fn project_json(gitlab: &Gitlab, project: &Project, user: Option<u64>, url: &str
     body["empty_repo"] = project.repository.is_empty().into();
     body["updated_at"] = body["last_activity_at"].clone();
     body["merge_requests_enabled"] = true.into();
+    if let (Value::Object(body), Value::Object(merging)) = (&mut body, json!(project.merging)) {
+        body.extend(merging);
+    }
     body["permissions"] = json!({
         "project_access": (level > 0).then(|| json!({ "access_level": level })),
         "group_access": null,

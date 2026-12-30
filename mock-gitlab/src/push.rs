@@ -10,6 +10,7 @@ use crate::{
     discussions::{self, Discussion},
     error::{ApiError, ApiResult},
     model::{DiffRefs, Gitlab, MergeRequest, Version},
+    pipelines::{Pipeline, Status},
     repository::Signature,
 };
 
@@ -36,23 +37,62 @@ struct ChangeLine {
 /// Gives the new version's id.
 pub fn push(gitlab: &mut Gitlab, at: usize, push: &Push) -> ApiResult<u64> {
     let merge_request = &gitlab.merge_requests[at];
+    let project = gitlab.project(merge_request.project);
+    if !project
+        .repository
+        .branches
+        .contains_key(&merge_request.source_branch)
+    {
+        return Err(ApiError::invalid("the source branch was deleted"));
+    }
     let files = next_files(merge_request, push)?;
-    let (id, author) = (merge_request.id, merge_request.author);
-    let number = merge_request.versions.len() + 1;
+    let author = merge_request.author;
     let changes = between(&merge_request.latest().files, &files);
-    let (project, branch) = (merge_request.project, merge_request.source_branch.clone());
+    let (project, branch) = (project.id, merge_request.source_branch.clone());
     let refs = merge_request.latest().refs.clone();
-    let title = format!("Push version {number}");
+    let title = format!("Push version {}", merge_request.versions.len() + 1);
     let signature = Signature::by(gitlab.user(author).person(), Utc::now());
     let head = gitlab
         .repository_mut(project)
         .commit_to(&branch, &title, signature, changes);
-    let merge_request = &gitlab.merge_requests[at];
-    let version = Version {
-        id: id * 100 + number as u64,
+    let next = Next {
+        by: author,
+        added: format!(
+            "added 1 commit\n\n<ul><li>{} - {title}</li></ul>",
+            &head[..8]
+        ),
         refs: DiffRefs { head, ..refs },
+        files,
+    };
+    gitlab.merge_requests[at].merge_error = None;
+    Ok(add_version(gitlab, at, next))
+}
+
+pub struct Next {
+    pub by: u64,
+    pub refs: DiffRefs,
+    pub files: Vec<File>,
+    pub added: String,
+}
+
+pub fn add_version(gitlab: &mut Gitlab, at: usize, next: Next) -> u64 {
+    let Next {
+        by,
+        refs,
+        files,
+        added,
+    } = next;
+    let merge_request = &gitlab.merge_requests[at];
+    let number = merge_request.versions.len() + 1;
+    let version = Version {
+        id: merge_request.id * 100 + number as u64,
+        refs,
         created_at: Utc::now(),
         files,
+        pipeline: merge_request.latest().pipeline.map(|_| Pipeline {
+            status: Status::Running,
+            since: Utc::now(),
+        }),
     };
     let version_id = version.id;
     let link = format!(
@@ -81,24 +121,21 @@ pub fn push(gitlab: &mut Gitlab, at: usize, push: &Push) -> ApiResult<u64> {
     }
     for (index, position) in outdated {
         let body = format!("changed this line in [version {number} of the diff]({link})");
-        let mut note = gitlab.new_note(discussions::Kind::System, author, &body, Utc::now());
+        let mut note = gitlab.new_note(discussions::Kind::System, by, &body, Utc::now());
         note.position = Some(position);
         gitlab.merge_requests[at].discussions[index]
             .notes
             .push(note);
     }
 
-    let commit = &version.refs.head[..8];
-    let body = format!(
-        "added 1 commit\n\n<ul><li>{commit} - {title}</li></ul>\n\n[Compare with previous version]({link})"
-    );
-    let note = gitlab.new_note(discussions::Kind::System, author, &body, Utc::now());
+    let body = format!("{added}\n\n[Compare with previous version]({link})");
+    let note = gitlab.new_note(discussions::Kind::System, by, &body, Utc::now());
     let merge_request = &mut gitlab.merge_requests[at];
     merge_request.discussions.push(Discussion::new(note));
     merge_request.versions.push(version);
     merge_request.updated_at = Utc::now();
     gitlab.try_merging(at);
-    Ok(version_id)
+    version_id
 }
 
 fn next_files(merge_request: &MergeRequest, push: &Push) -> ApiResult<Vec<File>> {

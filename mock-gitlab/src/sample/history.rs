@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use super::days_ago;
 use crate::{
     diff::{File, between},
-    model::{DiffRefs, MergeRequest, Time, Version},
+    model::{DiffRefs, MergeRequest, Merged, Time, Version},
     repository::{DEFAULT_BRANCH, Person, Repository, Signature, Tag},
 };
 
@@ -128,6 +128,7 @@ impl History {
                 },
                 created_at: pushed_at,
                 files: self.changes_of_branches[&branch].clone(),
+                pipeline: None,
             });
         }
         MergeRequest {
@@ -141,7 +142,13 @@ impl History {
             locked: false,
             author: opened.author,
             source_branch: branch,
-            merge_commit: None,
+            merged: None,
+            rebase: None,
+            merge_error: None,
+            squash: None,
+            remove_source_branch: None,
+            made_to_conflict: false,
+            made_merge_status: None,
             created_at: days_ago(5),
             updated_at: days_ago(1),
             versions,
@@ -153,17 +160,22 @@ impl History {
         &mut self,
         merge_request: &mut MergeRequest,
         project: &str,
-        by: Person,
+        (by, person): (u64, Person),
         at: Time,
     ) {
         let message = merge_request.merge_message(project);
         let commit = self.merge(
             &merge_request.source_branch,
             &message,
-            Signature::by(by, at),
+            Signature::by(person, at),
         );
         merge_request.state = "merged";
-        merge_request.merge_commit = Some(commit);
+        merge_request.merged = Some(Merged {
+            by,
+            at,
+            merge_commit: Some(commit),
+            squash_commit: None,
+        });
         merge_request.updated_at = at;
     }
 }

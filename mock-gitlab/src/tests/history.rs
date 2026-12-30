@@ -28,14 +28,17 @@ fn texts_of_commits(repository: &Repository) -> BTreeMap<&str, Texts> {
     texts_by_commit
 }
 
-#[test]
-fn every_commit_changes_what_its_first_parent_has() {
-    let client = Client::new();
+pub fn check_that_every_commit_changes_what_its_first_parent_has(client: &Client) {
     let gitlab = client.mock.gitlab();
     for project in &gitlab.projects {
         let texts = texts_of_commits(&project.repository);
         assert_eq!(texts.len(), project.repository.commits().len());
     }
+}
+
+#[test]
+fn every_commit_changes_what_its_first_parent_has() {
+    check_that_every_commit_changes_what_its_first_parent_has(&Client::new());
 }
 
 #[tokio::test]

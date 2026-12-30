@@ -10,6 +10,7 @@ use super::{
 use crate::{
     diff::File,
     discussions::{Discussion, Kind},
+    merging::{MergeSettings, SquashOption},
     model::{DEVELOPER, Gitlab, MergeRequest, Project, Time},
     repository::{Person, Signature},
 };
@@ -94,6 +95,10 @@ pub fn monorepo() -> (Project, Vec<MergeRequest>) {
         description: "Over 1,000 commits and 100 branches",
         created_at: days_ago(390),
         repository: history.repository,
+        merging: MergeSettings {
+            squash_option: SquashOption::Never,
+            ..MergeSettings::default()
+        },
     };
     (project, merge_requests)
 }
@@ -136,7 +141,7 @@ fn open(history: &mut History, iid: u64) -> MergeRequest {
 
 fn close(history: &mut History, mut merge_request: MergeRequest, at: Time) -> MergeRequest {
     if is_merged(merge_request.iid) {
-        history.accept(&mut merge_request, PATH, ben(), at);
+        history.accept(&mut merge_request, PATH, (BEN, ben()), at);
     } else if merge_request.iid.is_multiple_of(2) {
         merge_request.state = "closed";
         merge_request.updated_at = at;

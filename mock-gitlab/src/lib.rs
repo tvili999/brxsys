@@ -4,6 +4,7 @@
 // For the `json!` of a merge request, which has many fields.
 #![recursion_limit = "256"]
 
+mod accepting;
 mod api;
 mod auth;
 mod commits;
@@ -13,16 +14,21 @@ mod discussions;
 mod error;
 mod failures;
 mod merge_requests;
+mod merging;
 mod model;
 mod page;
 mod paging;
 mod params;
+mod pipelines;
 mod positions;
 mod projects;
 mod push;
+mod rebasing;
 mod refs;
+mod replaying;
 mod repository;
 mod sample;
+mod situations;
 #[cfg(test)]
 mod tests;
 mod traffic;

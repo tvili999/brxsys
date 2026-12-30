@@ -1,15 +1,19 @@
 //! Tests of the mock through its API, as a client sees it.
 
+mod accepting;
 mod commits;
 mod discussions;
 mod failures;
 mod history;
 mod lists;
 mod merge_requests;
+mod merge_status;
 mod page;
 mod positions;
 mod push;
+mod rebasing;
 mod routes;
+mod situations;
 mod traffic;
 mod user;
 mod versions;
