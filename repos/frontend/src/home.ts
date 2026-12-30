@@ -184,6 +184,14 @@ export class Home {
     })
   }
 
+  private follow(favorite: Favorite, project: Project) {
+    const { address, name, group } = project
+    if (favorite.address === address && favorite.name === name && favorite.group === group) return
+    const others = this.state.favorites!.filter((other) => other.address !== address || other === favorite)
+    this.show({ favorites: others.map((other) => (other === favorite ? { address, name, group, addedAt: favorite.addedAt } : other)) })
+    this.save(() => this.saved.follow(favorite.address, project))
+  }
+
   private save(send: () => Promise<void>) {
     this.changes++
     this.saving = this.saving.then(send).then(
@@ -231,6 +239,8 @@ export class Home {
       hostTroubles: without(this.state.hostTroubles, host),
       projectTroubles: without(this.state.projectTroubles, address, project.address),
     })
+    const favorite = this.state.favorites?.find((other) => other.address === address)
+    if (favorite) this.follow(favorite, project)
     this.keepNumbers()
   }
 

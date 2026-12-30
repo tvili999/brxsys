@@ -132,6 +132,19 @@ describe('the favorites', () => {
     expect(home.snapshot().numbers.has(`${ONE}b`)).toBe(true)
   })
 
+  it('follow a renamed project, also to one that’s there already', async () => {
+    const { world: git, home, shown } = world(`${ONE}old`, `${ONE}b`, `${ONE}new`)
+    git.behave[ONE] = (address) => {
+      const url = address.replace('old', 'new')
+      return Response.json({ ...named(url), url, open_reviews: 1 })
+    }
+    home.open()
+    await settle()
+    expect(shown()).toEqual(['new', 'b'])
+    expect(git.saved.map(({ name }) => name).sort()).toEqual(['b', 'new'])
+    expect(home.snapshot().numbers.get(`${ONE}new`)?.openReviews).toBe(1)
+  })
+
   it('aren’t asked for again while they’re fresh', async () => {
     const { world: git, home } = world(`${ONE}a`)
     home.open()
