@@ -7,7 +7,10 @@ const MERGE_REQUEST: &str = "/mock/projects/101/merge_requests/1";
 #[tokio::test]
 async fn it_is_served_also_under_a_path() {
     for (url, paths) in [
-        ("http://localhost:8929", &["/", "/page.js", "/page.css"][..]),
+        (
+            "http://localhost:8929",
+            &["/", "/page.js", "/merging.js", "/page.css"][..],
+        ),
         (
             "http://localhost:8929/gitlab",
             &["/gitlab", "/gitlab/", "/gitlab/page.js"],
@@ -32,6 +35,15 @@ async fn the_addresses_of_the_api_lead_to_it() {
         (
             "/gitlab/-/user_settings/personal_access_tokens?name=x",
             "/gitlab/#/users",
+        ),
+        (
+            "/gitlab/example/platform/payments/-/pipelines/7002401",
+            "/gitlab/#/mr/example%2Fplatform%2Fpayments/4",
+        ),
+        ("/gitlab/example/handbook", "/gitlab/#/"),
+        (
+            "/gitlab/example/platform/web/shop/-/tree/feature-1",
+            "/gitlab/#/",
         ),
     ] {
         let answer = client.get(path, "").await;

@@ -7,7 +7,10 @@
 //! its own session, like any session's.
 //!
 //! How many subagents may run at once, per session and in all, is in the agent's settings (see
-//! `settings.rs`). A subagent's run ends when its parent's run does (see `Runs::start`).
+//! `settings.rs`). A subagent goes on when its parent's answer ends, and still counts towards both
+//! limits. Its report isn't delivered by itself: a later answer of the parent gets it with
+//! `agents_wait`. Stopping the parent's run stops it, whichever answer started it, and deleting the
+//! parent deletes it. The package that started the parent can stop it too (see `Runs::end_subagents`).
 
 use std::{future::Future, pin::Pin, time::Duration};
 
@@ -71,7 +74,11 @@ pub fn definitions(providers: &[Provider], branches: bool) -> Vec<ToolDefinition
                  you and reports back, while you go on. It has your tools (but can't start \
                  subagents) and your approval rules, and can't ask the user anything: give it \
                  everything it needs in the prompt, and say what its report should hold. Returns \
-                 its session id at once; get its report with agents_wait.\n\nSubagents pay off \
+                 its session id at once; get its report with agents_wait.\n\nA subagent goes on \
+                 after your answer ends, but its report isn't delivered by itself, and its end \
+                 doesn't start a new answer: wait for it before you end yours when you need the \
+                 report for it, else get it with agents_wait in a later answer. When the user \
+                 stops your answer, your subagents stop too.\n\nSubagents pay off \
                  for independent jobs that can run at the same time, and for big explorations \
                  (searching a codebase, reading many files) whose details you don't need, only \
                  the result. They don't for small jobs, or when several of them would edit the \
@@ -269,6 +276,11 @@ async fn start(caller: &Caller<'_>, input: StartInput) -> Result<Value, String> 
     let runs = &state.runs;
     // Counting and starting in one go, so two starts don't both take the last place.
     let _starting = runs.subagent_starts.lock().await;
+    if !runs.may_start_subagents(caller.session) {
+        return Err("this session's work is over, as the package that started it said, so it can't \
+                    start subagents any more in this answer"
+            .into());
+    }
     let limits = settings::load(&state.db).await.map_err(api_error)?;
     let own = runs.running_subagents(Some(caller.session));
     if own as i64 >= limits.max_subagents_per_session {
@@ -885,7 +897,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stopping_or_ending_the_parent_stops_them() {
+    async fn stopping_the_parent_stops_them() {
         let agent = Agent::new().await;
         let parent_id = parent(&agent, "hang").await;
         let a = start(&agent, parent_id, "hang").await.unwrap();
@@ -903,12 +915,79 @@ mod tests {
         assert_eq!(reports[0].0, "stopped");
         assert_eq!(reports[1].0, "stopped");
 
-        // A parent whose turn ends doesn't wait for them either.
+        // Stopping a later run stops one that an earlier run started.
         let parent_id = parent(&agent, "sleep 400").await;
         let c = start(&agent, parent_id, "hang").await.unwrap();
         agent.ended(parent_id).await;
-        let reports = wait(&agent, parent_id, &[c], 10).await;
-        assert_eq!(reports[0].0, "stopped");
+        assert_eq!(agent.send(parent_id, "hang").await, StatusCode::ACCEPTED);
+        assert_eq!(wait(&agent, parent_id, &[c], 0).await[0].0, "running");
+        let path = format!("/sessions/{parent_id}/stop");
+        let (code, _) = agent.call("POST", &path, Some(1), None).await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        assert_eq!(wait(&agent, parent_id, &[c], 10).await[0].0, "stopped");
+    }
+
+    #[tokio::test]
+    async fn subagents_go_on_after_the_parents_answer() {
+        let agent = Agent::new().await;
+        // It finishes, or fails.
+        for (text, end) in [("sleep 400", "end_turn"), ("fail", "error")] {
+            let parent_id = parent(&agent, text).await;
+            let c = start(&agent, parent_id, "sleep 1500").await.unwrap();
+            assert_eq!(agent.ended(parent_id).await["last_end"], end);
+            assert_eq!(wait(&agent, parent_id, &[c], 0).await[0].0, "running");
+            // It still counts.
+            assert_eq!(agent.state.runs.running_subagents(Some(parent_id)), 1);
+            let reports = wait(&agent, parent_id, &[c], 10).await;
+            assert_eq!(reports, [("done".to_owned(), json!("slept"))]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_later_answer_gets_the_report() {
+        let agent = Agent::new().await;
+        let parent_id = parent(&agent, "sleep 300").await;
+        let between = start(&agent, parent_id, "sleep 600").await.unwrap();
+        let during = start(&agent, parent_id, "sleep 2000").await.unwrap();
+        agent.ended(parent_id).await;
+        // One ends while the parent has no run, the other during a run that didn't start it.
+        agent.ended(between).await;
+        assert_eq!(agent.send(parent_id, "hang").await, StatusCode::ACCEPTED);
+        let reports = wait(&agent, parent_id, &[between, during], 10).await;
+        let done = ("done".to_owned(), json!("slept"));
+        assert_eq!(reports, [done.clone(), done]);
+        // That run's page hears of the one that ended during it.
+        let events = events(&agent, parent_id).await;
+        assert!(events.contains(&format!(r#""id":{during}"#)), "{events}");
+        assert!(events.contains(r#""status":"done""#), "{events}");
+        agent.state.runs.stop(parent_id);
+    }
+
+    /// As the kanban does when a step has reported, while the step's session still answers.
+    #[tokio::test]
+    async fn a_package_ends_the_subagents_but_not_the_answer() {
+        let agent = Agent::new().await;
+        let parent_id = parent(&agent, "sleep 1500").await;
+        let a = start(&agent, parent_id, "hang").await.unwrap();
+        let path = format!("/automations/sessions/{parent_id}/subagents/stop");
+        let end = async |user: i64| {
+            agent.call("POST", &format!("{path}?user={user}"), None, None).await.0
+        };
+        assert_eq!(end(2).await, StatusCode::NOT_FOUND);
+        assert!(agent.state.runs.is_running(a));
+        assert_eq!(end(1).await, StatusCode::NO_CONTENT);
+        assert!(!agent.state.runs.is_running(a), "answered before it ended");
+        assert!(agent.state.runs.is_running(parent_id));
+        let err = start(&agent, parent_id, "hang").await.unwrap_err();
+        assert!(err.contains("can't start subagents any more"), "{err}");
+        assert_eq!(agent.ended(parent_id).await["last_end"], "end_turn");
+
+        // A later answer, e.g. to the user, may start them again. One without a run can be ended too.
+        assert_eq!(agent.send(parent_id, "sleep 300").await, StatusCode::ACCEPTED);
+        let b = start(&agent, parent_id, "hang").await.unwrap();
+        agent.ended(parent_id).await;
+        assert_eq!(end(1).await, StatusCode::NO_CONTENT);
+        assert_eq!(wait(&agent, parent_id, &[b], 0).await[0].0, "stopped");
     }
 
     /// Waits until the fake package `tooly` has the session's call of the tool.
@@ -1164,5 +1243,6 @@ mod tests {
                 || description.ends_with("- small (SMALL, Provider)")
         );
         assert!(description.contains("same files"));
+        assert!(description.contains("goes on after your answer ends"));
     }
 }

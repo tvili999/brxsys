@@ -156,6 +156,24 @@ impl Params {
         }
     }
 
+    pub fn choice(&self, key: &str, choices: &[&'static str]) -> ApiResult<&'static str> {
+        let Some(sent) = self.text(key)? else {
+            return Ok(choices[0]);
+        };
+        let mut choices = choices.iter();
+        choices
+            .find(|choice| **choice == sent)
+            .copied()
+            .ok_or_else(|| {
+                ApiError::invalid(&format!("{} does not have a valid value", self.name(key)))
+            })
+    }
+
+    pub fn words(&self, key: &str) -> ApiResult<Vec<String>> {
+        let text = self.text(key)?.unwrap_or_default().to_lowercase();
+        Ok(text.split_whitespace().map(str::to_owned).collect())
+    }
+
     /// The parameters inside another one.
     pub fn inside(&self, key: &str) -> ApiResult<Option<Params>> {
         match self.get(key) {

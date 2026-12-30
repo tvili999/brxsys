@@ -40,6 +40,7 @@ pub fn router() -> Router<AppState> {
         .route("/automations/sessions", post(start))
         .route("/automations/sessions/{id}", get(status).delete(delete))
         .route("/automations/sessions/{id}/stop", post(stop))
+        .route("/automations/sessions/{id}/subagents/stop", post(stop_subagents))
         .route("/automations/sessions/{id}/messages", post(send))
 }
 
@@ -381,7 +382,7 @@ async fn send(
     Ok((StatusCode::ACCEPTED, Json(sent)))
 }
 
-/// Stops the session's run, if it has one.
+/// Stops the session's run, if it has one, and its subagents.
 async fn stop(
     caller: Caller,
     State(state): State<AppState>,
@@ -391,6 +392,23 @@ async fn stop(
     let user = caller.acting_as(of.user)?;
     sessions::transcript(&state.db, user, id).await?;
     state.runs.stop(id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Stops the session's subagents, for a package whose work for the session is over while its run may
+/// still be saying so: the run goes on, but can't start any more. Answers once they've ended; 409 when
+/// one doesn't in time.
+async fn stop_subagents(
+    caller: Caller,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Query(of): Query<Of>,
+) -> Result<StatusCode, ApiError> {
+    let user = caller.acting_as(of.user)?;
+    sessions::ensure_owned(&state.db, user, id).await?;
+    if !state.runs.end_subagents(id).await {
+        return Err(ApiError::Conflict("a subagent didn't stop in time; try again".into()));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -409,7 +427,10 @@ async fn delete(
 pub(crate) mod tests {
     use std::{
         collections::HashMap,
-        sync::atomic::{AtomicUsize, Ordering},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
         time::Duration,
     };
 
@@ -453,12 +474,19 @@ pub(crate) mod tests {
     /// subagents that started, and answers what the last calls gave; `recall` answers the
     /// conversation's first line. `read <name>` reads that file in the shared folder, and answers what it got; `study
     /// <name>` too, but only answers that it `studied` it. Questions about folding (see `runs/fold.rs`)
-    /// it answers by the words in what they quote: see [`on_the_side`]. What it's
-    /// asked in a session or beside one is kept in [`ASKED`]. Its file store has two files, [`DOCX`] and [`PNG`].
+    /// it answers by the words in what they quote: see [`on_the_side`].
+    /// News of the session that end the user's text count without their closing bracket, so the session's
+    /// last message can be any of these too. What it's asked in a session or beside one is kept in
+    /// [`Asked`]. Its file store has two files, [`DOCX`] and [`PNG`].
     /// The speech-to-text provider `hears` says how much audio it got (see [`fake_listen`]); `deaf`
     /// doesn't answer. The text-to-speech provider `speaks` answers with who says what, but for its
     /// voice `gone`; `mute` doesn't answer.
     pub(crate) async fn fake_system() -> String {
+        fake_system_keeping(Asked::default()).await
+    }
+
+    /// The same, with what its provider is asked kept in `asked`.
+    async fn fake_system_keeping(asked: Asked) -> String {
         let fake = Router::new()
             .route(
                 "/api/files/{id}/meta",
@@ -646,7 +674,7 @@ pub(crate) mod tests {
             )
             .route(
                 "/pkg/fake/ai/v1/messages",
-                post(|Json(request): Json<MessagesRequest>| async move {
+                post(async move |Json(request): Json<MessagesRequest>| {
                     let said = request
                         .messages
                         .iter()
@@ -655,8 +683,12 @@ pub(crate) mod tests {
                         .map(|message| message.text())
                         .find(|text| !text.is_empty())
                         .unwrap_or_default();
+                    let said = match said.strip_suffix(']') {
+                        Some(news) if news.contains("[News of the session: ") => news.to_owned(),
+                        _ => said,
+                    };
                     if request.session.is_some() || request.branch_of.is_some() {
-                        ASKED.lock().unwrap().push(request.clone());
+                        asked.lock().unwrap().push(request.clone());
                     }
                     // What `count` took: a prompt that grows with the conversation, part of it read
                     // from the cache, and a short reply.
@@ -1029,10 +1061,9 @@ pub(crate) mod tests {
         Some(format!("the note about: {request}"))
     }
 
-    /// What the fake provider was asked in sessions and their branches: of all tests, so find a
-    /// test's by words of its own.
-    pub(crate) static ASKED: std::sync::Mutex<Vec<MessagesRequest>> =
-        std::sync::Mutex::new(Vec::new());
+    /// What a fake system's provider was asked in sessions and their branches. Each has its own, as
+    /// tests that run at the same time ask with the same words, in sessions with the same ids.
+    pub(crate) type Asked = Arc<Mutex<Vec<MessagesRequest>>>;
 
     /// The calls of the fake package `tooly`'s tools, as (tool, the `ToolCall`), and the cancels it
     /// took: of all tests, so find a session's by its id.
@@ -1122,6 +1153,7 @@ pub(crate) mod tests {
         pub(crate) router: Router,
         pub(crate) db: sqlx::SqlitePool,
         pub(crate) state: AppState,
+        pub(crate) asked: Asked,
         _dir: tempfile::TempDir,
     }
 
@@ -1134,7 +1166,8 @@ pub(crate) mod tests {
         pub(crate) async fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let db = crate::db::open(&dir.path().join("state.db")).await.unwrap();
-            let api = SystemApi::at(&fake_system().await, "token");
+            let asked = Asked::default();
+            let api = SystemApi::at(&fake_system_keeping(Arc::clone(&asked)).await, "token");
             let providers = Providers::new(api.clone(), db.clone());
             // There, for the tools that write in it.
             std::fs::create_dir(dir.path().join("shared")).unwrap();
@@ -1150,6 +1183,7 @@ pub(crate) mod tests {
                 router: crate::app(state.clone(), None),
                 db,
                 state,
+                asked,
                 _dir: dir,
             }
         }

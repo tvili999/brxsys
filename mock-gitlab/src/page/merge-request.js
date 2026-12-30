@@ -1,6 +1,7 @@
 // A merge request: the changes of one of its versions, with the discussions at their lines.
 
 import { h, send, time } from './dom.js'
+import { merging } from './merging.js'
 
 /** With more files than this they're closed at first. */
 const MANY_FILES = 30
@@ -17,15 +18,17 @@ export async function mergeRequest(_, [project, iid, version], refresh) {
   const here = `#/mr/${encodeURIComponent(project)}/${iid}`
 
   const error = h('span', { class: 'bad', role: 'alert' })
-  const push = async (body) => {
+  const change = async (method, address, body) => {
     try {
-      await send('POST', `${path}/push`, body)
+      await send(method, address, body)
       error.textContent = ''
       refresh()
     } catch (problem) {
       error.textContent = problem.message
     }
   }
+
+  const push = (body) => change('POST', `${path}/push`, body)
 
   const context = {
     number,
@@ -39,7 +42,7 @@ export async function mergeRequest(_, [project, iid, version], refresh) {
   const others = data.discussions.filter((it) => !placed.includes(it))
   return [
     h('h2', {}, `!${data.iid} ${data.title}`),
-    h('p', { class: 'muted' }, `${data.project} · ${data.state} · by ${data.author}`),
+    h('p', { class: 'muted' }, `${data.project} · ${data.state}${data.merged_by ? ` by ${data.merged_by}` : ''} · opened by ${data.author}`),
     data.description && h('p', { class: 'text' }, data.description),
     h(
       'div',
@@ -53,6 +56,7 @@ export async function mergeRequest(_, [project, iid, version], refresh) {
       h('button', { type: 'button', onclick: () => push({}) }, 'Push a new version'),
       error,
     ),
+    ...merging(data, (situation) => change('PUT', path, situation)),
     h('h2', {}, `Changes (${data.changes.length})`),
     ...(data.changes.length ? [] : [h('p', { class: 'muted' }, 'It has no changes.')]),
     ...data.changes.map((file) =>

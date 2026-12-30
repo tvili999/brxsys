@@ -2,6 +2,7 @@
 //! that were set up, each read with the token of the user who asks.
 
 mod address;
+mod commits;
 mod crypto;
 mod discussions;
 mod error;
@@ -63,6 +64,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let router = Router::new()
         .nest("/api", api)
         .merge(reviews::router())
+        .merge(commits::router())
         .merge(discussions::router())
         // The answers are one user's, so the browser doesn't keep them for the next one.
         .layer(SetResponseHeaderLayer::overriding(

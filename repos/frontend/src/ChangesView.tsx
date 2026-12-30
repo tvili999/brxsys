@@ -1,20 +1,28 @@
 import { afterBackEntries, Button, EmptyState } from '@brxsys/ui-kit'
-import { ArrowDownToLine, ListTree, MessageSquare } from '@brxsys/ui-kit/icons'
-import { useCallback, useMemo, useState } from 'react'
+import { ArrowDownToLine } from '@brxsys/ui-kit/icons'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ApartCard } from './ApartCard'
+import { BottomBar } from './BottomBar'
 import { CommentsList, type Filter } from './CommentsList'
+import { CommitBar, CommitNotes } from './CommitBar'
+import { CommitCard } from './CommitCard'
+import { CommitChanges } from './CommitChanges'
+import { CommitList } from './CommitList'
 import type { Files, Review } from './contract'
-import { FileCard } from './FileCard'
+import { FileCards } from './FileCards'
 import { FilesSheet } from './FilesSheet'
 import { FileTree } from './FileTree'
 import { listed, type Thing } from './grouped'
 import { useKeptPlace } from './keepPlace'
+import { Loading } from './Notice'
 import type { Known } from './open'
 import { system } from './session'
 import { PanelSwitch, SidePanel, type Panel } from './SidePanel'
 import { Summary } from './Summary'
+import { useCommits } from './useCommits'
 import { DeskContext, useTalk } from './useDesk'
-import { useFiles } from './useFiles'
+import { scrollToElement, useFiles } from './useFiles'
 import { useLayout } from './useLayout'
 import { WriteSheet, type News } from './WriteSheet'
 
@@ -23,6 +31,8 @@ type ChangesViewProps = {
   files: Files
   provider: Known
   address: string
+  commit: string | null
+  onCommit: (commit: string | null) => void
   /** Shows the provider's page to connect an account. */
   onConnect: (provider: Known, page: string) => void
   /** Whether to say the title, which a task has above. */
@@ -32,12 +42,15 @@ type ChangesViewProps = {
 }
 
 /** A merge request: what it is on top, its files and comments on the left, and the changes. */
-export function ChangesView({ review, files, provider, address, onConnect, titled, news }: ChangesViewProps) {
+export function ChangesView({ review, files, provider, address, commit, onCommit, onConnect, titled, news }: ChangesViewProps) {
   const providerName = provider.name || provider.pkg
   const { layout, small, phone, choose } = useLayout()
-  const view = useFiles(files.files)
-  const { items, folds, list, setFolded, pick, reveal } = view
   const at = useMemo(() => ({ system, provider, address }), [provider, address])
+  const commits = useCommits({ at, version: review.version, picked: commit, onPick: onCommit })
+  const { shown } = commits
+  const showsAll = shown.kind === 'all' || shown.kind === 'gone'
+  const view = useFiles(files.files, showsAll)
+  const { items, pick, reveal } = view
   const connect = useCallback((page: string) => onConnect(provider, page), [onConnect, provider])
   const talk = useTalk({ at, review, items, connect, sheet: phone })
   const { desk, grouped } = talk
@@ -67,6 +80,15 @@ export function ChangesView({ review, files, provider, address, onConnect, title
     closeSheet()
     afterBackEntries(then)
   }
+  const pickCommit = (picked: string | null) => {
+    flushSync(() => {
+      commits.close()
+      if (phone) write(null)
+    })
+    afterBackEntries(() => commits.pick(picked))
+  }
+  const top = useKeptInSight(shown.kind === 'commit' ? shown.commit.id : shown.kind)
+
   const startWhole = () => {
     setApart(true)
     const id = talk.begin(null)
@@ -94,18 +116,20 @@ export function ChangesView({ review, files, provider, address, onConnect, title
     setSheet(true)
   }
 
+  const commitsPart = commits.oldestFirst && { count: commits.oldestFirst.length, onOpen: commits.open }
+
   return (
     <DeskContext value={desk}>
       <div className="viewer">
         <Summary
           review={review}
-          files={files}
+          files={showsAll ? files : null}
           providerName={providerName}
           titled={titled}
           layout={small ? null : layout}
           onLayout={choose}
         />
-        {talk.whyNot && <p className="viewer-why">{talk.whyNot}</p>}
+        {showsAll && talk.whyNot && <p className="viewer-why">{talk.whyNot}</p>}
         {news && (
           <div className="viewer-news">
             <Button size="sm" variant="soft" icon={<ArrowDownToLine />} loading={news.coming} onClick={news.show}>
@@ -113,66 +137,74 @@ export function ChangesView({ review, files, provider, address, onConnect, title
             </Button>
           </div>
         )}
-        <div className="viewer-columns">
-          {!phone && (
-            <SidePanel panel={panel} head={head}>
-              {inPanel((act) => act())}
-            </SidePanel>
-          )}
-          <div className="viewer-changes">
-            <ApartCard things={grouped.apart} open={apart} onOpen={setApart} />
-            {items.length === 0 && <EmptyState title="No files changed" description="This merge request has no changes yet." />}
-            <div ref={list} className="file-list">
-              {items.map((item, at) => {
-                const spot = writing?.spot.kind === 'lines' && writing.spot.file === at ? writing.spot : null
-                return (
-                  <FileCard
-                    key={item.id}
-                    item={item}
-                    folded={folds.get(item.id) ?? item.startsFolded}
-                    onFold={setFolded}
-                    layout={layout}
-                    oneNumber={small}
-                    url={review.url}
-                    providerName={providerName}
-                    talk={grouped.files[at]}
-                    from={spot && spot.from}
-                    to={spot && spot.to}
-                    onPick={desk.mayComment ? talk.pick : null}
-                    onGo={go}
-                  />
-                )
-              })}
-            </div>
-            {files.incomplete && (
-              <p className="viewer-more">
-                There are more files than can be shown here.{' '}
-                <a href={review.url} target="_blank" rel="noreferrer">
-                  Open in {providerName}
-                </a>
-              </p>
-            )}
+        {commits.has && (
+          <div ref={top} className="commit-top">
+            <CommitBar view={{ ...commits, pick: pickCommit }} popover={!phone} />
+            {shown.kind === 'commit' && <CommitCard key={shown.commit.id} commit={shown.commit} base={desk.base} />}
           </div>
-        </div>
-        {phone && (
-          <>
-            <div className="bottom-bar">
-              <Button block icon={<ListTree />} onClick={() => open('files')}>
-                Files {items.length}
-              </Button>
-              {count !== null && (
-                <Button block icon={<MessageSquare />} onClick={() => open('comments')}>
-                  Comments {count}
-                </Button>
-              )}
+        )}
+        {commits.has && <CommitNotes view={commits} />}
+        {shown.kind === 'waiting' && <Loading what="Loading the commits" />}
+        {shown.kind === 'commit' && (
+          <CommitChanges
+            key={shown.commit.id}
+            found={commits.files}
+            onRetry={commits.openFilesAgain}
+            frame={{ layout, small, phone, url: review.url, providerName, commitsPart }}
+          />
+        )}
+        {showsAll && (
+          <div className="viewer-columns">
+            {!phone && (
+              <SidePanel panel={panel} head={head}>
+                {inPanel((act) => act())}
+              </SidePanel>
+            )}
+            <div className="viewer-changes">
+              <ApartCard things={grouped.apart} open={apart} onOpen={setApart} />
+              <FileCards
+                view={view}
+                files={files}
+                layout={layout}
+                oneNumber={small}
+                url={review.url}
+                providerName={providerName}
+                talks={grouped.files}
+                writing={writing?.spot ?? null}
+                onPick={desk.mayComment ? talk.pick : null}
+                onGo={go}
+                whenNone={<EmptyState title="No files changed" description="This merge request has no changes yet." />}
+              />
             </div>
+          </div>
+        )}
+        {phone && showsAll && (
+          <>
+            <BottomBar
+              files={{ count: items.length, onOpen: () => open('files') }}
+              comments={count === null ? null : { count, onOpen: () => open('comments') }}
+              commits={commitsPart}
+            />
             <FilesSheet open={sheet} onClose={closeSheet} title={count === null ? `Files ${items.length}` : head}>
               {inPanel(leaving)}
             </FilesSheet>
             {writing && !writing.draft?.sent && <WriteSheet thing={writing} items={items} news={news} />}
           </>
         )}
+        {phone && commits.oldestFirst && (
+          <FilesSheet open={commits.isOpen} onClose={commits.close} title="Commits">
+            <CommitList oldestFirst={commits.oldestFirst} picked={shown.kind === 'commit' ? shown.commit.id : null} onPick={pickCommit} />
+          </FilesSheet>
+        )}
       </div>
     </DeskContext>
   )
+}
+
+function useKeptInSight(shown: string) {
+  const top = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (top.current && top.current.getBoundingClientRect().top < 0) scrollToElement(top.current)
+  }, [shown])
+  return top
 }

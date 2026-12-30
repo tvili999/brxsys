@@ -42,7 +42,8 @@ pub async fn of_task(conn: &mut SqliteConnection, task_id: i64) -> Result<Metada
     Ok(rows.into_iter().collect())
 }
 
-fn check(name: &str, value: &str) -> Result<(), ApiError> {
+/// Checks that metadata can have the name.
+pub fn check_name(name: &str) -> Result<(), ApiError> {
     let allowed = |c: char| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.');
     if name.is_empty() || name.len() > MAX_NAME || !name.chars().all(allowed) {
         return Err(ApiError::BadRequest(format!(
@@ -55,6 +56,11 @@ fn check(name: &str, value: &str) -> Result<(), ApiError> {
             "a metadata name can't be “.” or “..”".into(),
         ));
     }
+    Ok(())
+}
+
+fn check(name: &str, value: &str) -> Result<(), ApiError> {
+    check_name(name)?;
     if value.trim().is_empty() {
         return Err(ApiError::BadRequest(format!(
             "the value of “{name}” can't be empty"

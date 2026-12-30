@@ -23,8 +23,11 @@
 //! round's calls that edit a file move it on to implementing (see `router.rs`).
 //!
 //! A subagent's run (a session with a parent, see `agents.rs`) tells its parent's run how it goes,
-//! as `subagent` events for the parent's page. Stopping a run stops its subagents' runs, and so
-//! does its end. One that knows its parent's conversation asks as its parent (see `side_job.rs`).
+//! as `subagent` events for the parent's page. Stopping a run stops the runs of its session's
+//! subagents, also of those an earlier run started. A run that ends by itself (finished, failed or
+//! at its round limit) leaves them going: the session's later runs hear of them and can wait for
+//! them, and in between the session list tells the page how they are. One that knows its parent's
+//! conversation asks as its parent (see `side_job.rs`).
 //!
 //! A session that works in branches folds its finished work before a run answers (see `fold.rs`).
 //!
@@ -49,7 +52,7 @@ use std::{
     convert::Infallible,
     sync::{
         Arc, Mutex, OnceLock, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -201,6 +204,8 @@ const DECLINED_WITH_MESSAGE: &str =
     "The user declined this call, and said what to do instead in their next message.";
 const NOT_ANSWERED: &str = "The user didn't answer within 10 minutes, so this call didn't run.";
 const SKIPPED: &str = "This call didn't run, as the user declined an earlier one.";
+/// How long [`Runs::end_subagents`] waits for the subagents it stops to end.
+const SUBAGENTS_END_TIMEOUT: Duration = Duration::from_secs(10);
 /// What a subagent's latest tool call is cut to, for its parent's page.
 const MAX_ACTIVITY_CHARS: usize = 200;
 
@@ -318,6 +323,8 @@ struct Run {
     progress: Mutex<Progress>,
     events: broadcast::Sender<RunEvent>,
     stopped: watch::Sender<bool>,
+    /// It can't start subagents any more (see [`Runs::end_subagents`]).
+    subagents_over: AtomicBool,
     /// Where the user's answer goes, for the call that waits for it.
     answer: Mutex<Option<(String, oneshot::Sender<Decision>)>>,
 }
@@ -347,7 +354,8 @@ struct Progress {
     /// tells its parent.
     tool_calls: usize,
     activity: Option<String>,
-    /// The latest state of each subagent the run started, for a page that attaches mid-run.
+    /// The latest state of each subagent that told the run how it goes, for a page that attaches
+    /// mid-run.
     subagents: BTreeMap<i64, Subagent>,
 }
 
@@ -403,8 +411,8 @@ pub enum RunEvent {
     Usage(ContextSize),
     /// The run folded the work before its message, as the session's fold of this number.
     Folded { number: i64 },
-    /// One of the subagents the run started changed: it started, called a tool, waits for an
-    /// approval or got one, or ended.
+    /// One of the session's subagents changed: it started, called a tool, waits for an approval or
+    /// got one, or ended. An earlier run may have started it.
     Subagent(Subagent),
     Error(String),
     /// The session's next queued message started a run of its own, which a page follows next.
@@ -579,6 +587,7 @@ impl Runs {
             }),
             events,
             stopped: watch::Sender::new(false),
+            subagents_over: AtomicBool::new(false),
             answer: Mutex::default(),
         });
         active.insert(request.session, Arc::clone(&run));
@@ -600,9 +609,12 @@ impl Runs {
             if answers && end == Outcome::EndTurn {
                 uis::wait(&context.db, session, last_ui, &run.said()).await;
             }
+            // One it was starting while it was stopped goes too. Before the run is let go, so the
+            // next run's aren't taken for its own.
+            if *run.stopped.borrow() {
+                runs.stop_subagents(session);
+            }
             runs.active.lock().unwrap().remove(&session);
-            // Subagents work for the run: when it's over, nobody waits for them.
-            runs.stop_subagents(session);
             runs.ended.send_modify(|count| *count += 1);
             run.tell_parent(Some(&end));
             if answers {
@@ -693,6 +705,33 @@ impl Runs {
             run.stopped.send_replace(true);
         }
         self.stop_subagents(session);
+    }
+
+    /// Whether the session's run may start subagents: not after [`Runs::end_subagents`]. Asked with
+    /// `subagent_starts` held.
+    pub fn may_start_subagents(&self, session: i64) -> bool {
+        let active = self.active.lock().unwrap();
+        active.get(&session).is_none_or(|run| !run.subagents_over.load(Ordering::Relaxed))
+    }
+
+    /// Stops the session's subagents but not its own run, which can't start any more of them. False
+    /// when one hasn't ended after [`SUBAGENTS_END_TIMEOUT`].
+    pub async fn end_subagents(&self, session: i64) -> bool {
+        {
+            // One that's being started has started by then, and is stopped too.
+            let _starting = self.subagent_starts.lock().await;
+            if let Some(run) = self.active.lock().unwrap().get(&session) {
+                run.subagents_over.store(true, Ordering::Relaxed);
+            }
+        }
+        // Asked before stopping them, so an end isn't missed.
+        let mut ended = self.ended();
+        self.stop_subagents(session);
+        tokio::time::timeout(SUBAGENTS_END_TIMEOUT, async {
+            while self.running_subagents(Some(session)) > 0 && ended.changed().await.is_ok() {}
+        })
+        .await
+        .is_ok()
     }
 
     /// Stops the runs of the session's subagents.

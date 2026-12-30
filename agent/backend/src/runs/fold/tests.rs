@@ -6,7 +6,7 @@ use brxsys_provider_api::MessagesRequest;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::automations::tests::{ASKED, Agent};
+use crate::automations::tests::Agent;
 
 /// What a large file holds, by its topic.
 fn secret(topic: &str) -> String {
@@ -90,23 +90,13 @@ async fn set(agent: &Agent, id: i64, on: bool) {
 }
 
 /// What the model was asked for the session's last reply, and all of that as text.
-fn last_asked(id: i64) -> (MessagesRequest, String) {
+fn last_asked(agent: &Agent, id: i64) -> (MessagesRequest, String) {
     let name = format!("agent-session-{id}");
-    let asked = ASKED.lock().unwrap();
+    let asked = agent.asked.lock().unwrap();
     let last = asked.iter().rfind(|request| request.session.as_deref() == Some(&name));
     let last = last.expect("it was asked").clone();
     let text = json!(last.messages).to_string();
     (last, text)
-}
-
-/// Makes the ids of the sessions that follow start after `from`: what was asked is kept for all tests
-/// together, by the session's id.
-async fn own_ids(agent: &Agent, from: i64) {
-    sqlx::query("INSERT INTO sessions (id, title, user_id) VALUES (?, 'before', 1)")
-        .bind(from)
-        .execute(&agent.db)
-        .await
-        .unwrap();
 }
 
 /// The session's starting point.
@@ -150,12 +140,11 @@ async fn keeps_where_the_work_starts() {
 #[tokio::test]
 async fn folds_when_the_topic_moves_on() {
     let agent = agent().await;
-    own_ids(&agent, 1000).await;
     let id = session(&agent, "say hello", true).await;
     say(&agent, id, "a new topic\nstudy fig").await;
     assert_eq!(noted(&agent, id).await, "the note about: a new topic study fig");
     assert_eq!(count(&agent, id).await, 0);
-    let (before, _) = last_asked(id);
+    let (before, _) = last_asked(&agent, id);
 
     say(&agent, id, "study plum").await;
     let folds = folds(&agent, id).await;
@@ -173,7 +162,7 @@ async fn folds_when_the_topic_moves_on() {
     assert_eq!(decided["answer"], "MOVED_ON");
     assert!(decided["usage"]["cache_read"].as_u64() > Some(0), "{decided}");
 
-    let (asked, text) = last_asked(id);
+    let (asked, text) = last_asked(&agent, id);
     assert_eq!((&asked.system, &asked.tools), (&before.system, &before.tools));
     let base = before.messages.iter().position(|m| m.text().ends_with("study fig")).unwrap();
     assert_eq!(asked.messages[..=base], before.messages[..=base]);
@@ -188,7 +177,7 @@ async fn folds_when_the_topic_moves_on() {
     // And on: the second work folds by itself, the first stays as it was.
     noted(&agent, id).await;
     say(&agent, id, "say bye").await;
-    let (later, text) = last_asked(id);
+    let (later, text) = last_asked(&agent, id);
     assert_eq!(count(&agent, id).await, 2);
     assert!(!text.contains(&secret("plum")) && text.contains("[Note 2, of folded work."));
     assert_eq!(later.messages[..base + 2], asked.messages[..base + 2]);
@@ -198,13 +187,12 @@ async fn folds_when_the_topic_moves_on() {
 #[tokio::test]
 async fn going_on_keeps_the_work() {
     let agent = agent().await;
-    own_ids(&agent, 2000).await;
     let id = session(&agent, "study fig", true).await;
     noted(&agent, id).await;
     for (text, answer) in [("fix it", "done"), ("perhaps this", "done")] {
         say(&agent, id, text).await;
         assert_eq!(count(&agent, id).await, 0, "{text}");
-        let (_, asked) = last_asked(id);
+        let (_, asked) = last_asked(&agent, id);
         assert!(asked.contains(&secret("fig")), "{text}");
         let messages = agent.messages(id).await;
         assert_eq!(messages.last().unwrap()["content"][0]["text"], answer);
@@ -215,7 +203,7 @@ async fn going_on_keeps_the_work() {
     let folds = folds(&agent, id).await;
     let messages = agent.messages(id).await;
     assert_eq!(folds["folds"][0]["first_message"], messages[0]["id"]);
-    let (_, asked) = last_asked(id);
+    let (_, asked) = last_asked(&agent, id);
     for words in ["study fig", "fix it", "perhaps this", "[Note 1"] {
         assert!(asked.contains(words), "{words}");
     }
@@ -226,7 +214,6 @@ async fn going_on_keeps_the_work() {
 #[tokio::test]
 async fn small_work_joins_the_base() {
     let agent = agent().await;
-    own_ids(&agent, 3000).await;
     let id = session(&agent, "study small", true).await;
     say(&agent, id, "say hello").await;
     settled().await;
@@ -235,7 +222,7 @@ async fn small_work_joins_the_base() {
     assert_eq!(noted(&agent, id).await, "the note about: a new topic study fig");
     assert_eq!(purposes(&agent, id).await, ["start", "note"]);
     say(&agent, id, "say bye").await;
-    let (_, asked) = last_asked(id);
+    let (_, asked) = last_asked(&agent, id);
     assert!(asked.contains("little") && !asked.contains(&secret("fig")));
 
     // Small work that the large one goes on with is folded with it.
@@ -243,7 +230,7 @@ async fn small_work_joins_the_base() {
     say(&agent, id, "study fig").await;
     assert_eq!(noted(&agent, id).await, "the note about: study small");
     say(&agent, id, "say bye").await;
-    let (_, asked) = last_asked(id);
+    let (_, asked) = last_asked(&agent, id);
     assert!(!asked.contains("little") && !asked.contains(&secret("fig")));
 }
 
@@ -251,13 +238,12 @@ async fn small_work_joins_the_base() {
 #[tokio::test]
 async fn off_changes_nothing() {
     let agent = agent().await;
-    own_ids(&agent, 4000).await;
     let id = session(&agent, "study fig", false).await;
     settled().await;
     say(&agent, id, "study plum").await;
     settled().await;
     assert!(purposes(&agent, id).await.is_empty());
-    let (asked, text) = last_asked(id);
+    let (asked, text) = last_asked(&agent, id);
     assert!(text.contains(&secret("fig")) && text.contains(&secret("plum")));
     assert!(asked.tools.iter().all(|tool| tool.name != "work_read"));
     assert_eq!(asked.messages.len(), 7);
@@ -267,7 +253,7 @@ async fn off_changes_nothing() {
     say(&agent, id, "study kiwi").await;
     assert_eq!(noted(&agent, id).await, "the note about: study kiwi");
     say(&agent, id, "study plum").await;
-    let (asked, text) = last_asked(id);
+    let (asked, text) = last_asked(&agent, id);
     assert!(text.contains(&secret("fig")) && !text.contains(&secret("kiwi")));
     assert!(asked.tools.iter().any(|tool| tool.name == "work_read"));
 
@@ -277,7 +263,7 @@ async fn off_changes_nothing() {
     assert_eq!(note(&agent, id).await, None);
     say(&agent, id, "say bye").await;
     settled().await;
-    let (asked, text) = last_asked(id);
+    let (asked, text) = last_asked(&agent, id);
     assert_eq!(count(&agent, id).await, 1);
     assert!(text.contains(&secret("plum")) && !text.contains(&secret("kiwi")));
     assert!(asked.tools.iter().any(|tool| tool.name == "work_read"));
@@ -288,21 +274,20 @@ async fn off_changes_nothing() {
 #[tokio::test]
 async fn never_holds_a_message_up() {
     let agent = agent().await;
-    own_ids(&agent, 5000).await;
     let id = session(&agent, "endless\nstudy fig", true).await;
     settled().await;
     let started = Instant::now();
     say(&agent, id, "say hi").await;
     assert!(started.elapsed() < Duration::from_secs(2));
     assert!(purposes(&agent, id).await.is_empty(), "the note was given up");
-    assert!(last_asked(id).1.contains(&secret("fig")));
+    assert!(last_asked(&agent, id).1.contains(&secret("fig")));
 
     let id = session(&agent, "study fig", true).await;
     noted(&agent, id).await;
     let started = Instant::now();
     say(&agent, id, "slowly now").await;
     assert!(started.elapsed() < DECISION_TIMEOUT + Duration::from_secs(1));
-    assert!(last_asked(id).1.contains(&secret("fig")));
+    assert!(last_asked(&agent, id).1.contains(&secret("fig")));
     assert_eq!(count(&agent, id).await, 0);
     assert_eq!(noted(&agent, id).await, "the note about: study fig");
 
@@ -313,7 +298,7 @@ async fn never_holds_a_message_up() {
     assert_eq!(agent.ended(id).await["last_end"], "stopped");
     noted(&agent, id).await;
     say(&agent, id, "study plum").await;
-    let (_, asked) = last_asked(id);
+    let (_, asked) = last_asked(&agent, id);
     assert_eq!(count(&agent, id).await, 1);
     assert!(asked.contains("slowly again") && !asked.contains(&secret("fig")));
 }
@@ -322,7 +307,6 @@ async fn never_holds_a_message_up() {
 #[tokio::test]
 async fn a_compaction_starts_anew() {
     let agent = agent().await;
-    own_ids(&agent, 6000).await;
     let id = session(&agent, "study fig", true).await;
     noted(&agent, id).await;
     say(&agent, id, "study plum").await;
@@ -339,7 +323,7 @@ async fn a_compaction_starts_anew() {
     say(&agent, id, "study kiwi").await;
     assert_eq!(noted(&agent, id).await, "the note about: study kiwi");
     say(&agent, id, "say bye").await;
-    let (asked, text) = last_asked(id);
+    let (asked, text) = last_asked(&agent, id);
     assert!(asked.messages[0].text().starts_with("[This conversation was compacted"));
     assert!(text.contains("[Note 2") && !text.contains(&secret("kiwi")));
 }
@@ -348,7 +332,6 @@ async fn a_compaction_starts_anew() {
 #[tokio::test]
 async fn unfolds() {
     let agent = agent().await;
-    own_ids(&agent, 7000).await;
     let id = session(&agent, "study fig", true).await;
     noted(&agent, id).await;
     say(&agent, id, "count").await;
@@ -370,10 +353,10 @@ async fn unfolds() {
     assert_eq!(count(&agent, id).await, 0);
     assert_eq!(agent.call("POST", &unfold, Some(1), None).await.0, StatusCode::NOT_FOUND);
     say(&agent, id, "study plum").await;
-    assert!(last_asked(id).1.contains(&secret("fig")));
+    assert!(last_asked(&agent, id).1.contains(&secret("fig")));
     noted(&agent, id).await;
     say(&agent, id, "say bye").await;
-    let (_, asked) = last_asked(id);
+    let (_, asked) = last_asked(&agent, id);
     assert!(asked.contains(&secret("fig")) && !asked.contains(&secret("plum")));
     assert_eq!(folds(&agent, id).await["folds"][0]["number"], 2);
 }
@@ -382,7 +365,6 @@ async fn unfolds() {
 #[tokio::test]
 async fn survives_a_restart() {
     let mut agent = agent().await;
-    own_ids(&agent, 8000).await;
     let id = session(&agent, "study fig", true).await;
     noted(&agent, id).await;
     let restart = |agent: &mut Agent| {
@@ -394,7 +376,7 @@ async fn survives_a_restart() {
     noted(&agent, id).await;
     restart(&mut agent);
     say(&agent, id, "say bye").await;
-    let (_, asked) = last_asked(id);
+    let (_, asked) = last_asked(&agent, id);
     assert_eq!(count(&agent, id).await, 2);
     assert!(!asked.contains(&secret("fig")) && !asked.contains(&secret("plum")));
 }
@@ -404,7 +386,6 @@ async fn survives_a_restart() {
 #[tokio::test]
 async fn an_open_ui_keeps_the_work_open() {
     let agent = agent().await;
-    own_ids(&agent, 9000).await;
     let id = session(&agent, "study fig", true).await;
     noted(&agent, id).await;
     let input = r#"{"ui":"showy/form","params":{"question":"ok?"}}"#;
@@ -412,7 +393,7 @@ async fn an_open_ui_keeps_the_work_open() {
     settled().await;
     assert_eq!(note(&agent, id).await, None);
     let (_, uis) = agent.call("GET", &format!("/sessions/{id}/uis"), Some(1), None).await;
-    let shown = uis[0]["id"].as_i64().unwrap_or_else(|| panic!("{:?}", last_asked(id)));
+    let shown = uis[0]["id"].as_i64().unwrap_or_else(|| panic!("{:?}", last_asked(&agent, id)));
     let answer = json!({ "result": { "text": "yes" } });
     let path = format!("/sessions/{id}/uis/{shown}/answer");
     let (code, answered) = agent.call("POST", &path, Some(1), Some(answer)).await;
@@ -421,7 +402,7 @@ async fn an_open_ui_keeps_the_work_open() {
     assert_eq!(count(&agent, id).await, 0);
     noted(&agent, id).await;
     say(&agent, id, "say bye").await;
-    let (_, asked) = last_asked(id);
+    let (_, asked) = last_asked(&agent, id);
     assert!(asked.contains(&format!("- brx-ui:{shown} (showy/form), answered: ")), "{asked}");
 }
 
@@ -430,7 +411,6 @@ async fn an_open_ui_keeps_the_work_open() {
 #[tokio::test]
 async fn side_jobs_see_the_folded_work() {
     let agent = agent().await;
-    own_ids(&agent, 10_000).await;
     let id = session(&agent, "study fig", true).await;
     noted(&agent, id).await;
     let job = json!({
@@ -440,7 +420,7 @@ async fn side_jobs_see_the_folded_work() {
     let (_, list) = agent.call("GET", "/sessions", Some(1), None).await;
     let job = list.as_array().unwrap().iter().find(|s| s["parent_id"] == id).unwrap();
     let job = job["id"].as_i64().unwrap();
-    let (asked, text) = last_asked(job);
+    let (asked, text) = last_asked(&agent, job);
     assert!(text.contains("[Note 1") && !text.contains(&secret("fig")));
     assert!(text.contains(&secret("plum")));
     assert!(asked.tools.iter().any(|tool| tool.name == "work_read"));

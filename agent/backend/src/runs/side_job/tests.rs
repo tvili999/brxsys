@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     agents,
-    automations::tests::{ASKED, Agent},
+    automations::tests::Agent,
     tools::Caller,
 };
 
@@ -92,9 +92,9 @@ async fn patch(agent: &Agent, id: i64, body: Value) -> StatusCode {
 }
 
 /// What the provider was asked in the session `id`, of the requests with these words.
-fn asked(id: i64, words: &str) -> Vec<MessagesRequest> {
+fn asked(agent: &Agent, id: i64, words: &str) -> Vec<MessagesRequest> {
     let name = format!("agent-session-{id}");
-    let asked = ASKED.lock().unwrap();
+    let asked = agent.asked.lock().unwrap();
     asked
         .iter()
         .filter(|request| request.session.as_deref() == Some(&name))
@@ -127,13 +127,13 @@ async fn they_know_the_conversation() {
 
     let jobs = subagents(&agent, id).await;
     assert_eq!(jobs.len(), 2);
-    let requests = asked(id, "the word is plum");
+    let requests = asked(&agent, id, "the word is plum");
     let [_, starting, waiting, ..] = &requests[..] else { panic!("{}", requests.len()) };
     for (at, job) in jobs.iter().enumerate() {
         let job_id = job["id"].as_i64().unwrap();
         assert_eq!((&job["branch_at"], &job["work_in_branches"]), (&own[3]["id"], &json!(false)));
         assert_eq!(job["parent_call"], own[3]["content"][at]["id"]);
-        let requests = asked(job_id, "the word is plum");
+        let requests = asked(&agent, job_id, "the word is plum");
         let [first] = &requests[..] else { panic!("{}", requests.len()) };
         assert_eq!((&first.system, &first.tools), (&starting.system, &starting.tools));
         assert_eq!((&first.model, &first.branch_of), (&starting.model, &starting.session));
@@ -172,7 +172,7 @@ async fn they_go_on_after_their_answer() {
     agent.send(job, "recall").await;
     agent.ended(job).await;
     assert_eq!(text(agent.messages(job).await.last().unwrap()), "the word is quince");
-    let requests = asked(job, "the word is quince");
+    let requests = asked(&agent, job, "the word is quince");
     let [first, second] = &requests[..] else { panic!("{}", requests.len()) };
     assert_eq!((&second.system, &second.tools), (&first.system, &first.tools));
     assert!(second.messages.starts_with(&first.messages));
@@ -215,7 +215,7 @@ async fn refuses_another_model_and_a_session_without_branches() {
     let plain = json!({ "with_conversation": false, "model": "fake-2" });
     let plain = start_now(&agent, on, plain).await.unwrap();
     agent.ended(plain).await;
-    let request = asked(plain, "say done").pop().unwrap();
+    let request = asked(&agent, plain, "say done").pop().unwrap();
     assert!(request.system.unwrap().contains("You are a subagent of session"));
     assert_eq!((request.messages.len(), request.branch_of), (1, None));
 
@@ -233,8 +233,8 @@ async fn refuses_another_model_and_a_session_without_branches() {
 }
 
 /// Whether the model was offered side jobs in the session's last request with these words.
-fn offered(id: i64, words: &str) -> bool {
-    let request = asked(id, words).pop().unwrap();
+fn offered(agent: &Agent, id: i64, words: &str) -> bool {
+    let request = asked(agent, id, words).pop().unwrap();
     let start = request.tools.into_iter().find(|tool| tool.name == "agents_start").unwrap();
     let parameter = start.input_schema["properties"].get("with_conversation").is_some();
     assert_eq!(start.description.contains("with_conversation"), parameter);
@@ -252,7 +252,7 @@ async fn the_switch_has_a_default() {
     let id = session(&agent, "say sorb one", json!({})).await;
     agent.ended(id).await;
     assert_eq!(switch(listed(&agent).await, id), false);
-    assert!(!offered(id, "say sorb one"));
+    assert!(!offered(&agent, id, "say sorb one"));
 
     let bad = json!({ "work_in_branches": "yes" });
     let (code, _) = agent.call("PATCH", "/settings", Some(1), Some(bad)).await;
@@ -264,10 +264,10 @@ async fn the_switch_has_a_default() {
     assert_eq!(switch(listed(&agent).await, id), false);
     let id = session(&agent, "say sorb two", json!({})).await;
     agent.ended(id).await;
-    assert!(offered(id, "say sorb two"));
+    assert!(offered(&agent, id, "say sorb two"));
     let off = session(&agent, "say sorb three", json!({ "work_in_branches": false })).await;
     agent.ended(off).await;
-    assert!(!offered(off, "say sorb three"));
+    assert!(!offered(&agent, off, "say sorb three"));
     for (body, on) in [(json!({}), true), (json!({ "work_in_branches": false }), false)] {
         let mut new = json!({ "title": "t" });
         new.as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
@@ -306,7 +306,7 @@ async fn the_switch_counts_from_the_next_run() {
 
     agent.send(id, "say rowan at last").await;
     agent.ended(id).await;
-    assert!(!offered(id, "say rowan at last"));
+    assert!(!offered(&agent, id, "say rowan at last"));
 }
 
 /// A side job that fills its context keeps its job word for word, and not its parent's request.

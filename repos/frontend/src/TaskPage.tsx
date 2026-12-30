@@ -21,7 +21,12 @@ export function TaskPage({ view }: { view: TaskView }) {
     setFailed(false)
     setAttempt((count) => count + 1)
   }
-  if (address !== null) return <Viewer key={address} address={address} inTask />
+  if (address !== null) return <TaskReview key={address} address={address} />
   if (failed) return <Notice title="The task doesn’t answer" what="Its merge request isn’t known without it." onRetry={retry} />
   return <Loading />
+}
+
+function TaskReview({ address }: { address: string }) {
+  const [commit, setCommit] = useState<string | null>(null)
+  return <Viewer address={address} commit={commit} onCommit={setCommit} inTask />
 }

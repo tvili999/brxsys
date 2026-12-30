@@ -193,11 +193,21 @@ impl Agent {
             .ok_or_else(|| format!("session {session} is gone"))
     }
 
-    /// Stops the session's reply, keeping the session.
+    /// Stops the session's reply and its subagents, keeping the session.
     pub async fn stop(&self, user: i64, session: i64) -> Result<(), String> {
         let request = self.request(
             reqwest::Method::POST,
             &format!("/sessions/{session}/stop?user={user}"),
+        )?;
+        self.send(request).await.map(|_| ())
+    }
+
+    /// Stops the session's subagents, which would go on after its reply, and answers once they've
+    /// ended. The reply goes on, but can't start more.
+    pub async fn stop_subagents(&self, user: i64, session: i64) -> Result<(), String> {
+        let request = self.request(
+            reqwest::Method::POST,
+            &format!("/sessions/{session}/subagents/stop?user={user}"),
         )?;
         self.send(request).await.map(|_| ())
     }

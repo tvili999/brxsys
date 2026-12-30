@@ -11,6 +11,8 @@ use serde::Serialize;
 pub enum ApiError {
     /// The call carries no user and no package: it didn't come through the system's proxy.
     Unauthorized,
+    /// A package called as itself, where only a user can.
+    UserRequired,
     /// The caller may not do it, e.g. report a step without its token.
     Forbidden(String),
     NotFound,
@@ -52,6 +54,10 @@ impl IntoResponse for ApiError {
             Self::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
                 "a signed-in user or a package is required".into(),
+            ),
+            Self::UserRequired => (
+                StatusCode::UNAUTHORIZED,
+                "a signed-in user is required".into(),
             ),
             Self::Forbidden(message) => (StatusCode::FORBIDDEN, message),
             Self::NotFound => (StatusCode::NOT_FOUND, "not found".into()),

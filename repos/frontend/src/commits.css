@@ -1,0 +1,194 @@
+.commit-top {
+  margin-bottom: 16px;
+  border: 1px solid var(--bx-line);
+  border-radius: 16px;
+  background: var(--bx-surface);
+}
+
+.commit-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 15px;
+  background: var(--bx-surface-2);
+}
+
+.commit-bar:not(:last-child) {
+  border-radius: 15px 15px 0 0;
+}
+
+.commit-picker {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.commit-shown {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--bx-surface);
+  box-shadow: var(--bx-shadow);
+  color: var(--bx-text);
+  font-size: var(--bx-text-small);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.commit-shown:disabled {
+  cursor: default;
+}
+
+.commit-shown .lucide {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--bx-accent-text);
+}
+
+.commit-shown .commit-shown-more {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  color: var(--bx-text-2);
+}
+
+.commit-shown-count {
+  color: var(--bx-text-2);
+}
+
+.commit-step[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.commit-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 18px 20px;
+}
+
+.commit-by {
+  display: flex;
+  order: -1;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  font-size: var(--bx-text-small);
+}
+
+.commit-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit-when {
+  flex-shrink: 0;
+  color: var(--bx-text-2);
+}
+
+.commit-id {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  color: var(--bx-text-2);
+}
+
+.commit-title {
+  max-width: 100%;
+  font-size: var(--bx-text-lead);
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.commit-title--none {
+  color: var(--bx-text-2);
+  font-weight: 400;
+}
+
+.commit-body {
+  --cut-above: 480;
+
+  width: 100%;
+  max-width: 780px;
+  font-size: var(--bx-text-small);
+  overflow-x: auto;
+}
+
+.commit-body--cut {
+  max-height: 400px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black calc(100% - 32px), transparent);
+}
+
+.commit-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: var(--bx-radius-control);
+  background: var(--bx-peach-soft);
+  font-size: var(--bx-text-small);
+}
+
+@media (pointer: coarse) {
+  .commit-shown {
+    height: 40px;
+  }
+}
+
+@media (width < 960px) {
+  .commit-body {
+    --cut-above: 220;
+  }
+
+  .commit-body--cut {
+    max-height: 160px;
+  }
+}
+
+@media (width < 640px) {
+  .commit-top {
+    margin-bottom: 0;
+    border-width: 0;
+    border-radius: 0;
+  }
+
+  .commit-bar,
+  .commit-bar:not(:last-child) {
+    padding: 6px 10px;
+    border-radius: 0;
+  }
+
+  .commit-card {
+    padding: 14px;
+  }
+
+  .commit-by {
+    order: 0;
+  }
+
+  .commit-note {
+    margin: 10px 14px;
+  }
+
+  .bottom-bar .bx-button {
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+}
