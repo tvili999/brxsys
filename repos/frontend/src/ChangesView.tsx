@@ -1,10 +1,11 @@
 import { afterBackEntries, Button, EmptyState } from '@brxsys/ui-kit'
-import { ArrowDownToLine, ListTree, MessageSquare } from '@brxsys/ui-kit/icons'
+import { ArrowDownToLine } from '@brxsys/ui-kit/icons'
 import { useCallback, useMemo, useState } from 'react'
 import { ApartCard } from './ApartCard'
+import { BottomBar } from './BottomBar'
 import { CommentsList, type Filter } from './CommentsList'
 import type { Files, Review } from './contract'
-import { FileCard } from './FileCard'
+import { FileCards } from './FileCards'
 import { FilesSheet } from './FilesSheet'
 import { FileTree } from './FileTree'
 import { listed, type Thing } from './grouped'
@@ -36,7 +37,7 @@ export function ChangesView({ review, files, provider, address, onConnect, title
   const providerName = provider.name || provider.pkg
   const { layout, small, phone, choose } = useLayout()
   const view = useFiles(files.files)
-  const { items, folds, list, setFolded, pick, reveal } = view
+  const { items, pick, reveal } = view
   const at = useMemo(() => ({ system, provider, address }), [provider, address])
   const connect = useCallback((page: string) => onConnect(provider, page), [onConnect, provider])
   const talk = useTalk({ at, review, items, connect, sheet: phone })
@@ -121,51 +122,27 @@ export function ChangesView({ review, files, provider, address, onConnect, title
           )}
           <div className="viewer-changes">
             <ApartCard things={grouped.apart} open={apart} onOpen={setApart} />
-            {items.length === 0 && <EmptyState title="No files changed" description="This merge request has no changes yet." />}
-            <div ref={list} className="file-list">
-              {items.map((item, at) => {
-                const spot = writing?.spot.kind === 'lines' && writing.spot.file === at ? writing.spot : null
-                return (
-                  <FileCard
-                    key={item.id}
-                    item={item}
-                    folded={folds.get(item.id) ?? item.startsFolded}
-                    onFold={setFolded}
-                    layout={layout}
-                    oneNumber={small}
-                    url={review.url}
-                    providerName={providerName}
-                    talk={grouped.files[at]}
-                    from={spot && spot.from}
-                    to={spot && spot.to}
-                    onPick={desk.mayComment ? talk.pick : null}
-                    onGo={go}
-                  />
-                )
-              })}
-            </div>
-            {files.incomplete && (
-              <p className="viewer-more">
-                There are more files than can be shown here.{' '}
-                <a href={review.url} target="_blank" rel="noreferrer">
-                  Open in {providerName}
-                </a>
-              </p>
-            )}
+            <FileCards
+              view={view}
+              files={files}
+              layout={layout}
+              oneNumber={small}
+              url={review.url}
+              providerName={providerName}
+              talks={grouped.files}
+              writing={writing?.spot ?? null}
+              onPick={desk.mayComment ? talk.pick : null}
+              onGo={go}
+              whenNone={<EmptyState title="No files changed" description="This merge request has no changes yet." />}
+            />
           </div>
         </div>
         {phone && (
           <>
-            <div className="bottom-bar">
-              <Button block icon={<ListTree />} onClick={() => open('files')}>
-                Files {items.length}
-              </Button>
-              {count !== null && (
-                <Button block icon={<MessageSquare />} onClick={() => open('comments')}>
-                  Comments {count}
-                </Button>
-              )}
-            </div>
+            <BottomBar
+              files={{ count: items.length, onOpen: () => open('files') }}
+              comments={count === null ? null : { count, onOpen: () => open('comments') }}
+            />
             <FilesSheet open={sheet} onClose={closeSheet} title={count === null ? `Files ${items.length}` : head}>
               {inPanel(leaving)}
             </FilesSheet>
