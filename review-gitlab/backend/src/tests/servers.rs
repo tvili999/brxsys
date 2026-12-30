@@ -28,7 +28,7 @@ async fn everyone_can_change_the_servers() {
     assert_eq!(
         provider,
         json!({
-            "name": "GitLab", "addresses": addresses, "projects": true, "reviews": true, "graph": false,
+            "name": "GitLab", "addresses": addresses, "projects": true, "reviews": true, "graph": true,
             "discussions": true, "commits": true, "merging": true,
         })
     );

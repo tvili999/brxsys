@@ -7,6 +7,7 @@ mod crypto;
 mod discussions;
 mod error;
 mod gitlab;
+mod graph;
 mod keys;
 mod listing;
 mod merging;
@@ -72,6 +73,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .merge(merging::router())
         .merge(projects::router())
         .merge(listing::router())
+        .merge(graph::router())
         // The answers are one user's, so the browser doesn't keep them for the next one.
         .layer(SetResponseHeaderLayer::overriding(
             CACHE_CONTROL,

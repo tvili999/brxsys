@@ -22,6 +22,8 @@ use crate::{
 const LONGEST_REASON: usize = 500;
 const REBASE_FAILED: &str = "Rebase failed: ";
 
+const NEWER_VERSION: &str = "There’s a newer version of this merge request, so nothing was done.";
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(MERGING_PATH, get(merging))
@@ -59,7 +61,7 @@ async fn merge(
     }
     match standing.put("merge", body).await {
         Ok(merge_request) => standing.merge_request = merge_request,
-        Err(Failure::Other(409)) => return Err(Refusal::outdated()),
+        Err(Failure::Other(409)) => return Err(Refusal::outdated(NEWER_VERSION)),
         Err(failure) if is_about_the_merge_request(&failure) => {
             standing = standing.after_refusing(&merge.version, failure).await?;
         }
@@ -183,7 +185,7 @@ impl<'a> Standing<'a> {
         commits
             .filter(|commits| !version.is_empty() && commits.name() == version)
             .and_then(|commits| commits.head_sha.as_deref())
-            .ok_or_else(Refusal::outdated)
+            .ok_or_else(|| Refusal::outdated(NEWER_VERSION))
     }
 
     fn pipeline(&self) -> Option<Pipeline> {

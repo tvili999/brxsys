@@ -148,7 +148,9 @@ struct WithCommits {
 
 #[derive(Deserialize)]
 pub struct Listed {
-    id: String,
+    pub id: String,
+    #[serde(default)]
+    pub parent_ids: Vec<String>,
     author_name: String,
     authored_date: String,
     message: String,
