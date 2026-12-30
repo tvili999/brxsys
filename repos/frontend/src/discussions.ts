@@ -37,7 +37,7 @@ export type Discussions = {
   discussions: Discussion[]
 }
 
-const flag = (from: Fields, name: string) => from[name] === true
+export const flag = (from: Fields, name: string) => from[name] === true
 
 function readEnd(data: unknown): End {
   const { side, line } = fields(data)
