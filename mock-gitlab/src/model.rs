@@ -58,7 +58,8 @@ pub struct Token {
 pub struct Project {
     pub id: u64,
     /// With its groups, e.g. `example/platform/shop`.
-    pub path: &'static str,
+    pub path: String,
+    pub former_paths: Vec<String>,
     /// Anyone can read a public project, also without a token.
     pub public: bool,
     /// Users with their access level.
@@ -208,7 +209,7 @@ impl Gitlab {
             return;
         };
         let parents = vec![target.clone(), version.refs.head.clone()];
-        let message = merge_request.merge_message(project.path);
+        let message = merge_request.merge_message(&project.path);
         let newest = repository.newest_commit_at();
         let at = newest.map_or(merge_request.updated_at, |newest| {
             newest.max(merge_request.updated_at)

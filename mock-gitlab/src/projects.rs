@@ -36,11 +36,11 @@ impl Project {
         self.public || self.level(user) > 0
     }
 
-    fn name(&self) -> &'static str {
-        self.path.rsplit('/').next().unwrap_or(self.path)
+    fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
     }
 
-    fn namespace(&self) -> &'static str {
+    fn namespace(&self) -> &str {
         self.path.rsplit_once('/').map_or("", |(path, _)| path)
     }
 }
@@ -76,6 +76,7 @@ async fn projects(
     let membership = params.flag("membership")?.unwrap_or(false);
     let simple = params.flag("simple")?.unwrap_or(false) || user.is_none();
     let words = params.words("search")?;
+    let in_groups = params.flag("search_namespaces")?.unwrap_or(false);
     let orders = [
         "created_at",
         "id",
@@ -97,7 +98,10 @@ async fn projects(
         .iter()
         .filter(|it| it.visible_to(user))
         .filter(|it| !membership || it.level(user) > 0)
-        .filter(|it| matches(it.name()) || matches(it.description))
+        .filter(|it| {
+            let place = if in_groups { &it.path } else { it.name() };
+            matches(place) || matches(it.description)
+        })
         .collect();
     found.sort_by_key(|it| it.id);
     match order {

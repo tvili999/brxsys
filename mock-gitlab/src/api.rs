@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::{
     Shared, accepting,
     auth::Caller,
-    commits, discussions,
+    changing_projects, commits, discussions,
     error::{ApiError, ApiResult},
     merge_requests,
     model::time,
@@ -28,6 +28,10 @@ pub fn router(mock: Shared) -> Router<Shared> {
         .merge(discussions::router())
         .fallback(async || ApiError::no_route())
         .method_not_allowed_fallback(async || ApiError::method_not_allowed())
+        .layer(middleware::from_fn_with_state(
+            mock.clone(),
+            changing_projects::redirect_former_paths,
+        ))
         .layer(middleware::from_fn_with_state(
             mock.clone(),
             traffic::middleware,

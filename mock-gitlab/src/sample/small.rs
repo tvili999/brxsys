@@ -79,7 +79,8 @@ pub fn api() -> (Project, Vec<MergeRequest>) {
     };
     let project = Project {
         id: 102,
-        path: "example/platform/api",
+        path: "example/platform/api".to_owned(),
+        former_paths: vec![],
         public: false,
         members: vec![(BEN, DEVELOPER)],
         description: "What the shop talks to",
@@ -111,7 +112,8 @@ pub fn handbook() -> (Project, Vec<MergeRequest>) {
     };
     let project = Project {
         id: 103,
-        path: "example/handbook",
+        path: "example/handbook".to_owned(),
+        former_paths: vec![],
         public: true,
         members: vec![(ANNA, DEVELOPER)],
         description: "How we write",
@@ -128,7 +130,8 @@ pub fn handbook() -> (Project, Vec<MergeRequest>) {
 pub fn empty() -> Project {
     Project {
         id: 105,
-        path: "example/platform/empty",
+        path: "example/platform/empty".to_owned(),
+        former_paths: vec![],
         public: false,
         members: vec![(ANNA, MAINTAINER), (BEN, DEVELOPER)],
         description: "Nothing was pushed to it yet",
@@ -142,7 +145,8 @@ pub fn notes_of_cara() -> Project {
     let texts = vec![("notes.md".to_owned(), "Buy milk.\n".to_owned())];
     Project {
         id: 106,
-        path: "example/notes",
+        path: "example/notes".to_owned(),
+        former_paths: vec![],
         public: false,
         members: vec![(CARA, MAINTAINER)],
         description: "Only cara sees it",
@@ -163,7 +167,8 @@ pub fn libraries() -> Vec<Project> {
             history.tag("v1.0.0", "", None);
             Project {
                 id,
-                path,
+                path: path.to_owned(),
+                former_paths: vec![],
                 public: false,
                 members: vec![(ANNA, MAINTAINER), (BEN, DEVELOPER)],
                 description: "Used by several projects",

@@ -9,7 +9,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use crate::{
-    Shared,
+    Shared, changing_projects,
     error::{ApiError, ApiResult},
     failures::{Active, Failure},
     merge_requests::{self, PATH},
@@ -28,6 +28,7 @@ pub fn router() -> Router<Shared> {
         .route(PATH, put(situation))
         .route("/failures", get(failures).post(fail).delete(work))
         .route("/failures/{id}", delete(work_again))
+        .merge(changing_projects::router())
         .merge(page::api())
         .fallback(async || ApiError::no_route())
         .method_not_allowed_fallback(async || ApiError::method_not_allowed())
