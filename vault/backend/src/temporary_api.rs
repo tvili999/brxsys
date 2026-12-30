@@ -26,13 +26,13 @@ use serde_json::json;
 use crate::{
     AppState,
     entries::{
-        EntryView, FieldInput, FieldView, MAX_BODY, bad, check_content, check_name, download,
-        field_views, store, view,
+        EntryView, FieldInput, FieldView, MAX_BODY, SetupKeyView, bad, check_content, check_name,
+        download, field_views, store, view,
     },
-    error::ApiError,
+    error::{ApiError, SecretJson},
     store::DraftField,
     temporary::{TemporaryEntry, short_name},
-    user::{Caller, User},
+    user::{Caller, User, UserOnOwnPage},
 };
 
 const MINUTE: i64 = 60;
@@ -47,6 +47,7 @@ pub fn router() -> Router<AppState> {
         .route("/temporary", get(list).post(create))
         .route("/temporary/{id}", delete(remove))
         .route("/temporary/{id}/fields/{field}", get(field))
+        .route("/temporary/{id}/fields/{field}/setup-key", get(setup_key))
         .route("/temporary/{id}/keep", post(keep))
         .route("/v1/temporary", post(create_with_key))
         .layer(DefaultBodyLimit::max(MAX_BODY))
@@ -139,9 +140,8 @@ async fn list(
 async fn create(
     State(state): State<AppState>,
     user: User,
-    input: Result<Json<TemporaryInput>, JsonRejection>,
+    SecretJson(input): SecretJson<TemporaryInput>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
-    let Json(input) = input?;
     let entry = input.create(&state).await?;
     tracing::info!(
         user = user.0,
@@ -169,24 +169,38 @@ async fn field(
 ) -> Result<Response, ApiError> {
     let temporary = &store(&state)?.temporary;
     let entry = temporary.get(&id).await?;
-    let field = entry
-        .body
-        .fields
-        .into_iter()
-        .find(|field| field.id == field_id)
-        .ok_or(ApiError::NotFound)?;
-    field.ensure_readable()?;
+    let field = entry.body.into_readable_field(&field_id)?;
     tracing::info!(
         user = user.0,
         entry = short_name(&entry.name),
         field = field.name,
         "read a temporary entry's field"
     );
+    if let Some(totp) = field.totp {
+        return Ok(Json(totp.current_code()).into_response());
+    }
     if let Some(file) = field.file {
         let content = temporary.file(&file).await?;
         return Ok(download(file, content));
     }
     Ok(Json(json!({ "value": field.value.unwrap_or_default() })).into_response())
+}
+
+async fn setup_key(
+    State(state): State<AppState>,
+    UserOnOwnPage(user): UserOnOwnPage,
+    Path((id, field_id)): Path<(String, String)>,
+) -> Result<Json<SetupKeyView>, ApiError> {
+    let entry = store(&state)?.temporary.get(&id).await?;
+    let field = entry.body.into_readable_field(&field_id)?;
+    let view = SetupKeyView::of(&field)?;
+    tracing::info!(
+        user = user.0,
+        entry = short_name(&entry.name),
+        field = field.name,
+        "read a temporary entry's setup key"
+    );
+    Ok(Json(view))
 }
 
 #[derive(Deserialize)]
@@ -252,6 +266,9 @@ async fn create_with_key(
                     err.column()
                 ))
             })?;
+            if input.fields.iter().any(FieldInput::is_one_time_code) {
+                return Err(bad("a one-time code can only be saved in the vault's page"));
+            }
             input.create(&state).await?
         }
     };
@@ -315,6 +332,7 @@ mod tests {
             let api = entries::router().merge(v1::router()).merge(router());
             let app = Router::new().nest("/api", api).with_state(AppState {
                 store: Ok(store.clone()),
+                own_package: None,
             });
             Self { app, store, dir }
         }

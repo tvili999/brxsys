@@ -22,6 +22,7 @@ use crate::{
     folders::{Folders, begin_writing, ensure_target_exists},
     patch::Patch,
     temporary::{self, Temporary},
+    totp::Totp,
     user::User,
 };
 
@@ -36,6 +37,7 @@ pub enum Kind {
     /// Hidden until revealed.
     Secret,
     File,
+    Totp,
     #[serde(skip_deserializing)]
     Unknown,
 }
@@ -64,6 +66,23 @@ impl Body {
             None => Ok(()),
         }
     }
+
+    pub fn into_readable_field(self, id: &str) -> Result<Field, ApiError> {
+        let mut fields = self.fields.into_iter();
+        let field = fields
+            .find(|field| field.id == id)
+            .ok_or(ApiError::NotFound)?;
+        field.ensure_readable()?;
+        Ok(field)
+    }
+
+    pub fn with_codes_unsupported(self) -> Self {
+        let fields = self.fields.into_iter();
+        Self {
+            fields: fields.map(Field::with_code_unsupported).collect(),
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -78,9 +97,29 @@ pub struct Field {
     pub value: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<FileInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totp: Option<Totp>,
 }
 
 impl Field {
+    fn unknown(id: String, name: String) -> Self {
+        Self {
+            id,
+            name,
+            kind: Kind::Unknown,
+            value: None,
+            file: None,
+            totp: None,
+        }
+    }
+
+    pub fn with_code_unsupported(self) -> Self {
+        match self.kind {
+            Kind::Totp => Self::unknown(self.id, self.name),
+            _ => self,
+        }
+    }
+
     pub fn is_unknown(&self) -> bool {
         self.kind == Kind::Unknown
     }
@@ -105,6 +144,8 @@ struct FieldOfKnownKind {
     value: Option<String>,
     #[serde(default)]
     file: Option<FileInfo>,
+    #[serde(default)]
+    totp: Option<Totp>,
 }
 
 #[derive(Deserialize)]
@@ -119,13 +160,7 @@ impl TryFrom<Value> for Field {
     fn try_from(stored: Value) -> Result<Self, Self::Error> {
         if Kind::deserialize(&stored["kind"]).is_err() {
             let FieldOfUnknownKind { id, name } = serde_json::from_value(stored)?;
-            return Ok(Self {
-                id,
-                name,
-                kind: Kind::Unknown,
-                value: None,
-                file: None,
-            });
+            return Ok(Self::unknown(id, name));
         }
         let field: FieldOfKnownKind = serde_json::from_value(stored)?;
         Ok(Self {
@@ -134,6 +169,7 @@ impl TryFrom<Value> for Field {
             kind: field.kind,
             value: field.value,
             file: field.file,
+            totp: field.totp,
         })
     }
 }
@@ -208,6 +244,7 @@ pub struct DraftField {
     pub kind: Kind,
     pub value: Option<String>,
     pub file: Option<NewFile>,
+    pub totp: Option<Totp>,
 }
 
 pub struct NewFile {
@@ -529,6 +566,7 @@ impl Store {
                 kind: field.kind,
                 value: field.value,
                 file,
+                totp: field.totp,
             });
         }
         let draft = Draft {
@@ -703,6 +741,7 @@ pub fn new_fields(
             kind: draft_field.kind,
             value: None,
             file: None,
+            totp: None,
         };
         field.ensure_readable()?;
         if field.kind.is_text() {
@@ -716,6 +755,15 @@ pub fn new_fields(
                     )));
                 }
             };
+        } else if field.kind == Kind::Totp {
+            let old = old.filter(|old| old.kind == Kind::Totp);
+            let kept = || old.and_then(|old| old.totp.clone());
+            field.totp = Some(draft_field.totp.or_else(kept).ok_or_else(|| {
+                ApiError::BadRequest(format!(
+                    "{} needs a setup key or an otpauth://totp/ link",
+                    field.name
+                ))
+            })?);
         } else {
             field.file = match (draft_field.file, old) {
                 (Some(file), _) => {
@@ -787,6 +835,7 @@ mod tests {
             kind,
             value: value.map(str::to_owned),
             file: None,
+            totp: None,
         }
     }
 
@@ -801,6 +850,7 @@ mod tests {
                 content_type: "text/plain".into(),
                 content: content.to_vec(),
             }),
+            totp: None,
         }
     }
 

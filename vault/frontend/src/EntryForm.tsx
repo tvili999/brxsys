@@ -9,12 +9,12 @@ import {
   Textarea,
 } from '@brxsys/ui-kit'
 import { Plus } from '@brxsys/ui-kit/icons'
-import { useState, type FocusEvent, type FormEvent } from 'react'
+import { useRef, useState, type FocusEvent, type FormEvent } from 'react'
 import { api, errorMessage, readBase64, type Entry, type EntryInput } from './api'
 import { chosenFolder, folderToSave, type PickedFolder } from './folders/picked'
 import { folderChoices, type Tree } from './folders/tree'
 import { FieldRow } from './form/FieldRow'
-import { fieldInput, KINDS, newRow, savedRow, type Row } from './form/row'
+import { fieldInput, newRow, rowProblem, savedRow, type Row } from './form/row'
 import { IGNORED, LITERAL } from './inputs'
 import { isSupported } from './unsupported'
 
@@ -44,6 +44,11 @@ function keepInView(event: FocusEvent<HTMLFormElement>) {
   })
 }
 
+function focusEntered(fieldList: HTMLElement | null, index: number) {
+  const entered = fieldList?.querySelectorAll('.field-entered')[index]
+  entered?.querySelector<HTMLElement>('input:not([hidden]), textarea, button')?.focus()
+}
+
 /** The form for a new entry, or for changing one. Secrets aren't loaded: left empty, they stay. */
 export function EntryForm({
   entry,
@@ -70,11 +75,19 @@ export function EntryForm({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const fieldList = useRef<HTMLDivElement>(null)
+
   const updateRow = (key: number, change: (row: Row) => Row) =>
     setRows((rows) => rows.map((row) => (row.key === key ? change(row) : row)))
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    const firstProblem = rows.findIndex((row) => rowProblem(row) !== null)
+    if (firstProblem !== -1) {
+      setRows((rows) => rows.map((row) => ({ ...row, wasLeft: true })))
+      focusEntered(fieldList.current, firstProblem)
+      return
+    }
     setBusy(true)
     setError(null)
     try {
@@ -151,13 +164,12 @@ export function EntryForm({
           />
         </Field>
 
-        <div className="entry-form-fields">
+        <div className="entry-form-fields" ref={fieldList}>
           <span className="bx-field-label">Fields</span>
           {rows.map((row) => (
             <FieldRow
               key={row.key}
               row={row}
-              kinds={KINDS}
               onChange={(change) => updateRow(row.key, change)}
               onRemove={rows.length > 1 ? () => setRows((rows) => rows.filter(({ key }) => key !== row.key)) : undefined}
               onError={setError}

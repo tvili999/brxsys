@@ -1,20 +1,18 @@
 import { IconButton, Input, Select, Textarea } from '@brxsys/ui-kit'
 import { Eye, EyeOff, X } from '@brxsys/ui-kit/icons'
 import { useId } from 'react'
-import type { FormKind } from '../api'
+import type { Kind } from '../api'
 import { IGNORED, LITERAL } from '../inputs'
 import { FilePicker } from './FilePicker'
-import { keepsValue, needsNewValue, NEEDS_NEW_VALUE, rowProblem, withKind, type KindOption, type Row } from './row'
+import { keepsValue, KINDS, needsNewValue, NEEDS_NEW_VALUE, rowProblem, withKind, type Row } from './row'
 
 export function FieldRow({
   row,
-  kinds,
   onChange,
   onRemove,
   onError,
 }: {
   row: Row
-  kinds: KindOption[]
   onChange: (change: (row: Row) => Row) => void
   onRemove?: () => void
   onError: (error: string) => void
@@ -40,11 +38,11 @@ export function FieldRow({
         aria-label="Kind"
         value={row.kind}
         onChange={(event) => {
-          const kind = event.target.value as FormKind
+          const kind = event.target.value as Kind
           onChange((row) => withKind(row, kind))
         }}
       >
-        {kinds.map(({ kind, label }) => (
+        {KINDS.map(({ kind, label }) => (
           <option key={kind} value={kind}>
             {label}
           </option>

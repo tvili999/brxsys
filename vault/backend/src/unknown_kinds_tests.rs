@@ -269,7 +269,7 @@ async fn a_start_deletes_left_over_files_but_none_that_an_unknown_field_mentions
 #[tokio::test]
 async fn kinds_this_version_does_not_know_cannot_be_saved() {
     let api = Api::new().await;
-    for kind in ["totp", "unknown", "hologram"] {
+    for kind in ["unknown", "hologram"] {
         let fields = json!([{ "name": "otp", "kind": kind, "value": "hunter2" }]);
         let entry = json!({ "name": "github", "shared": true, "fields": fields });
         for (path, body) in [
@@ -286,7 +286,7 @@ async fn kinds_this_version_does_not_know_cannot_be_saved() {
     let id = api.new_entry("ordinary").await;
     let stored = api.store.stored_body(&id).await;
     let password = stored["fields"][1]["id"].clone();
-    let fields = json!([{ "id": password, "name": "password", "kind": "totp" }]);
+    let fields = json!([{ "id": password, "name": "password", "kind": "hologram" }]);
     let edit = json!({ "name": "ordinary", "shared": true, "fields": fields });
     let (status, _) = api.call("PUT", &format!("/api/entries/{id}"), edit).await;
     assert_eq!(status, 422);

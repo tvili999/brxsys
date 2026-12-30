@@ -9,10 +9,11 @@ import {
   Modal,
 } from '@brxsys/ui-kit'
 import { ArrowLeft, Check, Copy, Download, Eye, EyeOff, Folder, Info, Pencil, Trash2 } from '@brxsys/ui-kit/icons'
-import { useEffect, useState } from 'react'
-import { api, downloadFile, errorMessage, fieldValue, type Entry, type Field } from './api'
+import { useEffect, useMemo, useState } from 'react'
+import { api, downloadFile, errorMessage, fieldValue, oneTimeCode, setupKey, type Entry, type Field } from './api'
 import { copyValue } from './clipboard'
 import { ScopePill } from './ScopePill'
+import { OneTimeCode } from './totp/OneTimeCode'
 import { cannotBeSaved, UNSUPPORTED, whyNot } from './unsupported'
 
 /** An entry: its fields, with secrets hidden until revealed. */
@@ -22,12 +23,14 @@ export function EntryDetails({
   onBack,
   onEdit,
   onDeleted,
+  onGone,
 }: {
   entry: Entry
   folderPath?: string
   onBack: () => void
   onEdit: () => void
   onDeleted: () => void
+  onGone: () => void
 }) {
   const [error, setError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -87,7 +90,7 @@ export function EntryDetails({
         className="entry-field-list"
         items={entry.fields.map((field) => ({
           label: field.name,
-          value: <FieldValue path={`entries/${entry.id}`} field={field} onError={showError} />,
+          value: <FieldValue path={`entries/${entry.id}`} field={field} onError={showError} onGone={onGone} />,
         }))}
       />
       <Modal
@@ -118,10 +121,12 @@ export function FieldValue({
   path,
   field,
   onError,
+  onGone,
 }: {
   path: string
   field: Field
   onError: (error: unknown) => void
+  onGone?: () => void
 }) {
   const [revealed, setRevealed] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -139,6 +144,7 @@ export function FieldValue({
   const value = async () => field.value ?? revealed ?? (await fieldValue(path, field))
 
   if (field.kind === 'unknown') return <span className="field-unsupported">{UNSUPPORTED}</span>
+  if (field.kind === 'totp') return <SavedCode path={path} fieldId={field.id} onGone={onGone} />
 
   if (field.kind === 'file') {
     return (
@@ -185,4 +191,12 @@ export function FieldValue({
       />
     </span>
   )
+}
+
+function SavedCode({ path, fieldId, onGone }: { path: string; fieldId: string; onGone?: () => void }) {
+  const source = useMemo(
+    () => ({ code: () => oneTimeCode(path, fieldId), setupKey: () => setupKey(path, fieldId) }),
+    [path, fieldId],
+  )
+  return <OneTimeCode source={source} onGone={onGone} />
 }

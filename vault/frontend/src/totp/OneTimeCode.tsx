@@ -7,8 +7,8 @@ import { Countdown } from './Countdown'
 import './totp.css'
 import { useOneTimeCode, type CodeSource } from './useOneTimeCode'
 
-export function OneTimeCode({ source }: { source: CodeSource }) {
-  const vm = useOneTimeCode(source)
+export function OneTimeCode({ source, onGone }: { source: CodeSource; onGone?: () => void }) {
+  const vm = useOneTimeCode(source, onGone)
   const { state, setupKey } = vm
   const copyButton = useRef<HTMLButtonElement>(null)
 

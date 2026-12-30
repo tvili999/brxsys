@@ -1,8 +1,6 @@
 import { session } from './session'
 
-export type Kind = 'text' | 'secret' | 'file'
-
-export type FormKind = Kind | 'totp'
+export type Kind = 'text' | 'secret' | 'file' | 'totp'
 
 export type Field = {
   id: string
@@ -54,7 +52,7 @@ export type ShownEntry = {
 export type FieldInput = {
   id?: string
   name: string
-  kind: FormKind
+  kind: Kind
   value?: string
   file?: { name: string; type: string; content: string }
 }
@@ -122,6 +120,15 @@ export async function fieldValue(path: string, field: Field): Promise<string> {
   return value
 }
 
+export type IssuedCode = { code: string; expires_in: number; period: number }
+
+export const oneTimeCode = (path: string, fieldId: string) => api<IssuedCode>(`${path}/fields/${fieldId}`)
+
+export async function setupKey(path: string, fieldId: string): Promise<string> {
+  const answer = await api<{ setup_key: string }>(`${path}/fields/${fieldId}/setup-key`)
+  return answer.setup_key
+}
+
 /** Saves a file field's file through the browser. */
 export async function downloadFile(path: string, field: Field) {
   const response = await call(`${path}/fields/${field.id}`)
@@ -143,6 +150,8 @@ export function readBase64(file: File): Promise<string> {
     reader.readAsDataURL(file)
   })
 }
+
+export const isGone = (err: unknown) => err instanceof ApiError && err.status === 404
 
 export function errorMessage(err: unknown) {
   return err instanceof Error ? err.message : String(err)

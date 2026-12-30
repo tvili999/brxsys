@@ -212,6 +212,33 @@ async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<Json<users:
         .ok_or(ApiError::Unauthorized)
 }
 
+/// A signed-in user, in the shell or in a package's page, who can open packages' pages. A personal
+/// API token is refused: with a page's token it would pass for the user in person, and packages
+/// give their own page what they give no token (e.g. the vault a one-time code's setup key).
+struct PageUser {
+    user: AuthUser,
+    caller: Caller,
+}
+
+impl<S: AuthState> FromRequestParts<S> for PageUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let caller = Caller::from_request_parts(parts, state).await?;
+        if bearer_token(&parts.headers).is_some_and(|token| token.starts_with(api_tokens::PREFIX)) {
+            return Err(ApiError::Forbidden(
+                "an API token can't open a package's page; call the package with it instead".into(),
+            ));
+        }
+        let Some(user) = caller.user().cloned() else {
+            return Err(ApiError::Forbidden(
+                "a package token has no user to scope a token to".into(),
+            ));
+        };
+        Ok(Self { user, caller })
+    }
+}
+
 #[derive(Deserialize)]
 struct PackageTokenRequest {
     package: String,
@@ -233,18 +260,13 @@ struct AuthUserView {
 }
 
 /// Mints a token for the caller's user inside `package` (an installed package or a connected dev
-/// tunnel), for the package's page in an iframe. The caller needs a user: the shell calls it with
-/// the user JWT, and a package page embedding another package's page with its own scoped token.
+/// tunnel), for the package's page in an iframe. The shell calls it with the user JWT, and a
+/// package page embedding another package's page with its own scoped token.
 async fn package_token(
-    caller: Caller,
+    PageUser { user, caller }: PageUser,
     State(state): State<AppState>,
     Json(req): Json<PackageTokenRequest>,
 ) -> Result<Json<PackageTokenResponse>, ApiError> {
-    let Some(user) = caller.user() else {
-        return Err(ApiError::Forbidden(
-            "a package token has no user to scope a token to".into(),
-        ));
-    };
     if state.packages.upstream(&req.package).is_none() && !state.tunnels.contains(&req.package) {
         return Err(ApiError::NotFound);
     }
@@ -259,7 +281,72 @@ async fn package_token(
         package: req.package,
         user: AuthUserView {
             id: user.id,
-            username: user.username.clone(),
+            username: user.username,
         },
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::Request;
+
+    use super::*;
+    use crate::db;
+
+    struct Tokens {
+        db: SqlitePool,
+        jwt: Jwt,
+    }
+
+    impl AuthState for Tokens {
+        fn db(&self) -> &SqlitePool {
+            &self.db
+        }
+
+        fn jwt(&self) -> &Jwt {
+            &self.jwt
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_signed_in_user_opens_packages_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db::connect(&dir.path().join("system.db")).await.unwrap();
+        db::migrate(&db).await.unwrap();
+        users::upsert(&db, "alice", "hash").await.unwrap();
+        let alice = users::find_by_username(&db, "alice")
+            .await
+            .unwrap()
+            .unwrap();
+        let state = Tokens {
+            db,
+            jwt: Jwt::new(b"test secret"),
+        };
+        let open = async |token: &str| {
+            let request = Request::get("/").header(AUTHORIZATION, format!("Bearer {token}"));
+            let mut parts = request.body(()).unwrap().into_parts().0;
+            PageUser::from_request_parts(&mut parts, &state)
+                .await
+                .map(|page| page.user.id)
+        };
+
+        let shell = state.jwt.issue(&alice).unwrap();
+        let page = state.jwt.issue_scoped(alice.id, "alice", "agent").unwrap();
+        for token in [shell, page] {
+            assert_eq!(open(&token).await.unwrap(), alice.id);
+        }
+
+        let api_token = api_tokens::issue(&state.db, alice.id, "script")
+            .await
+            .unwrap()
+            .token;
+        let package = package_tokens::issue(&state.db, "demo").await.unwrap();
+        for token in [api_token, package] {
+            assert!(matches!(open(&token).await, Err(ApiError::Forbidden(_))));
+        }
+        assert!(matches!(
+            open("bxu_unknown").await,
+            Err(ApiError::Unauthorized)
+        ));
+    }
 }

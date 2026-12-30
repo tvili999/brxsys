@@ -155,11 +155,11 @@ struct CreateRequest {
 }
 
 #[derive(Serialize)]
-struct Created {
+pub(super) struct Created {
     #[serde(flatten)]
     view: TokenView,
     /// The token itself. This is the only time it's returned.
-    token: String,
+    pub(super) token: String,
 }
 
 async fn create(
@@ -177,6 +177,16 @@ async fn create(
         )));
     }
 
+    let created = issue(&state.db, user.id, name).await?;
+    tracing::info!(user = user.id, token = created.view.id, "created API token");
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+pub(super) async fn issue(
+    db: &SqlitePool,
+    user_id: i64,
+    name: &str,
+) -> Result<Created, sqlx::Error> {
     let token = generate(PREFIX);
     let hint = &token[token.len() - HINT_LEN..];
     let (sql, values) = Query::insert()
@@ -188,25 +198,18 @@ async fn create(
             ApiTokens::Hint,
         ])
         .values_panic([
-            user.id.into(),
+            user_id.into(),
             name.into(),
             hash(&token).into(),
             hint.into(),
         ])
         .returning(Query::returning().columns(COLUMNS))
         .build_sqlite();
-    let row: TokenRow = sqlx::query_as_with(sql, values)
-        .fetch_one(&state.db)
-        .await?;
-    tracing::info!(user = user.id, token = row.id, "created API token");
-
-    Ok((
-        StatusCode::CREATED,
-        Json(Created {
-            view: row.into(),
-            token,
-        }),
-    ))
+    let row: TokenRow = sqlx::query_as_with(sql, values).fetch_one(db).await?;
+    Ok(Created {
+        view: row.into(),
+        token,
+    })
 }
 
 /// Deletes one of the caller's tokens; anything using it stops working right away.

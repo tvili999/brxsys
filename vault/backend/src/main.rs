@@ -6,6 +6,7 @@ mod folders;
 mod folders_api;
 mod patch;
 mod request;
+mod setup_key_input;
 mod show;
 mod skills;
 mod spa;
@@ -15,6 +16,9 @@ mod temporary;
 mod temporary_api;
 #[cfg(test)]
 mod test_api;
+mod totp;
+#[cfg(test)]
+mod totp_tests;
 mod uis;
 #[cfg(test)]
 mod unknown_kinds_tests;
@@ -41,6 +45,7 @@ const CLEAN_UP_EVERY: Duration = Duration::from_secs(5 * 60);
 pub struct AppState {
     /// Why it isn't there, when it couldn't be opened: the API says so on every call.
     pub store: Result<Arc<store::Store>, String>,
+    pub own_package: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -137,7 +142,11 @@ async fn main() {
     tracing::info!(%addr, ?static_dir, "listening");
     tokio::spawn(system::register_pages());
 
-    axum::serve(listener, app(AppState { store }, static_dir))
+    let state = AppState {
+        store,
+        own_package: system::own_package(),
+    };
+    axum::serve(listener, app(state, static_dir))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");
