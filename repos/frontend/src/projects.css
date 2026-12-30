@@ -145,6 +145,13 @@
   margin-left: auto;
 }
 
+.no-host-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
 @media (width < 960px) {
   .projects {
     gap: 14px;

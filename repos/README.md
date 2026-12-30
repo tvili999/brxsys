@@ -8,6 +8,9 @@ its label, and the contract of those is in [`provider-api`](provider-api/README.
   whole address, e.g. `https://gitlab.example.com/group/project/-/merge_requests/41`.
 - **On its own page**, by typing the address. The page's address has it after the `#`, so it can be linked.
 
+The page itself opens with the user's favorite projects from all their git hosts: how many merge
+requests are open in each, and when something last happened there.
+
 The page asks the providers from the browser, as the signed-in user. The backend serves the
 page, lists the tab, and keeps each user's favorite projects.
 
@@ -18,11 +21,17 @@ project's address, with the name it had last. The backend never sees a token and
 page finds a project under another address, it tells the backend (`/api/favorites/known`). Only the one
 project that changes is sent, never the whole list, so two open tabs don't undo each other's changes.
 
+The numbers are from the providers, two projects at once for each host. The browser keeps the last ones
+and shows them until the new ones arrive. While a host can't be reached, its projects stay, and it's
+asked again every 30 seconds. Projects are found in the providers whose `projects` is true.
+
 ## Where things are in `frontend/src`
 
 | | |
 |---|---|
 | `open.ts`, `contract.ts` | Choosing the provider of an address, asking it, and checking what it answers |
+| `home.ts`, `favorites.ts`, `hosts.ts`, `numbers.ts` | The favorite projects: the list and its changes, whose host each is at, and their numbers |
+| `picker.ts`, `projects.ts` | The projects to choose from, host by host, and reading what a provider says of them |
 | `diff.ts`, `tree.ts`, `files.ts` | Reading diffs, building the tree, and what's shown of each file |
 | `discussions.ts`, `places.ts`, `grouped.ts` | Reading the discussions, and finding where each is: at its lines, or listed as outdated |
 | `kept.ts`, `drafts.ts`, `arrived.ts`, `talk.ts` | Writing: what's kept in the browser, whether a comment arrived, and sending it once |
