@@ -14,7 +14,8 @@ page, lists the tab, and keeps each user's favorite projects.
 ## Favorite projects
 
 They're in `repos.db` in the package's data, so a user has the same ones on every device. A favorite is the
-project's address, with the name it had last. The backend never sees a token and asks no host. Only the one
+project's address, with the name it had last. The backend never sees a token and asks no host: when the
+page finds a project under another address, it tells the backend (`/api/favorites/known`). Only the one
 project that changes is sent, never the whole list, so two open tabs don't undo each other's changes.
 
 ## Where things are in `frontend/src`

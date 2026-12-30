@@ -10,7 +10,7 @@ use axum::{
     extract::{Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, put},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -24,6 +24,7 @@ const MAX_NAME: usize = 1000;
 pub fn router(store: Store) -> Router {
     Router::new()
         .route("/api/favorites", get(list).put(add).delete(remove))
+        .route("/api/favorites/known", put(follow))
         .with_state(Arc::new(store))
 }
 
@@ -58,6 +59,7 @@ fn plain(address: &str) -> Result<String, Problem> {
 
 enum Problem {
     Wrong(&'static str),
+    Gone,
     Database(sqlx::Error),
 }
 
@@ -71,6 +73,10 @@ impl IntoResponse for Problem {
     fn into_response(self) -> Response {
         let (status, error) = match self {
             Self::Wrong(error) => (StatusCode::BAD_REQUEST, error),
+            Self::Gone => (
+                StatusCode::NOT_FOUND,
+                "This project isn’t a favorite any more.",
+            ),
             Self::Database(error) => {
                 tracing::error!(%error, "the favorites failed");
                 (
@@ -104,6 +110,24 @@ async fn add(
 ) -> Result<Json<Favorite>, Problem> {
     let added = store.add(user, &project.check()?, added_at).await?;
     Ok(Json(added))
+}
+
+#[derive(Deserialize)]
+struct Following {
+    from: String,
+    #[serde(flatten)]
+    project: Project,
+}
+
+async fn follow(
+    User(user): User,
+    State(store): State<Arc<Store>>,
+    Json(Following { from, project }): Json<Following>,
+) -> Result<Json<Favorite>, Problem> {
+    let followed = store
+        .follow(user, &plain(&from)?, &project.check()?)
+        .await?;
+    followed.map(Json).ok_or(Problem::Gone)
 }
 
 #[derive(Deserialize)]

@@ -67,6 +67,13 @@ impl World {
         assert_eq!(status, StatusCode::NO_CONTENT);
     }
 
+    async fn follow(&self, user: &str, from: &str, to: &str) -> StatusCode {
+        let body = json!({
+            "from": address(from), "address": address(to), "name": to, "group": "example",
+        });
+        self.send(Some(user), Method::PUT, "/known", body).await.0
+    }
+
     async fn names(&self, user: &str) -> Vec<String> {
         let (_, all) = self.send(Some(user), Method::GET, "", Value::Null).await;
         let all: Vec<Favorite> = serde_json::from_value(all).unwrap();
@@ -112,12 +119,37 @@ async fn one_that_was_removed_by_mistake_gets_its_place_back() {
 }
 
 #[tokio::test]
+async fn a_renamed_project_is_followed_and_isnt_there_twice() {
+    let world = World::new().await;
+    for name in ["shop", "api", "store"] {
+        world.add(ANNA, name).await;
+        world.add(BEN, name).await;
+    }
+    assert_eq!(world.follow(ANNA, "api", "service").await, StatusCode::OK);
+    assert_eq!(world.names(ANNA).await, ["shop", "service", "store"]);
+    assert_eq!(world.follow(ANNA, "shop", "store").await, StatusCode::OK);
+    assert_eq!(world.names(ANNA).await, ["store", "service"]);
+    assert_eq!(world.names(BEN).await, ["shop", "api", "store"]);
+}
+
+#[tokio::test]
+async fn following_doesnt_bring_back_one_that_was_removed() {
+    let world = World::new().await;
+    world.add(ANNA, "shop").await;
+    world.remove(ANNA, "shop").await;
+    let status = world.follow(ANNA, "shop", "store").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(world.names(ANNA).await.is_empty());
+}
+
+#[tokio::test]
 async fn refuses_nobody_and_nonsense() {
     let world = World::new().await;
     let good = json!({ "address": address("shop"), "name": "shop", "group": "" });
     for (method, path) in [
         (Method::GET, ""),
         (Method::PUT, ""),
+        (Method::PUT, "/known"),
         (Method::DELETE, "?address=https://git.example.com/a/b"),
     ] {
         let (status, _) = world.send(None, method, path, good.clone()).await;

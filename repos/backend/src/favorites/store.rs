@@ -78,6 +78,26 @@ impl Store {
         .await
     }
 
+    pub async fn follow(
+        &self,
+        user: i64,
+        from: &str,
+        project: &Project,
+    ) -> sqlx::Result<Option<Favorite>> {
+        sqlx::query_as(
+            "UPDATE OR REPLACE favorites SET address = ?, name = ?, group_name = ? \
+             WHERE user_id = ? AND address = ? \
+             RETURNING address, name, group_name AS \"group\", added_at",
+        )
+        .bind(&project.address)
+        .bind(&project.name)
+        .bind(&project.group)
+        .bind(user)
+        .bind(from)
+        .fetch_optional(&self.db)
+        .await
+    }
+
     pub async fn remove(&self, user: i64, address: &str) -> sqlx::Result<()> {
         sqlx::query("DELETE FROM favorites WHERE user_id = ? AND address = ?")
             .bind(user)
