@@ -17,7 +17,7 @@ use std::{env, net::SocketAddr, path::PathBuf, sync::Arc};
 
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{Request, State},
     http::StatusCode,
     routing::{any, get},
 };
@@ -40,6 +40,7 @@ struct AppState {
     files: files::Files,
     jwt: Arc<auth::Jwt>,
     notifications: notifications::Notifications,
+    oidc: auth::oidc::Oidc,
     packages: Arc<packages::Manager>,
     proxy: proxy::HttpClient,
     tunnels: Arc<tunnels::Registry>,
@@ -69,7 +70,7 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<Health>) {
 fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
-        .nest("/auth", auth::router())
+        .nest("/auth", auth::router(state.oidc.clone()))
         .nest("/files", files::router().with_state(state.files.clone()))
         .nest(
             "/notifications",
@@ -89,7 +90,16 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
         None => router,
     };
 
-    router.layer(TraceLayer::new_for_http())
+    router.layer(TraceLayer::new_for_http().make_span_with(span_without_query))
+}
+
+fn span_without_query(request: &Request) -> tracing::Span {
+    tracing::debug_span!(
+        "request",
+        method = %request.method(),
+        path = request.uri().path(),
+        version = ?request.version(),
+    )
 }
 
 async fn shutdown_signal() {
@@ -137,6 +147,8 @@ async fn main() {
         .unwrap_or(5);
     let admin_username = required_env("ADMIN_USERNAME");
     let admin_password = required_env("ADMIN_PASSWORD");
+    let provider = auth::oidc::Settings::read(|name| env::var(name).ok())
+        .unwrap_or_else(|problem| panic!("{problem}"));
 
     let db = db::connect(&database_path)
         .await
@@ -153,6 +165,7 @@ async fn main() {
             .await
             .expect("failed to load JWT secret"),
     );
+    let oidc = auth::oidc::Oidc::new(provider);
     let files = files::Files::new(db.clone(), Arc::clone(&jwt), &data_dir)
         .await
         .expect("failed to set up the file store");
@@ -197,6 +210,7 @@ async fn main() {
                     files,
                     jwt,
                     notifications,
+                    oidc,
                     packages: Arc::clone(&packages),
                     proxy: proxy::client(),
                     tunnels,

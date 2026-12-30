@@ -1,5 +1,6 @@
 pub mod api_tokens;
 mod jwt;
+pub mod oidc;
 mod opaque;
 pub mod package_tokens;
 mod password;
@@ -34,8 +35,9 @@ pub async fn seed_admin(db: &SqlitePool, username: &str, password: &str) -> Resu
         .map_err(|err| err.to_string())
 }
 
-pub fn router() -> Router<AppState> {
+pub fn router(oidc: oidc::Oidc) -> Router<AppState> {
     Router::new()
+        .merge(oidc::router().with_state(oidc))
         .route("/login", post(login))
         .route("/me", get(me))
         .route("/package-token", post(package_token))

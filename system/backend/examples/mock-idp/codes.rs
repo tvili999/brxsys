@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
-use crate::{people::Person, random_text};
+use super::{people::Person, random_text};
 
 const CODE_SECONDS: u64 = 60;
 

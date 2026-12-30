@@ -7,7 +7,7 @@ mod keys;
 mod page;
 mod people;
 mod provider;
-mod settings;
+pub mod settings;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +22,7 @@ use codes::Codes;
 use failures::Failures;
 use keys::Keys;
 use settings::Settings;
+use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 struct Idp {
@@ -58,6 +59,12 @@ fn random_text() -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
+pub async fn serve(listener: TcpListener, settings: Settings) {
+    axum::serve(listener, app(Idp::new(settings)))
+        .await
+        .expect("server error");
+}
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
@@ -68,7 +75,7 @@ async fn main() {
 
     let settings =
         Settings::read(|name| env::var(name).ok()).unwrap_or_else(|problem| panic!("{problem}"));
-    let listener = tokio::net::TcpListener::bind(settings.listen_addr)
+    let listener = TcpListener::bind(settings.listen_addr)
         .await
         .expect("failed to bind listener");
     tracing::info!(
@@ -76,7 +83,5 @@ async fn main() {
         issuer = settings.issuer(),
         "mock identity provider listening"
     );
-    axum::serve(listener, app(Idp::new(settings)))
-        .await
-        .expect("server error");
+    serve(listener, settings).await;
 }
