@@ -191,7 +191,108 @@ pub fn decrypt(body: &[u8], browser_key: &SecretKey, auth: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use rustls::{
+        NamedGroup, ProtocolVersion, SupportedProtocolVersion,
+        crypto::{SupportedKxGroup, aws_lc_rs},
+        version::{TLS12, TLS13},
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
     use super::*;
+    use crate::db;
+
+    /// Sends a push to a TLS server that accepts only `group` and `version`, and returns how it
+    /// went with what the server negotiated.
+    async fn push_over_tls(
+        group: &'static dyn SupportedKxGroup,
+        version: &'static SupportedProtocolVersion,
+    ) -> (Outcome, Option<(NamedGroup, ProtocolVersion)>) {
+        let cert = rcgen::generate_simple_self_signed(["localhost".to_owned()]).unwrap();
+        let provider = rustls::crypto::CryptoProvider {
+            kx_groups: vec![group],
+            ..aws_lc_rs::default_provider()
+        };
+        let key = rustls::pki_types::PrivateKeyDer::try_from(cert.signing_key.serialize_der());
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&[version])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], key.unwrap())
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+            let mut tls = acceptor.accept(tcp).await.ok()?;
+            let session = tls.get_ref().1;
+            let negotiated = (
+                session.negotiated_key_exchange_group().unwrap().name(),
+                session.protocol_version().unwrap(),
+            );
+            let mut request = Vec::new();
+            while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                assert_ne!(tls.read_buf(&mut request).await.unwrap(), 0);
+            }
+            tls.write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+            // The rest of the request, until the client is done.
+            let _ = tls.read_to_end(&mut request).await;
+            Some(negotiated)
+        });
+
+        let root = reqwest::Certificate::from_der(cert.cert.der()).unwrap();
+        let client = super::super::http_client()
+            .tls_certs_only([root])
+            .build()
+            .unwrap();
+        let browser_key = SecretKey::from_slice(&[7; 32]).unwrap();
+        let subscription = Subscription {
+            endpoint: format!("https://localhost:{port}/push"),
+            p256dh: browser_key
+                .public_key()
+                .to_encoded_point(false)
+                .as_bytes()
+                .to_vec(),
+            auth: vec![9; 16],
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let db = db::connect(&temp.path().join("db.sqlite")).await.unwrap();
+        db::migrate(&db).await.unwrap();
+        let vapid = Vapid::load(&db).await.unwrap();
+        let timeout = Duration::from_secs(10);
+        let outcome = send(&client, &vapid, &subscription, b"hello", timeout).await;
+        drop(client);
+        (outcome, server.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn reaches_a_server_with_only_post_quantum_key_exchange() {
+        let (outcome, negotiated) =
+            push_over_tls(aws_lc_rs::kx_group::X25519MLKEM768, &TLS13).await;
+        assert_eq!(outcome, Outcome::Delivered);
+        let expected = (NamedGroup::X25519MLKEM768, ProtocolVersion::TLSv1_3);
+        assert_eq!(negotiated, Some(expected));
+    }
+
+    #[tokio::test]
+    async fn reaches_servers_with_only_classical_key_exchange() {
+        for (group, version) in [
+            (aws_lc_rs::kx_group::X25519, &TLS13),
+            (aws_lc_rs::kx_group::SECP256R1, &TLS13),
+            (aws_lc_rs::kx_group::SECP256R1, &TLS12),
+        ] {
+            let (outcome, negotiated) = push_over_tls(group, version).await;
+            assert_eq!(outcome, Outcome::Delivered, "{group:?} {version:?}");
+            assert_eq!(negotiated, Some((group.name(), version.version)));
+        }
+    }
 
     /// RFC 8291's example (section 5), with its fixed sender key and salt put in.
     #[test]

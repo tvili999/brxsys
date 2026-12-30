@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/pnpm-store \
     pnpm install --offline --frozen-lockfile --store-dir /pnpm-store --filter brxsys-system-frontend... \
  && pnpm --filter brxsys-system-frontend build
 
-# zig cross-compiles the bundled SQLite (C) and links for the target.
+# zig cross-compiles the bundled SQLite and aws-lc (both C) and links for the target.
 FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-alpine AS backend
 ARG TARGETARCH
 RUN apk add --no-cache musl-dev zig cargo-zigbuild

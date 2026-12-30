@@ -44,11 +44,7 @@ impl Notifications {
     /// Loads the VAPID key, generating it on first start.
     pub async fn new(db: SqlitePool, jwt: Arc<Jwt>) -> Result<Self, String> {
         let vapid = Arc::new(Vapid::load(&db).await?);
-        // reqwest's TLS needs a crypto provider; it's ring (tests build this without main).
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
-            // Push services answer directly; a redirect isn't one.
-            .redirect(reqwest::redirect::Policy::none())
+        let http = http_client()
             .build()
             .map_err(|err| format!("failed to build the HTTP client: {err}"))?;
         Ok(Self {
@@ -60,6 +56,15 @@ impl Notifications {
             rate_limit: Arc::default(),
         })
     }
+}
+
+/// The client for the push services.
+fn http_client() -> reqwest::ClientBuilder {
+    // reqwest's TLS needs a crypto provider (tests build this without main).
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    reqwest::Client::builder()
+        // Push services answer directly; a redirect isn't one.
+        .redirect(reqwest::redirect::Policy::none())
 }
 
 impl AuthState for Notifications {
