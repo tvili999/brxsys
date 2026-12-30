@@ -137,6 +137,49 @@ cd system && docker compose up -d
 | `SNAPSHOT_LIMIT` | `5` | Snapshots kept per package. |
 | `HOST_DATA_DIR` | detected | The data dir's path on the host, for package bind mounts. |
 
+### A mock identity provider
+
+`system/backend/examples/mock-idp` is a small OpenID Connect provider that behaves like Authentik, to
+develop and test logging in without a real one. It's never part of the release image. Start it next to
+the system in development:
+
+```sh
+cd system && docker compose --profile mock-idp up -d mock-idp
+```
+
+Its page, http://mock-idp.localhost:8930, shows the people who can log in and the requests that arrived,
+and switches failures on and off. **Reset** forgets the requests and turns the failures off. That address
+leads to it from the browser and from the system's container alike.
+
+The settings that go with it, for the system. It doesn't read them yet, as logging in with a provider is
+still being built:
+
+| Variable | Value |
+|---|---|
+| `OIDC_ISSUER` | `http://mock-idp.localhost:8930/application/o/brxsys/` |
+| `OIDC_CLIENT_ID` | `brxsys` |
+| `OIDC_CLIENT_SECRET` | `mock-secret` |
+| `OIDC_NAME` | `Mock` |
+| `OIDC_GROUP` | `brx` |
+
+It only returns to `http://localhost:8080/login/callback`. When the system is opened at another address,
+give that one in `MOCK_IDP_RETURN_ADDRESSES`, with commas between several.
+
+With a Rust toolchain, `cargo run --example mock-idp` in `system/backend` does the same without Docker, at
+http://localhost:8930. The variables are then `LISTEN_ADDR`, `EXTERNAL_URL` and `RETURN_ADDRESSES`.
+
+Failures can be switched from a script too, by the names in `/mock/state`:
+
+```sh
+curl -X PUT http://mock-idp.localhost:8930/mock/failures/wrong_nonce
+curl -X DELETE http://mock-idp.localhost:8930/mock/failures/wrong_nonce
+curl -X POST http://mock-idp.localhost:8930/mock/reset
+```
+
+`no_answer`, `late_answer` and `server_error` are for the endpoints that the system calls, not for the
+login page. So they can be switched on while someone is choosing who logs in, and the login then fails
+after it.
+
 ### Self-hosting notes
 
 - **Data ownership.** Package containers run as uid 1000 and keep their data under the system's
