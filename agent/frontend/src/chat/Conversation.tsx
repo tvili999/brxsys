@@ -28,8 +28,10 @@ import {
 } from '../api'
 import { useAttachments } from './attachments'
 import { AttachmentChips, MessageFiles } from './FileChips'
+import { FoldLine } from './FoldLine'
 import { buildPieces, type Piece, type Source } from './chains'
 import { matchCommands } from './commands'
+import { foldedMessages, type FoldsInfo } from './folds'
 import { ContextMeter } from './ContextMeter'
 import { Markdown } from './Markdown'
 import { APPROVALS_LABELS, servedByLabel } from './models'
@@ -108,6 +110,8 @@ export type ConversationProps = {
   subagents?: SubagentsInfo
   /** The packages' UIs its replies show; their links are just text without it. */
   uis?: UisInfo | null
+  /** The session's folded parts, each under a line. */
+  folds?: FoldsInfo | null
   /** For a subagent: the session that started it, which a side job's start links to. */
   parent?: ParentLink
   /** The providers there are, for the names of the models that answered. */
@@ -234,6 +238,7 @@ export function Conversation({
   footer,
   subagents,
   uis = null,
+  folds = null,
   parent,
   providers = NO_PROVIDERS,
   revealApproval = false,
@@ -700,6 +705,7 @@ export function Conversation({
     [messages, uis, running],
   )
   const pieces = useMemo(() => {
+    const folded = foldedMessages(messages ?? [], folds?.folds ?? [])
     const sources: Source[] = (messages ?? [])
       .filter((message) => !isToolResults(message))
       .map((message) => ({
@@ -707,6 +713,7 @@ export function Conversation({
         role: message.role,
         blocks: message.content,
         running,
+        folded: folded.get(message.id),
         servedBy: message.served_by,
         uis: unlinked.get(message.id),
       }))
@@ -714,7 +721,39 @@ export function Conversation({
     const card = (block: ToolUseBlock, running: boolean) =>
       subagentsContext !== null && cardKind(block, callState(block, results, running, current, approval), results) !== null
     return buildPieces(sources, card, pending !== null || (running && compacting))
-  }, [messages, unlinked, reply, replyKey, showReply, running, compacting, pending, results, current, approval, subagentsContext])
+  }, [messages, folds, unlinked, reply, replyKey, showReply, running, compacting, pending, results, current, approval, subagentsContext])
+  /** The folds that are open, by number. */
+  const [openFolds, setOpenFolds] = useState<ReadonlySet<number>>(new Set())
+  const toggleFold = (number: number) => {
+    const next = new Set(openFolds)
+    if (!next.delete(number)) next.add(number)
+    setOpenFolds(next)
+  }
+  /** The stored pieces, with the work of a closed fold left out. Its line is where the work starts. */
+  const renderStored = () => {
+    const lines = new Set<number>()
+    return pieces.flatMap((piece) => {
+      const fold = piece.fold
+      if (piece.reply) return []
+      if (!fold || !folds) return [renderPiece(piece)]
+      const open = openFolds.has(fold.number)
+      const first = !lines.has(fold.number)
+      lines.add(fold.number)
+      return [
+        first && (
+          <FoldLine
+            key={`fold:${fold.number}`}
+            fold={fold}
+            open={open}
+            running={running}
+            onToggle={() => toggleFold(fold.number)}
+            onUnfold={() => folds.onUnfold(fold.number)}
+          />
+        ),
+        open && renderPiece(piece),
+      ]
+    })
+  }
   const renderPiece = (piece: Piece) =>
     piece.kind === 'chain' ? (
       <ToolChain
@@ -788,7 +827,7 @@ export function Conversation({
         }}
         // A fold opened or closed by the user: its growth isn't followed (see the observer).
         onClickCapture={(event) => {
-          if (!(event.target instanceof Element) || !event.target.closest('summary, .chat-chain-toggle')) return
+          if (!(event.target instanceof Element) || !event.target.closest('summary, .chat-chain-toggle, .chat-fold-toggle')) return
           toggled.current = true
           toggledChain.current = !!event.target.closest('.chat-chain-toggle')
           // In case it didn't change the size after all.
@@ -830,7 +869,7 @@ export function Conversation({
           {/* One list, so that a chain (or a call) keeps its component when the reply that has it
               is stored, and with it its state: open or closed, what slides. */}
           {[
-            ...pieces.filter((piece) => !piece.reply).map(renderPiece),
+            ...renderStored(),
             pending !== null && <Bubble key="pending" role="user" text={pending.text} pending />,
             pending !== null && <MessageFiles key="pending-files" files={pending.files} pending />,
             running && compacting && (

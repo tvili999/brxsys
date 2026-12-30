@@ -237,6 +237,8 @@ export type RunEvent =
   /** One of the session's subagents changed: it started, called a tool, waits for an
    * approval or got one, or ended. A page attaching mid-run gets each one's latest. */
   | ({ type: 'subagent' } & SubagentState)
+  /** The run folded the work before its message, as the session's fold of this number. */
+  | { type: 'folded'; number: number }
   | { type: 'error'; message: string }
   /** The session's next queued message started a run of its own, right before `done`: a page
    * follows that one next. */
@@ -275,6 +277,20 @@ export type PackageUi = {
   /** What they answered, and when; null until they do. */
   answer: unknown
   answered_at: string | null
+}
+
+/** A folded part of a session (see `folds.rs`): of its messages from the first to the last, the model
+ * gets only the user's messages, the answers and the note. */
+export type Fold = {
+  number: number
+  first_message: number
+  last_message: number
+  note: string
+  /** About how many tokens it took, and takes now. */
+  tokens_before: number
+  tokens_after: number
+  /** Not once the session was compacted after it. */
+  can_unfold: boolean
 }
 
 /** The agent's own settings, the same for every user. Each limit is a whole number of at least 1. */
@@ -697,6 +713,12 @@ export const api = {
    * run, so it was sent at once: the page follows its run. Otherwise it waits in the queue. */
   answerUi: (sessionId: number, ui: number, result: unknown) =>
     request<{ sent: boolean }>(`sessions/${sessionId}/uis/${ui}/answer`, { method: 'POST', json: { result } }),
+
+  /** The session's folded parts. */
+  folds: (sessionId: number) => request<{ folds: Fold[] }>(`sessions/${sessionId}/folds`),
+  /** Gives the model all of a folded part again; the answer is how full the context is then. */
+  unfold: (sessionId: number, number: number) =>
+    request<ContextSize>(`sessions/${sessionId}/folds/${number}/unfold`, { method: 'POST' }),
 
   /** What the user was writing in the session (or, with null, for a new one), kept for any device. */
   draft: (sessionId: number | null) =>

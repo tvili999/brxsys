@@ -19,7 +19,7 @@ use brxsys_provider_api::{Effort, Usage};
 use crate::{
     AppState, attachments,
     error::ApiError,
-    folders,
+    folders, folds,
     patch::Patch,
     providers::ServedBy,
     runs::{self, RunEvent, SideJob, Who},
@@ -34,7 +34,7 @@ pub const MAX_MESSAGE_LEN: usize = 100_000;
 const DEFAULT_PAGE_SIZE: i64 = 50;
 const MAX_PAGE_SIZE: i64 = 500;
 /// The field that marks a text block as the note of an approvals change (see `approvals_note`).
-const APPROVALS_NOTE: &str = "approvals";
+pub const APPROVALS_NOTE: &str = "approvals";
 /// The field that marks a text block as a package's message rather than the user's (see
 /// [`start_turn`]), with the package's name. The model sees it as the user's text.
 const WATCHDOG: &str = "watchdog";
@@ -44,7 +44,7 @@ const WATCHDOG: &str = "watchdog";
 pub const NOTE: &str = "note";
 /// The field that marks a text block as the user's answer of a UI (see `uis.rs`), with which one: its
 /// id and its name, as `{"id": 5, "ui": "<package>/<name>"}`. The model reads the answer in the text.
-const UI_ANSWER: &str = "ui_answer";
+pub const UI_ANSWER: &str = "ui_answer";
 /// What `last_end` holds while a run goes on.
 const RUNNING: &str = "running";
 
@@ -71,7 +71,9 @@ macro_rules! session_columns {
         concat!(
             "id, folder_id, title, provider, model, effort, approvals, created_at, updated_at, \
              context_used, context_window, parent_id, parent_call, last_end, last_error, \
-             last_end_at, saved_at, phase, next_phase, work_in_branches, branch_at, \
+             last_end_at, saved_at, phase, next_phase, work_in_branches, branch_at, open_from, \
+             EXISTS (SELECT 1 FROM folds WHERE folds.session_id = sessions.id \
+             AND folds.unfolded_at IS NULL) AS has_folds, \
              EXISTS (SELECT 1 FROM uis WHERE uis.session_id = sessions.id AND uis.waiting) \
              AS ui_waiting, \
              CASE WHEN saved_at IS NULL AND parent_id IS NULL THEN strftime('%Y-%m-%dT%H:%M:%fZ', ",
@@ -117,6 +119,12 @@ pub struct Session {
     pub work_in_branches: bool,
     /// For a subagent that knows its parent's conversation: the last message of it that it knows.
     pub branch_at: Option<i64>,
+    /// Whether a part of it is folded (see `folds.rs`).
+    #[serde(skip)]
+    pub has_folds: bool,
+    /// The first message of its open work, which is folded when it's done (see `runs/fold.rs`).
+    #[serde(skip)]
+    pub open_from: Option<i64>,
     parent_call: Option<String>,
     /// How its last run ended (`end_turn`, `stopped`, `error`, `round_limit`; `running` while one
     /// goes on), and with what error: how a subagent's card shows it once it's over.
@@ -227,6 +235,11 @@ pub struct Message {
 }
 
 impl Message {
+    /// Another message in its place.
+    pub fn with(&self, role: &str, content: Value) -> Self {
+        Self { role: role.into(), content, usage: None, served_by: None, ..self.clone() }
+    }
+
     /// Whether it holds results of the calls of the reply before it.
     fn holds_tool_results(&self) -> bool {
         self.role == "user"
@@ -493,6 +506,10 @@ async fn update(
                 "a subagent can't work in branches: it starts no subagents".into(),
             ));
         }
+        if !on {
+            runs::forget_open_work(&mut tx, id).await?;
+            state.runs.stop_folding(id);
+        }
     }
     let ModelChoice {
         provider,
@@ -547,6 +564,7 @@ pub async fn remove(state: &AppState, user: User, id: i64) -> Result<(), ApiErro
     // A run of a deleted session has nowhere to put its reply. Stopping the session's run stops
     // its subagents' too, but they may also run without it (a message sent to one).
     state.runs.stop(id);
+    state.runs.stop_folding(id);
     state.runs.voices.forget(id);
     for subagent in subagents {
         state.runs.stop(subagent);
@@ -721,8 +739,27 @@ pub async fn load_messages<'e>(db: impl SqliteExecutor<'e>, id: i64) -> Result<V
     rows.into_iter().map(Message::try_from).collect()
 }
 
+/// The session's messages from `first` to `last`.
+pub async fn messages_between(
+    db: &sqlx::SqlitePool,
+    id: i64,
+    first: i64,
+    last: i64,
+) -> Result<Vec<Message>, ApiError> {
+    let rows: Vec<MessageRow> = sqlx::query_as(
+        "SELECT id, role, content, usage, served_by, created_at FROM messages
+         WHERE session_id = ? AND id BETWEEN ? AND ? ORDER BY id",
+    )
+    .bind(id)
+    .bind(first)
+    .bind(last)
+    .fetch_all(db)
+    .await?;
+    rows.into_iter().map(Message::try_from).collect()
+}
+
 /// The conversation the session's model has: its messages, and for a side job (see `runs/side_job.rs`)
-/// its parent's before them, up to the one it branched at.
+/// its parent's before them, up to the one it branched at. Folded work is as `folds.rs` leaves it.
 pub async fn load_conversation(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
@@ -734,9 +771,11 @@ pub async fn load_conversation(
          ORDER BY session_id = own.id, messages.id",
     )
     .bind(id)
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
-    rows.into_iter().map(Message::try_from).collect()
+    let messages = rows.into_iter().map(Message::try_from).collect::<Result<Vec<_>, _>>()?;
+    let folds = folds::in_conversation(conn, id).await?;
+    Ok(folds::view(messages, &folds))
 }
 
 /// The session's newest messages, at least `limit` of them if it has that many, oldest first.
@@ -894,6 +933,13 @@ pub async fn start_turn(
         setup = Some(Arc::clone(&job.setup));
     }
     let sent = insert_message(&mut *tx, id, "user", &Value::Array(content), None, None).await?;
+    if session.work_in_branches && session.open_from.is_none() {
+        sqlx::query("UPDATE sessions SET open_from = ? WHERE id = ?")
+            .bind(sent.id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     // The user said something: what they were asked before can still be answered, but isn't waited
     // for any more.
     uis::stop_waiting(&mut *tx, id).await?;
@@ -1247,6 +1293,10 @@ pub async fn store_message(
             .execute(&mut *tx)
             .await?;
     }
+    if let ContextChange::Cleared = context {
+        // The model has the summary instead.
+        runs::forget_open_work(&mut tx, session).await?;
+    }
     tx.commit().await?;
     Ok(reply)
 }
@@ -1258,6 +1308,24 @@ pub async fn context_size(db: &sqlx::SqlitePool, id: i64) -> Result<ContextSize,
         .fetch_optional(db)
         .await?
         .ok_or(ApiError::NotFound)
+}
+
+/// Notes that the session's model gets about this many tokens more than its last reply measured, or
+/// less: its [`ContextSize`] then. One that isn't known stays so, and when more would go than was
+/// measured (the tokens are an estimate), it's unknown until the next reply.
+pub async fn grow_context<'e>(
+    db: impl SqliteExecutor<'e>,
+    id: i64,
+    tokens: i64,
+) -> Result<ContextSize, ApiError> {
+    Ok(sqlx::query_as(
+        "UPDATE sessions SET context_used = nullif(max(context_used + ?, 0), 0) WHERE id = ?
+         RETURNING context_used, context_window",
+    )
+    .bind(tokens)
+    .bind(id)
+    .fetch_one(db)
+    .await?)
 }
 
 /// The session's last activity, which orders the list.

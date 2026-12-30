@@ -387,3 +387,80 @@ async fn branches_again_after_a_failure() {
     assert_eq!(starts[1].fork, starts[0].session);
     assert_eq!(starts[2].fork, starts[0].session);
 }
+
+/// The base of folded work is read from the session that has it, each time work after it is folded.
+#[tokio::test]
+async fn goes_back_to_an_earlier_point() {
+    let provider = Provider::new().await;
+    let base = [user("one"), reply("reply")];
+    provider.ask(request("main", &base[..1])).await;
+    provider.go_on();
+    let mut messages = base.to_vec();
+    for name in ["first", "second"] {
+        let mut work = messages.clone();
+        work.push(user(&format!("USE_TOOL {name}")));
+        assert!(stops(&provider.ask(request("main", &work)).await, StopReason::ToolUse));
+        work.extend([call(), json!({"role": "user", "content": [result("found")]})]);
+        assert!(stops(&provider.ask(request("main", &work)).await, StopReason::EndTurn));
+        // What came of the work takes its place.
+        messages.extend([user(name), reply(&format!("answer of the {name}"))]);
+    }
+    messages.push(user("note, then the third"));
+    provider.ask(request("main", &messages)).await;
+    messages.extend([reply("reply"), user("fourth")]);
+    provider.ask(request("main", &messages)).await;
+
+    let starts = provider.starts();
+    let main = &starts[0].session;
+    let forks: Vec<_> = starts.iter().map(|start| &*start.fork).collect();
+    assert_eq!(forks, ["", "", main, main, ""]);
+    assert_eq!((&starts[1].session, &starts[4].session), (main, &starts[3].session));
+    let held = provider.held(&starts[3].session);
+    assert_eq!(held[..2], ["user one", "assistant reply"]);
+    assert_eq!(held.len(), 6, "{held:?}");
+    for part in ["how the conversation above went on", "<user> first </user> <assistant> answer of the first"] {
+        assert!(held[2].contains(part), "{held:?}");
+    }
+    assert!(held[2].ends_with("</conversation>  note, then the third"), "{held:?}");
+    assert_eq!(held[4], "user fourth");
+}
+
+#[tokio::test]
+async fn goes_on_after_an_answer_that_was_cut_off() {
+    let provider = Provider::new().await;
+    provider.ask(request("main", &[user("one")])).await;
+    let mut messages = vec![user("one"), reply("reply"), user("SLOWLY")];
+    let mut events = provider.start(request("main", &messages));
+    events.recv().await.unwrap();
+    drop(events);
+    provider.go_on();
+    messages.extend([reply("Half a reply, "), user("two")]);
+    provider.ask(request("main", &messages)).await;
+    let starts = provider.starts();
+    assert_eq!(starts[2].fork, starts[0].session);
+    let held = provider.held(&starts[2].session);
+    assert_eq!(held[..2], ["user one", "assistant reply"]);
+    assert!(held[2].contains("<assistant> Half a reply,  </assistant>"), "{held:?}");
+}
+
+#[tokio::test]
+async fn starts_fresh_when_its_session_is_gone() {
+    let provider = Provider::new().await;
+    provider.ask(request("main", &[user("one")])).await;
+    let lost = provider.starts()[0].session.clone();
+    std::fs::remove_file(provider.dir.join(&lost)).unwrap();
+    // Going on with it.
+    let mut messages = vec![user("one"), reply("reply"), user("two")];
+    let events = provider.ask(request("main", &messages)).await;
+    assert!(stops(&events, StopReason::EndTurn), "{events:?}");
+    let starts = provider.starts();
+    assert_eq!((starts.len(), &starts[1].session), (3, &lost));
+    assert!(provider.held(&starts[2].session)[0].contains("<user> one </user>"));
+
+    // Going back in it: the lost one isn't tried again.
+    messages[2] = user("instead of two");
+    let events = provider.ask(request("main", &messages)).await;
+    assert!(stops(&events, StopReason::EndTurn), "{events:?}");
+    let starts = provider.starts();
+    assert_eq!((starts.len(), &*starts[3].fork), (4, ""));
+}

@@ -58,7 +58,7 @@ const DEFAULT_MODEL_DESCRIPTION =
   'The model new sessions start with, for everyone. You can still pick another one in a session. With no default, a new session starts with the model you used last.'
 
 const BRANCHES_DESCRIPTION =
-  'Whether new sessions work in branches, for everyone, also those that packages start. Long side jobs then run in a branch of the session, which knows its whole conversation, and only their result comes back. You can still change it in each session.'
+  'Whether new sessions work in branches, for everyone, also those that packages start. Long side jobs then run in a branch of the session, which knows its whole conversation, and only their result comes back. Finished work is folded to a note once you move on to something else. You can still change it in each session.'
 
 const VOICE_MODEL_DESCRIPTION =
   "The model that answers in the voice panel and writes the draft, for everyone. A mid-size one such as Sonnet suits it best: small ones forget more, and aren't always faster. With none chosen, it's the small model of the session's provider, at its lowest effort."

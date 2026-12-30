@@ -29,13 +29,17 @@
 //! them, and in between the session list tells the page how they are. One that knows its parent's
 //! conversation asks as its parent (see `side_job.rs`).
 //!
+//! A session that works in branches folds its finished work before a run answers (see `fold.rs`).
+//!
 //! A stopped run gives up the tool call it was waiting for, and tells the call's package that it's
 //! cancelled (see `Tools::give_up`), so that e.g. a command in a shell ends too.
 
 mod compact;
+mod fold;
 mod side_job;
 mod trunk;
 
+pub use fold::forget as forget_open_work;
 pub use side_job::{SideJob, Who};
 pub use trunk::{At, Trunk};
 
@@ -65,7 +69,10 @@ use futures_util::{Stream, StreamExt, stream};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
-use tokio::sync::{broadcast, oneshot, watch};
+use tokio::{
+    sync::{broadcast, oneshot, watch},
+    task::AbortHandle,
+};
 
 use crate::{
     AppState, attachments,
@@ -212,6 +219,8 @@ pub struct Runs {
     pub subagent_starts: tokio::sync::Mutex<()>,
     /// Held while a queued message is sent, so it's sent once, and in its turn (see `queue.rs`).
     pub queue: tokio::sync::Mutex<()>,
+    /// What writes the notes for folding, by session (see `fold.rs`).
+    folding: Mutex<HashMap<i64, AbortHandle>>,
     /// The voice conversations beside the sessions (see `voice.rs`).
     pub voices: crate::voice::Voices,
 }
@@ -232,6 +241,7 @@ impl Default for Runs {
             ended: watch::Sender::new(0),
             subagent_starts: tokio::sync::Mutex::new(()),
             queue: tokio::sync::Mutex::new(()),
+            folding: Mutex::default(),
             voices: Default::default(),
         }
     }
@@ -262,10 +272,10 @@ impl Setup {
         provider: &str,
         model: &str,
     ) -> Self {
-        let Who { session, parent, branches, approvals } = who;
+        let Who { session, parent, branches, folds, approvals } = who;
         let kit = match parent {
             Some(_) => Kit::Subagent,
-            None => Kit::Session { branches },
+            None => Kit::Session { branches, folds },
         };
         let (toolset, answers) = tokio::join!(
             context.tools.discover(kit),
@@ -338,6 +348,8 @@ struct Progress {
     context: Option<ContextSize>,
     /// Why the run's last compaction by itself failed, until one succeeds.
     auto_failed: Option<String>,
+    /// The run folded the session's work.
+    folded: Option<i64>,
     /// How many tool calls the run's replies made, and the latest in one line: what a subagent
     /// tells its parent.
     tool_calls: usize,
@@ -397,6 +409,8 @@ pub enum RunEvent {
     /// How full the session's context is now, after a stored message changed it: a reply that
     /// reported its usage, or a summary (which clears it).
     Usage(ContextSize),
+    /// The run folded the work before its message, as the session's fold of this number.
+    Folded { number: i64 },
     /// One of the session's subagents changed: it started, called a tool, waits for an approval or
     /// got one, or ended. An earlier run may have started it.
     Subagent(Subagent),
@@ -428,6 +442,7 @@ impl RunEvent {
             ),
             Self::Message(message) => ("message", json!({ "message": &**message })),
             Self::Usage(size) => ("usage", json!(size)),
+            Self::Folded { number } => ("folded", json!({ "number": number })),
             Self::Subagent(state) => ("subagent", json!(state)),
             Self::Error(message) => ("error", json!({ "message": message })),
             Self::Next => ("next", json!({})),
@@ -577,6 +592,7 @@ impl Runs {
         });
         active.insert(request.session, Arc::clone(&run));
         drop(active);
+        self.stop_folding(request.session);
         run.tell_parent(None);
 
         let runs = Arc::clone(self);
@@ -584,7 +600,7 @@ impl Runs {
             let session = request.session;
             sessions::record_start(&context.db, session).await;
             let answers = matches!(request.kind, Kind::Reply);
-            let user = request.user;
+            let (user, effort) = (request.user, request.effort);
             let last_ui = uis::newest(&context.db).await;
             let end = run.answer(&context, request).await;
             // Kept before the run is let go, so whoever sees it isn't running sees how it ended,
@@ -608,11 +624,18 @@ impl Runs {
             // failed leaves it to them. Started before `Done`, so a page that follows the run on
             // finds the next one.
             if end == Outcome::EndTurn
-                && crate::queue::drain(&AppState::from(context), session).await.is_some()
+                && crate::queue::drain(&AppState::from(context.clone()), session).await.is_some()
             {
                 let _ = run.events.send(RunEvent::Next);
             }
             let _ = run.events.send(RunEvent::Done);
+            // Only a run that answers looked its setup up.
+            if let Some(setup) = run.setup.get().filter(|setup| setup.branches)
+                && run.parent.is_none()
+                && end.error().is_none()
+            {
+                runs.prepare_fold(context, session, user, Arc::clone(setup), effort);
+            }
         });
         Some(follow(vec![first], receiver))
     }
@@ -652,6 +675,9 @@ impl Runs {
         }
         if let Some(id) = &progress.running {
             catch_up.push(RunEvent::ToolStart { id: id.clone() });
+        }
+        if let Some(number) = progress.folded {
+            catch_up.push(RunEvent::Folded { number });
         }
         if let Some(size) = progress.context {
             catch_up.push(RunEvent::Usage(size));
@@ -825,6 +851,7 @@ impl Run {
                 progress.stored.push(Arc::clone(message));
             }
             RunEvent::Usage(size) => progress.context = Some(*size),
+            RunEvent::Folded { number } => progress.folded = Some(*number),
             RunEvent::Compacting => progress.compacting = true,
             RunEvent::Compacted { error } => {
                 progress.compacting = false;
@@ -950,7 +977,7 @@ impl Run {
         }
     }
 
-    async fn answer_rounds(&self, context: &Context, request: Request) -> Outcome {
+    async fn answer_rounds(&self, context: &Context, mut request: Request) -> Outcome {
         let session = request.session;
         let setup = match &request.setup {
             Some(setup) => Arc::clone(setup),
@@ -960,6 +987,10 @@ impl Run {
             }
         };
         let _ = self.setup.set(Arc::clone(&setup));
+        self.settle(context, &mut request, &setup).await;
+        if *self.stopped.borrow() {
+            return Outcome::Stopped;
+        }
         // The window of the model that answers, for its replies' context size.
         let window = setup.window;
         let toolset = &setup.toolset;
