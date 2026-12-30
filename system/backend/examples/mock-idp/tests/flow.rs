@@ -1,4 +1,3 @@
-use jsonwebtoken::{DecodingKey, jwk::JwkSet};
 use serde_json::json;
 
 use super::*;
@@ -23,8 +22,19 @@ async fn discovery_leads_to_the_endpoints() {
 }
 
 #[tokio::test]
-async fn the_published_key_can_verify_signatures() {
-    let keys = Client::new().get("/application/o/brxsys/jwks/").await;
-    let keys: JwkSet = serde_json::from_value(keys.json()).unwrap();
-    assert!(DecodingKey::from_jwk(&keys.keys[0]).is_ok());
+async fn the_login_page_offers_everyone() {
+    let path = format!("/application/o/authorize/?{}", encoded(&login_parameters()));
+    let answer = Client::new().get(&path).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    for username in ["alice", "ben", "cara", "admin", "12345", "zoé.őri"] {
+        assert!(answer.text.contains(&format!("value=\"{username}\"")));
+    }
+}
+
+#[tokio::test]
+async fn choosing_a_person_returns_with_a_code_and_the_state() {
+    let answer = Client::new().choose("alice", &login_parameters()).await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER);
+    assert_eq!(answer.returned("state").unwrap(), "a state & more");
+    assert!(answer.returned("code").is_some());
 }

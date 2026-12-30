@@ -1,12 +1,18 @@
+mod codes;
 mod keys;
+mod people;
 mod provider;
 mod settings;
 #[cfg(test)]
 mod tests;
 
-use std::{env, sync::Arc};
+use std::{
+    env,
+    sync::{Arc, Mutex},
+};
 
 use axum::Router;
+use codes::Codes;
 use keys::Keys;
 use settings::Settings;
 use tracing_subscriber::EnvFilter;
@@ -14,6 +20,7 @@ use tracing_subscriber::EnvFilter;
 struct Idp {
     settings: Settings,
     keys: Keys,
+    codes: Mutex<Codes>,
 }
 
 impl Idp {
@@ -21,12 +28,20 @@ impl Idp {
         Arc::new(Self {
             settings,
             keys: Keys::generate(),
+            codes: Mutex::default(),
         })
     }
 }
 
 fn app(idp: Arc<Idp>) -> Router {
     provider::router().with_state(idp)
+}
+
+fn random_text() -> String {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).expect("the system has no randomness");
+    URL_SAFE_NO_PAD.encode(bytes)
 }
 
 #[tokio::main]

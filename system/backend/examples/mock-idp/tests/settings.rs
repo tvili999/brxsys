@@ -10,6 +10,11 @@ fn a_wrong_setting_is_named() {
         ("LISTEN_ADDR", "8930"),
         ("EXTERNAL_URL", "localhost:8930"),
         ("EXTERNAL_URL", "https://auth.example.com/idp"),
+        ("RETURN_ADDRESSES", "/login/callback"),
+        (
+            "RETURN_ADDRESSES",
+            "https://brx.example.com/login/callback,",
+        ),
     ] {
         let problem = read(name, value).err().unwrap();
         assert!(problem.starts_with(name), "{problem}");
