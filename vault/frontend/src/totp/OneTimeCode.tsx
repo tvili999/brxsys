@@ -1,20 +1,25 @@
 import { Button, IconButton } from '@brxsys/ui-kit'
 import { Check, Copy, Eye, EyeOff } from '@brxsys/ui-kit/icons'
 import { useRef } from 'react'
-import { errorMessage } from '../api'
-import { inGroups, type CodeState } from './codeFeed'
-import { Countdown } from './Countdown'
+import { errorMessage, type IssuedCode } from '../api'
+import { Code } from './Code'
 import './totp.css'
-import { useOneTimeCode, type CodeSource } from './useOneTimeCode'
+import { useOneTimeCode } from './useOneTimeCode'
+import { useSetupKey } from './useSetupKey'
+
+type CodeSource = { code: () => Promise<IssuedCode>; setupKey: () => Promise<string> }
 
 export function OneTimeCode({ source, onGone }: { source: CodeSource; onGone?: () => void }) {
-  const vm = useOneTimeCode(source, onGone)
-  const { state, setupKey } = vm
+  const code = useOneTimeCode(source.code, onGone)
+  const key = useSetupKey(source.setupKey, onGone)
+  const { state } = code
+  const { setupKey } = key
+  const copyProblem = code.copyProblem ?? key.copyProblem
   const copyButton = useRef<HTMLButtonElement>(null)
 
   const retry = () => {
     copyButton.current?.focus()
-    vm.retry()
+    code.retry()
   }
 
   return (
@@ -26,9 +31,9 @@ export function OneTimeCode({ source, onGone }: { source: CodeSource; onGone?: (
           size="sm"
           variant="ghost"
           label="Copy code"
-          icon={vm.isCodeCopied ? <Check /> : <Copy />}
+          icon={code.isCopied ? <Check /> : <Copy />}
           aria-disabled={state.status !== 'current'}
-          onClick={vm.copyCode}
+          onClick={code.copy}
         />
       </div>
       {state.status === 'failed' && (
@@ -46,7 +51,7 @@ export function OneTimeCode({ source, onGone }: { source: CodeSource; onGone?: (
         variant="ghost"
         icon={<SetupKeyIcon status={setupKey.status} />}
         aria-busy={setupKey.status === 'loading' || undefined}
-        onClick={vm.toggleSetupKey}
+        onClick={key.toggle}
       >
         {setupKey.status === 'shown' ? 'Hide setup key' : 'Show setup key'}
       </Button>
@@ -57,8 +62,8 @@ export function OneTimeCode({ source, onGone }: { source: CodeSource; onGone?: (
             size="sm"
             variant="ghost"
             label="Copy setup key"
-            icon={vm.isKeyCopied ? <Check /> : <Copy />}
-            onClick={vm.copySetupKey}
+            icon={key.isCopied ? <Check /> : <Copy />}
+            onClick={key.copy}
           />
         </div>
       )}
@@ -67,26 +72,15 @@ export function OneTimeCode({ source, onGone }: { source: CodeSource; onGone?: (
           Couldn’t load the setup key: {setupKey.reason}
         </span>
       )}
-      {vm.copyProblem && (
+      {copyProblem && (
         <span className="totp-error" role="alert">
-          {vm.copyProblem}
+          {copyProblem}
         </span>
       )}
       <span className="bx-visually-hidden" role="status">
-        {vm.isCodeCopied || vm.isKeyCopied ? 'Copied' : ''}
+        {code.isCopied || key.isCopied ? 'Copied' : ''}
       </span>
     </div>
-  )
-}
-
-function Code({ state }: { state: CodeState }) {
-  if (state.status === 'loading') return <span className="bx-spinner" role="status" aria-label="Loading the code" />
-  if (state.status === 'failed') return <span className="totp-code totp-code--missing">––– –––</span>
-  return (
-    <>
-      <span className={`totp-code totp-code--${state.status} bx-mono`}>{inGroups(state.code)}</span>
-      <Countdown secondsLeft={state.secondsLeft} period={state.period} />
-    </>
   )
 }
 

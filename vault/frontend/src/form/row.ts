@@ -1,5 +1,5 @@
 import type { Field, FieldInput, Kind } from '../api'
-import { setupKeyProblem, type SetupKeyProblem } from '../totp/setupKey'
+import { setupKeyError } from '../totp/setupKey'
 
 type SavedField = Pick<Field, 'id' | 'value'> & {
   kind: Kind
@@ -25,14 +25,6 @@ export const KINDS: { kind: Kind; label: string }[] = [
 ]
 
 export const NEEDS_NEW_VALUE = 'Changing the kind needs a new value'
-
-const SETUP_KEY_PROBLEMS: Record<SetupKeyProblem, string> = {
-  'not-a-key': 'This isn’t a valid setup key: it has only the letters A to Z and the digits 2 to 7',
-  'counter-based': 'Counter-based codes aren’t supported, only time-based ones',
-  'google-export': 'Exports of Google Authenticator aren’t supported: use the setup key the service gave',
-  steam: 'Steam’s codes aren’t supported',
-  'unsupported-code': 'This link asks for codes of a length, period or algorithm that isn’t supported',
-}
 
 let nextKey = 0
 
@@ -69,9 +61,7 @@ export function rowProblem(row: Row): string | null {
   const isEmpty = row.kind === 'file' ? row.file === null : isBlank(row)
   if (isEmpty && needsNewValue(row)) return NEEDS_NEW_VALUE
   if (row.kind !== 'totp') return null
-  if (isEmpty) return keepsValue(row) ? null : 'Enter a setup key or an otpauth:// link'
-  const problem = setupKeyProblem(row.value)
-  return problem && SETUP_KEY_PROBLEMS[problem]
+  return isEmpty && keepsValue(row) ? null : setupKeyError(row.value)
 }
 
 export async function fieldInput(row: Row, readFile: (file: File) => Promise<string>): Promise<FieldInput> {

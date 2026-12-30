@@ -79,11 +79,13 @@ pub fn definition() -> UiDefinition {
                             "name": name("The field's name in the entry: lowercase letters, \
                                 digits and single hyphens, e.g. `password`."),
                             "type": {
-                                "enum": ["text", "secret", "long_text", "file", "choice"],
+                                "enum": ["text", "secret", "long_text", "file", "choice", "totp"],
                                 "description": "text: shown as it's typed, e.g. a user name. \
                                     secret: hidden, on one line. long_text: a secret of several \
                                     lines, e.g. an SSH key. file: an upload of at most 1 MB. \
-                                    choice: one of `options`.",
+                                    choice: one of `options`. totp: the setup key of a \
+                                    second factor, or its otpauth:// link; you read the current \
+                                    one-time code from the entry, never the key.",
                             },
                             "label": text(MAX_LABEL, "What the user sees instead of the name."),
                             "help": text(MAX_HELP, "A line under the field, e.g. where to find \
@@ -177,6 +179,7 @@ enum AskedKind {
     LongText,
     File,
     Choice,
+    Totp,
 }
 
 impl AskedKind {
@@ -186,6 +189,7 @@ impl AskedKind {
             Self::Text | Self::Choice => Kind::Text,
             Self::Secret | Self::LongText => Kind::Secret,
             Self::File => Kind::File,
+            Self::Totp => Kind::Totp,
         }
     }
 }
@@ -680,7 +684,7 @@ mod tests {
             assert_eq!(status, 400, "{params}: {body}");
             assert!(body.contains(says), "{params}: {body}");
         }
-        for kind in ["secret", "long_text", "file"] {
+        for kind in ["secret", "long_text", "file", "totp"] {
             let params = json!({ "name": "x", "type": kind, "default": "hunter2" });
             let (status, body) = api.check(with("/fields/0", params)).await;
             assert_eq!(status, 400);
@@ -758,6 +762,45 @@ mod tests {
             let path = format!("/api/{path}/{}", saved["id"].as_str().unwrap());
             assert_eq!(api.call(USER, "DELETE", &path, &Value::Null).await.0, 204);
             assert_eq!(api.read(entry, "password").await.0, 404);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_setup_key_is_saved_for_its_codes_and_never_answered() {
+        const SETUP_KEY: &str = "JBSWY3DPEHPK3PXP";
+        let api = Api::new().await;
+        let otp = json!({ "name": "otp", "type": "totp" });
+        let params = json!({ "title": "Login for staging", "fields": [otp] });
+        assert_eq!(api.check(params.clone()).await.0, 204);
+        let entering = |value: &str, keep: Value| {
+            let values = json!([{ "name": "otp", "value": value }]);
+            json!({ "params": params, "values": values, "keep": keep })
+        };
+        let link = format!("otpauth://totp/Example:bot?secret={SETUP_KEY}&digits=8");
+        for (entered, digits, keep) in [
+            (SETUP_KEY, 6, temporary()),
+            (&link, 8, permanent("staging")),
+        ] {
+            let (status, body) = api.save(&entering(entered, keep)).await;
+            assert_eq!(status, 201, "{body}");
+            assert!(!body.contains(SETUP_KEY));
+            let answer = &json(&body)["answer"];
+            assert_eq!(answer["fields"], json!([otp]));
+            let entry = answer["entry"].as_str().unwrap();
+            let (status, code) = api.read(entry, "otp").await;
+            assert_eq!((status, code.len()), (200, digits));
+            assert!(code.bytes().all(|digit| digit.is_ascii_digit()));
+        }
+
+        let hotp = format!("otpauth://hotp/a?secret={SETUP_KEY}&counter=0");
+        for (entered, says) in [
+            (hotp.as_str(), "otp is for counter-based codes"),
+            ("JBSWY3DPEHPK3PXP!", "otp isn't a valid setup key"),
+            (" ", "otp must be filled in"),
+        ] {
+            let (status, body) = api.save(&entering(entered, temporary())).await;
+            assert_eq!(status, 400);
+            assert!(body.contains(says) && !body.contains(SETUP_KEY), "{body}");
         }
     }
 

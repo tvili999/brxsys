@@ -117,8 +117,11 @@ and never through you.
    }}
    ```
    - A field's `type` is `text` (not hidden, e.g. a user name), `secret`, `long_text` (a secret of
-     several lines, e.g. an SSH key), `file` (at most 1 MB) or `choice` (with `options`). `label`,
-     `help`, `"required": false` and, for text and choice, `default` are optional.
+     several lines, e.g. an SSH key), `file` (at most 1 MB), `choice` (with `options`) or `totp`.
+     `label`, `help`, `"required": false` and, for text and choice, `default` are optional.
+   - `totp` asks for the setup key of a second factor, or its `otpauth://` link, and the entry then
+     gives its one-time codes. Ask for it with the password when the login needs both. Most services
+     show the key only while the second factor is set up, so say in `help` where to find it.
    - What they submit is kept for 24 hours, unless they save it permanently, under a name they
      choose. For something needed again and again, suggest that with `"keep": "permanent"` and a
      `name`, e.g. `gitlab-bot`.
@@ -155,6 +158,8 @@ and copy it in your reply, and its value never goes through you. Never write the
      for this one, unless the entry has only one.
    - Alone on its line, as a block: the description and all the fields (or just `field`). For a
      temporary entry also when it expires, with buttons to keep it or delete it.
+
+A one-time code is shown live in both, with how long it's valid, and never its setup key.
 
 It works for the user's personal entries too, if they tell you the name. A temporary one is gone
 from your reply when it expires, so say so when the user will need it for longer: they can keep it.

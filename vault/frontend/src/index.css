@@ -354,6 +354,22 @@
   white-space: pre-wrap;
 }
 
+.show-field--code {
+  align-items: center;
+}
+
+.show-field--code > .show-buttons {
+  margin-left: auto;
+}
+
+/* The code and its countdown, which an error next to them never cuts off. */
+.show-field--code > .show-code {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .show-value--hidden {
   letter-spacing: 0.1em;
   user-select: none;
@@ -382,6 +398,14 @@
   overflow: hidden;
   white-space: pre;
   text-overflow: ellipsis;
+}
+
+.show-field--inline > .show-code {
+  flex: none;
+}
+
+.show-field--inline .totp-code {
+  font-size: inherit;
 }
 
 /* Dots cut off say as much as all of them. */
