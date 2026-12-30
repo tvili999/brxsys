@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { Review } from './contract'
 import type { At } from './discussions'
 import { rememberPlace } from './keepPlace'
@@ -27,6 +27,7 @@ export function useMerging({ at, review, knowsOfNewer, lookAgain, showNewer }: A
     [merger],
   )
   const { known, problem, step } = useSyncExternalStore(subscribe, merger.snapshot)
+  const [isAsking, setAsking] = useState(false)
 
   useEffect(() => {
     if (!has) return
@@ -47,6 +48,21 @@ export function useMerging({ at, review, knowsOfNewer, lookAgain, showNewer }: A
     problem: has && !known ? problem : null,
     step,
     isMerged,
+    hasNewer: knowsOfNewer || step?.kind === 'outdated' || (known !== null && known.version !== version),
+    isAsking: isAsking && !isMerged,
+    ask() {
+      merger.forget()
+      setAsking(true)
+      void merger.refresh()
+    },
+    close() {
+      setAsking(false)
+      merger.forget()
+    },
+    showNewer() {
+      setAsking(false)
+      showNewer()
+    },
     rebase: () => void merger.rebase(version, showNewer),
   }
 }

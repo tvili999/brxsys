@@ -1,7 +1,8 @@
 import { Button, formatTimeAgo, IconButton } from '@brxsys/ui-kit'
-import { RefreshCw, TriangleAlert, X } from '@brxsys/ui-kit/icons'
+import { GitMerge, RefreshCw, TriangleAlert, X } from '@brxsys/ui-kit/icons'
 import { useEffect, useRef } from 'react'
 import type { Review } from './contract'
+import { isBusy } from './merger'
 import { reasonOf, type Reason } from './merging'
 import { Connect } from './SentNote'
 import type { MergingView } from './useMerging'
@@ -20,10 +21,12 @@ function shownReason({ view, review, service }: Shown): Reason | null {
 }
 
 export function MergeControls({ view, review, service, hasRoom }: Shown & { hasRoom: boolean }) {
-  const { known, step, isMerged, rebase } = view
+  const { known, step, isMerged, ask, rebase } = view
   const offer = offered({ view, review, service })
   const reason = shownReason({ view, review, service })
   const isRebasing = step?.kind === 'rebasing' || known?.blocked?.why === 'rebasing'
+  const isMerging = isBusy(step) && !isRebasing
+  const isOff = offer === 'rebase' ? isRebasing : reason !== null || isMerging
   return (
     <div className="merge-controls">
       <span role="status">{hasRoom && reason && !reason.isLong && <ReasonText reason={reason} />}</span>
@@ -33,12 +36,24 @@ export function MergeControls({ view, review, service, hasRoom }: Shown & { hasR
           variant="primary"
           className="merge-button"
           icon={isRebasing ? <span className="bx-spinner" aria-hidden /> : <RefreshCw />}
-          aria-disabled={isRebasing}
+          aria-disabled={isOff}
           aria-busy={isRebasing}
           aria-describedby={REASON_ID}
-          onClick={() => !isRebasing && rebase()}
+          onClick={() => !isOff && rebase()}
         >
           {isRebasing ? 'Rebasing' : 'Rebase'}
+        </Button>
+      )}
+      {offer === 'merge' && (
+        <Button
+          variant="primary"
+          className="merge-button"
+          icon={isMerging ? <span className="bx-spinner" aria-hidden /> : <GitMerge />}
+          aria-disabled={isOff}
+          aria-describedby={reason ? REASON_ID : undefined}
+          onClick={() => !isOff && ask()}
+        >
+          Merge
         </Button>
       )}
     </div>

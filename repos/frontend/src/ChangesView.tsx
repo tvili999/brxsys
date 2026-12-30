@@ -15,6 +15,7 @@ import { FilesSheet } from './FilesSheet'
 import { FileTree } from './FileTree'
 import { listed, type Thing } from './grouped'
 import { useKeptPlace } from './keepPlace'
+import { MergeDialog } from './MergeDialog'
 import { Loading } from './Notice'
 import type { Known } from './open'
 import { system } from './session'
@@ -197,6 +198,7 @@ export function ChangesView({ review, files, provider, address, commit, onCommit
             {writing && !writing.draft?.sent && <WriteSheet thing={writing} items={items} news={news} />}
           </>
         )}
+        <MergeDialog view={merging} review={review} commits={commits.oldestFirst?.length ?? null} drafts={desk.drafts} service={providerName} />
         {phone && commits.oldestFirst && (
           <FilesSheet open={commits.isOpen} onClose={commits.close} title="Commits">
             <CommitList oldestFirst={commits.oldestFirst} picked={shown.kind === 'commit' ? shown.commit.id : null} onPick={pickCommit} />
