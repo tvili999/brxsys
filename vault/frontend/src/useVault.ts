@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, errorMessage, type Entry, type Folder, type TemporaryEntry } from './api'
+import { useOpenFolders } from './folders/openFolders'
 import { buildTree } from './folders/tree'
 
 const REFRESH_EVERY = 30_000
@@ -19,6 +20,7 @@ export function useVault() {
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState<View>(LIST)
   const newestLoad = useRef(0)
+  const openFolders = useOpenFolders()
 
   const load = useCallback(() => {
     const number = ++newestLoad.current
@@ -54,6 +56,7 @@ export function useVault() {
   return {
     entries,
     tree,
+    openFolders,
     temporary: temporary.filter((entry) => new Date(entry.expires_at).getTime() > now),
     now,
     error,
@@ -64,9 +67,12 @@ export function useVault() {
     showEntry: (id: string) => setView({ kind: 'entry', id }),
     editEntry: (id: string) => setView({ kind: 'edit', id, folder: null }),
     newEntry: (folder: number | null) => setView({ kind: 'edit', id: null, folder }),
-    saved: (saved: Entry) => {
+    saved: (saved: Entry, previous: Entry | undefined) => {
       setEntries((entries) => [...(entries ?? []).filter(({ id }) => id !== saved.id), saved])
       void load()
+      if (saved.folder_id !== (previous?.folder_id ?? null)) {
+        openFolders.reveal(tree.byId.get(saved.folder_id ?? 0) ?? null, tree)
+      }
       setView({ kind: 'entry', id: saved.id })
     },
     deleted: (deleted: Entry) => {

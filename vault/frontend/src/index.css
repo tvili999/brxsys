@@ -12,29 +12,6 @@
   padding: 32px;
 }
 
-/* The entries. Rows open the entry. */
-.entry-table {
-  width: 100%;
-}
-
-.entry-row {
-  cursor: pointer;
-}
-
-.entry-row:hover td {
-  background: var(--bx-surface-2);
-}
-
-/* A shared entry the user's personal one of the same name stands in for. */
-.entry-row--overridden td {
-  opacity: 0.55;
-}
-
-.entry-description,
-.entry-fields {
-  color: var(--bx-text-2);
-}
-
 .entry-folder {
   display: flex;
   align-items: center;
@@ -183,50 +160,6 @@
 
 /* Phones: the ui-kit's phone breakpoint. Wider screens keep the layout above. */
 @media (width < 640px) {
-  /* The list: each entry is its name and scope, with its description and fields under them,
-     instead of a table that scrolls sideways. */
-  .entry-table,
-  .entry-table tbody {
-    display: block;
-  }
-
-  .entry-table thead {
-    display: none;
-  }
-
-  .entry-table .entry-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 12px;
-    align-items: center;
-    padding: 10px 0;
-  }
-
-  .entry-table .entry-row + .entry-row {
-    border-top: 1px solid var(--bx-line);
-  }
-
-  .entry-table .entry-row td {
-    padding: 0;
-    border-top: 0;
-  }
-
-  .entry-table .entry-name {
-    overflow-wrap: anywhere;
-  }
-
-  .entry-table .entry-description,
-  .entry-table .entry-fields {
-    grid-column: 1 / -1;
-    margin-top: 2px;
-    font-size: var(--bx-text-small);
-    overflow-wrap: anywhere;
-  }
-
-  .entry-table td:empty {
-    display: none;
-  }
-
   /* An entry: the actions go under its title, and long names wrap. */
   .entry-details .bx-card-header {
     flex-direction: column;
