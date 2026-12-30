@@ -1,4 +1,5 @@
 import type { VoiceTiming } from '../api'
+import type { PhraseTimes } from './recognition'
 
 /** How a phrase is heard while it's said: what the recognizer told and when, as `Date.now()`. */
 export type Hearing = {
@@ -7,6 +8,8 @@ export type Hearing = {
   /** When the user started and stopped speaking; null when the recognizer didn't tell. */
   speechStart: number | null
   speechEnd: number | null
+  /** How long recognizing it took, in ms, when the recognizer told. */
+  took?: number
   interims: { at: number; text: string }[]
   /** How many more interim texts came than are kept. */
   leftOut: number
@@ -33,6 +36,19 @@ export function hearSpeech(hearing: Hearing | null, speaking: boolean | null, at
   return { ...heard, speechStart: started, speechEnd: null }
 }
 
+/** What's known of a phrase whose recognizer told its times, and of the one that's heard now: another
+ * one may have begun meanwhile, or the same speech goes on after a cut. */
+export function hearPhrase(hearing: Hearing | null, { start, end, took, last }: PhraseTimes): { phrase: Hearing; next: Hearing | null } {
+  const began = hearing?.speechStart ?? null
+  // What's heard now started after this phrase.
+  const later = began !== null && began >= end
+  const phrase = { ...((!later && hearing) || nothing()), speechStart: start, speechEnd: end, took }
+  if (later) return { phrase, next: hearing }
+  if (last) return { phrase, next: null }
+  const ended = hearing?.speechEnd ?? null
+  return { phrase, next: { ...nothing(), speechStart: end, speechEnd: ended !== null && ended > end ? ended : null } }
+}
+
 export function hearInterim(hearing: Hearing | null, text: string, at: number): Hearing {
   const heard = hearing ?? nothing()
   let interims = [...heard.interims, { at, text }]
@@ -50,11 +66,12 @@ const length = (interims: Hearing['interims']) => interims.reduce((sum, { text }
 export function timingOf(hearing: Hearing, final: number, now: number): VoiceTiming {
   // The clock may have been set back meanwhile.
   const before = (at: number) => Math.max(0, Math.round(final - at))
-  const { speechStart, speechEnd, interims, leftOut } = hearing
+  const { speechStart, speechEnd, took, interims, leftOut } = hearing
   return {
     waited: Math.max(0, Math.round(now - final)),
     speech_start: speechStart === null ? null : before(speechStart),
     speech_end: speechEnd === null ? null : before(speechEnd),
+    ...(took !== undefined && { took: Math.round(took) }),
     interims: interims.map(({ at, text }) => ({ before: before(at), text })),
     left_out: leftOut,
   }

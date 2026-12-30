@@ -67,7 +67,8 @@ const MAX_TITLE = 60
 const VOICE_TITLE = 'Voice session'
 /** What `panel` shows when it isn't a subagent. */
 const VOICE = 'voice'
-const NO_VOICE = 'Voice needs a browser with speech recognition, such as Chrome, Edge or Safari'
+const NO_VOICE =
+  'Voice needs a speech-to-text model chosen in the settings, or a browser with speech recognition, such as Chrome, Edge or Safari'
 /** Under the kit's tablet breakpoint the sessions tree is a drawer (see chat.css). */
 const DRAWER_MEDIA = '(width < 960px)'
 
@@ -609,12 +610,31 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
 
   /** The voice panel is beside the session shown. */
   const voiceOpen = panel?.id === VOICE && panel.parent === active && !!activeSession
+  /** The settings choose a speech-to-text provider. Only asked where the browser can't do it. */
+  const [voiceProvider, setVoiceProvider] = useState(false)
+  useEffect(() => {
+    if (canRecognize()) return
+    let current = true
+    api.voice.recognizer().then(
+      (chosen) => current && setVoiceProvider(chosen !== null),
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+  }, [])
+  const canTalk = canRecognize() || voiceProvider
   /** A session is being made for the voice panel. */
   const makingVoice = useRef(false)
   /** Opens or closes the voice panel. It needs a session to be kept beside: a new one is made,
    * with what the user had typed. */
   const toggleVoice = async (typed: string, files: number) => {
-    if (!canRecognize()) return fail(NO_VOICE)
+    if (!canTalk) {
+      // It may have been chosen since.
+      const chosen = await api.voice.recognizer().catch(() => null)
+      if (!chosen) return fail(NO_VOICE)
+      setVoiceProvider(true)
+    }
     if (voiceOpen) return closePanel()
     if (active !== null) return openPanel(active, VOICE)
     if (!choice || makingVoice.current) return
@@ -921,7 +941,7 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
               focusComposer={!embed || document.hasFocus()}
               voice={{
                 open: voiceOpen,
-                unavailable: canRecognize() ? null : NO_VOICE,
+                unavailable: canTalk ? null : NO_VOICE,
                 onToggle: (text, files) => void toggleVoice(text, files),
               }}
               onAnswer={answer}

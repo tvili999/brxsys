@@ -15,6 +15,11 @@ export type VoiceState = {
   calls: Partial<Record<VoicePurpose, Running>>
   /** Why the last call for each purpose failed, until the next one starts. */
   errors: Partial<Record<VoicePurpose, { message: string; through: number }>>
+  /** The draft is about to be sent, as the user said (by its `action_started`): when, by the clock of
+   * the events, or null while it waits for the draft. */
+  action: { id: number; sendsAt: number | null } | null
+  /** Why the last one sent nothing, until the user goes on. */
+  unsentError: string | null
 }
 
 export const EMPTY: VoiceState = {
@@ -24,6 +29,8 @@ export const EMPTY: VoiceState = {
   reply: { text: '', through: 0 },
   calls: {},
   errors: {},
+  action: null,
+  unsentError: null,
 }
 
 function without<T extends object>(from: T, key: keyof T): T {
@@ -37,12 +44,17 @@ export function addEvent(state: VoiceState, event: VoiceEvent): VoiceState {
   const next = { ...state, last: event.id }
   switch (event.kind) {
     case 'heard':
-      return { ...next, heard: [...state.heard, { id: event.id, key: event.key, text: event.text }] }
+      return {
+        ...next,
+        heard: [...state.heard, { id: event.id, key: event.key, text: event.text }],
+        unsentError: null,
+      }
     case 'call_started':
       return {
         ...next,
         calls: { ...state.calls, [event.purpose]: { id: event.id, text: '', through: event.through } },
         errors: without(state.errors, event.purpose),
+        unsentError: null,
       }
     case 'call_finished': {
       const { purpose, text } = event
@@ -50,7 +62,8 @@ export function addEvent(state: VoiceState, event: VoiceEvent): VoiceState {
       const calls = without(state.calls, purpose)
       return purpose === 'draft'
         ? { ...next, calls, draft: { id: event.id, text, through } }
-        : { ...next, calls, reply: { text, through } }
+        : // One that only sends the draft says nothing: the last answer stays.
+          { ...next, calls, reply: { text: text || state.reply.text, through } }
     }
     case 'call_cancelled':
       return { ...next, calls: without(state.calls, event.purpose) }
@@ -62,8 +75,20 @@ export function addEvent(state: VoiceState, event: VoiceEvent): VoiceState {
         errors: { ...state.errors, [event.purpose]: { message: event.error, through } },
       }
     }
+    case 'action_started':
+      return { ...next, action: { id: event.id, sendsAt: null }, unsentError: null }
+    case 'action_counting':
+      return { ...next, action: { id: event.action, sendsAt: Date.parse(event.at) + event.ms } }
+    case 'action_cancelled':
+      return { ...next, action: null }
+    case 'action_failed':
+      return { ...next, action: null, unsentError: event.error }
     case 'edited':
-      return { ...next, draft: { id: event.id, text: event.text, through: event.through } }
+      return {
+        ...next,
+        draft: { id: event.id, text: event.text, through: event.through },
+        unsentError: null,
+      }
     case 'sent':
       return {
         ...EMPTY,

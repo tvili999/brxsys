@@ -10,6 +10,7 @@ const TONES: Record<Entry['kind'], Tone> = {
   turn: 'neutral',
   reply: 'accent',
   draft: 'accent',
+  action: 'green',
   edit: 'green',
   send: 'green',
 }
@@ -143,7 +144,9 @@ const Row = memo(function Row({
         <span className="voice-event-kind">
           <Pill tone={tone}>{label}</Pill>
         </span>
-        <span className="voice-event-timing">{timing}</span>
+        <span className="voice-event-timing" title={timing}>
+          {timing}
+        </span>
         <span className={cx('voice-event-text', status === 'running' && 'voice-event-text--running')} dir="auto">
           {text}
         </span>

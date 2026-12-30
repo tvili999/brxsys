@@ -2,7 +2,7 @@
  * turn, call and action, with its bars on the timeline, and the timeline's axis. All times are by the
  * clock of the events, in ms. */
 
-import type { VoiceEvent, VoicePurpose, VoiceTiming } from '../api'
+import type { VoiceEvent, VoicePurpose, VoiceStop, VoiceTiming } from '../api'
 import type { Phrase } from './conversation'
 import { timingOf, type Hearing } from './hearing'
 
@@ -23,7 +23,7 @@ export type Bar = Span & {
 export type Entry = {
   /** Stays the same while it goes on: a phrase's is by its key, the others' by their event. */
   id: string
-  kind: 'phrase' | 'turn' | VoicePurpose | 'edit' | 'send'
+  kind: 'phrase' | 'turn' | VoicePurpose | 'action' | 'edit' | 'send'
   label: string
   at: number
   status: 'running' | 'done' | 'cancelled' | 'failed'
@@ -49,9 +49,10 @@ const MAX_CALL_MS = 125_000
 export const seconds = (ms: number) => `${(Math.max(0, ms) / 1000).toFixed(1)} s`
 
 /** How a phrase's voice became text, with only what's known of it. */
-function phraseTiming({ speech_start, speech_end, interims }: VoiceTiming): string {
+function phraseTiming({ speech_start, speech_end, took, interims }: VoiceTiming): string {
+  const recognized = took === undefined ? '' : `, recognized in ${took} ms`
   if (speech_start !== null && speech_end !== null) {
-    return `${seconds(speech_start - speech_end)} of voice, text after ${seconds(speech_end)}`
+    return `${seconds(speech_start - speech_end)} of voice, text after ${seconds(speech_end)}${recognized}`
   }
   if (speech_end !== null) return `text ${seconds(speech_end)} after the voice`
   if (speech_start !== null) return `text ${seconds(speech_start)} after the voice began`
@@ -59,7 +60,7 @@ function phraseTiming({ speech_start, speech_end, interims }: VoiceTiming): stri
 }
 
 /** A phrase's bars, by its final text's time (or by now, for one that's still being said). */
-function phraseBars(final: number, { speech_start, speech_end, interims }: VoiceTiming, over: boolean): Bar[] {
+function phraseBars(final: number, { speech_start, speech_end, took, interims }: VoiceTiming, over: boolean): Bar[] {
   const bars: Bar[] = []
   const end = over ? final : null
   const first = interims.at(0)?.before
@@ -73,7 +74,9 @@ function phraseBars(final: number, { speech_start, speech_end, interims }: Voice
   const text = first ?? speech_end ?? (over ? 0 : null)
   if (text !== null) {
     const from = final - text
-    const waiting = speech_end === null ? undefined : { from: Math.max(from, final - speech_end), to: end }
+    let waiting = speech_end === null ? undefined : { from: Math.max(from, final - speech_end), to: end }
+    // It waited for the pause, for what came before it and on the way; the rest is recognizing.
+    if (waiting && took !== undefined) waiting = { ...waiting, to: Math.max(waiting.from, final - took) }
     bars.push({ lane: 'text', look: 'text', from, to: end, waiting })
   }
   return bars
@@ -116,7 +119,11 @@ function callEntry({ started, end }: Call, first: number | null): Entry {
     at: from,
     status,
     timing: timing.filter(Boolean).join(', '),
-    text: !end ? '' : end.kind === 'call_failed' ? [end.error, end.text].filter(Boolean).join(': ') : end.text,
+    text: !end
+      ? ''
+      : end.kind === 'call_failed'
+        ? [end.error, end.text].filter(Boolean).join(': ')
+        : end.text || (end.kind === 'call_finished' && end.tool ? `Calls ${end.tool}` : ''),
     bars: [
       {
         lane: started.purpose,
@@ -128,6 +135,64 @@ function callEntry({ started, end }: Call, first: number | null): Entry {
     ],
     call: { started, end },
     source: started,
+  }
+}
+
+type ActionEvent<Kind> = Extract<VoiceEvent, { kind: Kind }>
+type Action = {
+  started: ActionEvent<'action_started'>
+  counting: ActionEvent<'action_counting'> | null
+  end: ActionEvent<'action_cancelled' | 'action_failed' | 'sent'> | null
+}
+
+const STOPS: Record<VoiceStop, string> = {
+  user: 'Cancelled by the user',
+  speech: 'Cancelled, as the user talked on',
+  edit: 'Cancelled, as the user edited the draft',
+  left: 'Cancelled, as the panel was closed or reloaded',
+  restart: 'Cancelled, as the agent restarted',
+}
+
+/** How an action goes, or went. */
+function actionText({ counting, end }: Action): string {
+  switch (end?.kind) {
+    case 'sent':
+      return 'Sent the draft'
+    case 'action_cancelled':
+      return STOPS[end.by]
+    case 'action_failed':
+      return `Nothing sent: ${end.error}`
+    default:
+      return counting ? `Sends in ${seconds(counting.ms)}, unless it’s cancelled` : 'Waits for the draft'
+  }
+}
+
+function actionEntry(action: Action): Entry {
+  const { started, counting, end } = action
+  const from = Date.parse(started.at)
+  const status = !end ? 'running' : end.kind === 'sent' ? 'done' : end.kind === 'action_failed' ? 'failed' : 'cancelled'
+  // A restart is only noted once the agent is up again.
+  const cutOff = end?.kind === 'action_cancelled' && end.by === 'restart'
+  const counted = counting && Date.parse(counting.at)
+  const to = end && (cutOff ? (counted ?? from) : Date.parse(end.at))
+  return {
+    id: `event-${started.id}`,
+    kind: 'action',
+    label: 'Action',
+    at: from,
+    status,
+    timing: started.name,
+    text: actionText(action),
+    bars: [
+      {
+        lane: 'actions',
+        look: status === 'cancelled' || status === 'failed' ? status : 'action',
+        from,
+        to,
+        waiting: { from, to: counted ?? to },
+      },
+    ],
+    source: action,
   }
 }
 
@@ -143,6 +208,14 @@ export function entriesOf(events: readonly VoiceEvent[]): Entry[] {
   const entries: Entry[] = []
   /** Where each call's entry is, with what's known of it. */
   const calls = new Map<number, { index: number; call: Call; first: number | null }>()
+  const actions = new Map<number, { index: number; action: Action }>()
+  /** Adds to an action, whose entry tells all of it. */
+  const goOn = (id: number, changes: Partial<Action>) => {
+    const known = actions.get(id)
+    if (!known) return
+    known.action = { ...known.action, ...changes }
+    entries[known.index] = actionEntry(known.action)
+  }
   let phrases = 0
   let turned = 0
   let lastFinal = 0
@@ -184,9 +257,23 @@ export function entriesOf(events: readonly VoiceEvent[]): Entry[] {
         entries[known.index] = callEntry(known.call, known.first)
         break
       }
+      case 'action_started': {
+        const action = { started: event, counting: null, end: null }
+        actions.set(event.id, { index: entries.length, action })
+        entries.push(actionEntry(action))
+        break
+      }
+      case 'action_counting':
+        goOn(event.action, { counting: event })
+        break
+      case 'action_cancelled':
+      case 'action_failed':
+        goOn(event.action, { end: event })
+        break
       case 'edited':
       case 'sent': {
         const sent = event.kind === 'sent'
+        if (sent && event.action !== undefined) goOn(event.action, { end: event })
         entries.push({
           ...base,
           kind: sent ? 'send' : 'edit',

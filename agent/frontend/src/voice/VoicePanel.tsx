@@ -1,9 +1,10 @@
 import { Banner, Button, IconButton, cx } from '@brxsys/ui-kit'
-import { ArrowLeft, Bug, Mic, MicOff, X } from '@brxsys/ui-kit/icons'
+import { ArrowLeft, Bug, Mic, MicOff, Send, X } from '@brxsys/ui-kit/icons'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, type ModelChoice, type Provider, type VoicePurpose } from '../api'
 import { VoiceConversation, type Sent } from './conversation'
 import { Debug } from './Debug'
+import { knowsAll } from './provider'
 import type { Language, Problem } from './recognition'
 import { splitReply } from './state'
 import './voice.css'
@@ -19,10 +20,15 @@ const PROBLEMS: Record<Problem, string> = {
   network: 'The browser can’t reach its speech recognition service. Check your connection, then try again.',
   'no-service': 'This browser’s speech recognition doesn’t work here. Try Chrome, Edge or Safari.',
   language: 'This browser’s speech recognition doesn’t know this language.',
+  insecure: 'The browser gives the microphone only to pages opened over HTTPS.',
+  lost: 'The connection was lost. What you said last may be missing. Try again.',
+  provider: 'The speech-to-text model chosen in the settings doesn’t work now.',
+  setting: 'Couldn’t read which speech recognition the settings choose.',
 }
 
 /** Which calls failed, as the banner's title says it. */
-function failedTitle(failed: VoicePurpose[]) {
+function failedTitle(failed: VoicePurpose[], unsent: boolean) {
+  if (unsent) return 'Not sent, as the draft wasn’t updated'
   if (failed.length > 1) return 'No answer, and the draft wasn’t updated'
   return failed[0] === 'reply' ? 'No answer' : 'The draft wasn’t updated'
 }
@@ -71,7 +77,7 @@ export function VoicePanel({
   onSent: (sent: Sent) => void
   onClose: () => void
 }) {
-  const [conversation] = useState(() => new VoiceConversation(session))
+  const [conversation] = useState(() => new VoiceConversation(session, model))
   useEffect(() => {
     conversation.open()
     return () => void conversation.close()
@@ -131,7 +137,8 @@ function Talk({
   onClose: () => void
 }) {
   const view = useSyncExternalStore(conversation.subscribe, conversation.getView)
-  const { state, listening, problem, interim, unsent, edit, sending, error, offline, ready } = view
+  const { state, listening, problem, problemMessage, recognizer, pending, interim, unsent, edit, sending, error, offline, ready, skew } = view
+  useEffect(() => conversation.sendWith(model, onSent))
   /** Null until it's known: listening starts then. */
   const [language, setLanguage] = useState<Language | null>(null)
   const [noticeSeen, setNoticeSeen] = useState(true)
@@ -187,20 +194,23 @@ function Talk({
       <header className="chat-panel-header voice-header">
         <IconButton className="chat-panel-back" label="Back" variant="ghost" icon={<ArrowLeft />} onClick={onClose} />
         <h2 className="voice-title">Voice</h2>
-        <div className="voice-languages" role="radiogroup" aria-label="Language you speak">
-          {LANGUAGES.map(({ code, short, name }) => (
-            <label key={code} className="voice-language" title={name}>
-              <input
-                type="radio"
-                name="voice-language"
-                aria-label={name}
-                checked={language === code}
-                onChange={() => choose(code)}
-              />
-              <span aria-hidden>{short}</span>
-            </label>
-          ))}
-        </div>
+        {/* Not before it's known, as it would come and go. */}
+        {recognizer !== undefined && !knowsAll(recognizer?.ready?.languages ?? []) && (
+          <div className="voice-languages" role="radiogroup" aria-label="Language you speak">
+            {LANGUAGES.map(({ code, short, name }) => (
+              <label key={code} className="voice-language" title={name}>
+                <input
+                  type="radio"
+                  name="voice-language"
+                  aria-label={name}
+                  checked={language === code}
+                  onChange={() => choose(code)}
+                />
+                <span aria-hidden>{short}</span>
+              </label>
+            ))}
+          </div>
+        )}
         <IconButton
           className={cx('voice-debug-button', debugOpen && 'voice-debug-button--open')}
           label="Debug view"
@@ -249,7 +259,7 @@ function Talk({
         {failed.length > 0 && (
           <Banner
             className="voice-banner"
-            title={failedTitle(failed)}
+            title={failedTitle(failed, state.unsentError !== null)}
             actions={
               <Button size="sm" onClick={() => conversation.retry()}>
                 Try again
@@ -257,6 +267,11 @@ function Talk({
             }
           >
             {[...new Set(failed.map((purpose) => state.errors[purpose]?.message))].join(' ')}
+          </Banner>
+        )}
+        {state.unsentError && failed.length === 0 && (
+          <Banner className="voice-banner" title="Not sent">
+            {state.unsentError}
           </Banner>
         )}
         {error && (
@@ -277,6 +292,11 @@ function Talk({
               {interim}
             </p>
           )}
+          {pending && !interim && (
+            <p className="voice-interim" aria-label="Speech is being recognized">
+              …
+            </p>
+          )}
         </div>
         {offline && (
           <p className="voice-note" role="status">
@@ -285,10 +305,11 @@ function Talk({
         )}
         {problem && (
           <Banner className="voice-banner" title="Not listening">
-            {PROBLEMS[problem]}
+            {problem === 'provider' && problemMessage ? problemMessage : PROBLEMS[problem]}
+            {problem === 'setting' && problemMessage && ` ${problemMessage}`}
           </Banner>
         )}
-        {!noticeSeen && (
+        {!noticeSeen && recognizer === null && (
           <p className="voice-note">
             Your browser recognizes the speech. The audio usually goes to its vendor, such as Google, Microsoft or
             Apple.
@@ -297,24 +318,56 @@ function Talk({
             </Button>
           </p>
         )}
-        <div className="voice-actions">
-          <Listening
-            listening={listening}
-            stopped={problem !== null}
-            onListen={() => language && conversation.listen(language)}
-          />
-          <Button
-            variant="primary"
-            className="voice-send"
-            loading={sending}
-            disabled={sending || !draft.trim() || (rewriting !== undefined && edit === null)}
-            onClick={() => conversation.send(model, onSent)}
-          >
-            Send
-          </Button>
-        </div>
+        {state.action ? (
+          <div className="voice-actions">
+            <Sending key={state.action.id} sendsAt={state.action.sendsAt} skew={skew} />
+            <Button className="voice-send" onClick={() => conversation.cancelAction()}>
+              Cancel
+            </Button>
+          </div>
+        ) : (
+          <div className="voice-actions">
+            <Listening
+              listening={listening}
+              stopped={problem !== null}
+              onListen={() => language && conversation.listen(language)}
+            />
+            <Button
+              variant="primary"
+              className="voice-send"
+              loading={sending}
+              disabled={sending || !draft.trim() || (rewriting !== undefined && edit === null)}
+              onClick={() => conversation.send()}
+            >
+              Send
+            </Button>
+          </div>
+        )}
       </footer>
     </>
+  )
+}
+
+/** That the draft is about to be sent, as the user said, and in how long. */
+function Sending({ sendsAt, skew }: { sendsAt: number | null; skew: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 100)
+    return () => window.clearInterval(timer)
+  }, [])
+  const left = sendsAt === null ? null : Math.ceil((sendsAt - now - skew) / 1000)
+  const inSeconds = (count: number) => `Sending in ${count} ${count === 1 ? 'second' : 'seconds'}`
+  return (
+    <div className="voice-listening voice-listening--on">
+      <Send aria-hidden />
+      <span aria-hidden>
+        {left === null ? 'Sending once the draft is ready' : left > 0 ? inSeconds(Math.min(left, 3)) : 'Sending…'}
+      </span>
+      {/* Not every second. */}
+      <span className="bx-visually-hidden" role="status">
+        {left === null ? 'Sending once the draft is ready' : inSeconds(3)}
+      </span>
+    </div>
   )
 }
 

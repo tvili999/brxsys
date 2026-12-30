@@ -286,15 +286,33 @@ export type Settings = {
   /** The model of the voice panel, for everyone; null for the small model of the session's provider,
    * at its lowest effort. */
   voice_model: ModelChoice | null
+  /** What turns speech into text in the voice panel, for everyone; null for the browser's own. */
+  speech_to_text: RecognizerChoice | null
 }
+
+/** A model of a speech-to-text provider, by its package's name. */
+export type RecognizerChoice = { provider: string; model: string }
+
+/** What a speech-to-text provider says of a model: `languages` are ISO 639-1 codes. */
+export type RecognizerModel = { id: string; name: string; languages: string[]; interim: boolean }
+
+/** A speech-to-text provider with the models that are ready. */
+export type RecognizerProvider = { id: string; name: string; dev: boolean; models: RecognizerModel[] }
+
+/** The recognizer chosen in the settings as it is now: `ready` is null when it can't listen, and
+ * `problem` says why. */
+export type ChosenRecognizer = RecognizerChoice & { ready: RecognizerModel | null; problem: string | null }
 
 /** What a call of the voice model is for: answering the user, or rewriting the draft. */
 export type VoicePurpose = 'reply' | 'draft'
 
+/** What stopped the voice model's action. */
+export type VoiceStop = 'user' | 'speech' | 'edit' | 'left' | 'restart'
+
 /** Something that happened in a session's voice conversation (see `voice.rs`), with its place in the
  * order and its time. */
 export type VoiceEvent = { id: number; at: string } & (
-  | { kind: 'heard'; key: string; text: string; language: string; timing?: VoiceTiming }
+  | { kind: 'heard'; key: string; text: string; language?: string; timing?: VoiceTiming }
   | { kind: 'turn_ended' }
   /** `through` is the last phrase it reads, by its event. */
   | {
@@ -311,14 +329,22 @@ export type VoiceEvent = { id: number; at: string } & (
       call: number
       purpose: VoicePurpose
       text: string
+      /** The tool it called. */
+      tool?: 'send_draft'
       served_by: ServedBy
       usage: Usage | null
     }
   | { kind: 'call_cancelled'; call: number; purpose: VoicePurpose; text: string }
   | { kind: 'call_failed'; call: number; purpose: VoicePurpose; text: string; error: string }
+  /** The call asked to send the draft; `action` is this event in those that follow. It waits for the
+   * draft, then counts down, and ends cancelled, failed or sent. */
+  | { kind: 'action_started'; call: number; name: 'send_draft'; through: number }
+  | { kind: 'action_counting'; action: number; ms: number }
+  | { kind: 'action_cancelled'; action: number; by: VoiceStop }
+  | { kind: 'action_failed'; action: number; error: string }
   /** The draft, as the user or a send left it, and the last phrase that's in it. */
   | { kind: 'edited'; text: string; through: number }
-  | { kind: 'sent'; text: string; through: number }
+  | { kind: 'sent'; text: string; through: number; action?: number }
 )
 
 /** How a phrase was heard, for the debug view. Its times are in ms back from when the phrase's final
@@ -328,6 +354,8 @@ export type VoiceTiming = {
   /** When the user started and stopped speaking, where the recognizer told. */
   speech_start: number | null
   speech_end: number | null
+  /** How long recognizing it took, where the recognizer told. */
+  took?: number
   /** What it was understood as on the way, and how many more of those there were. */
   interims: { before: number; text: string }[]
   left_out: number
@@ -339,6 +367,7 @@ export type VoiceRequest = {
   effort?: Effort | null
   system?: string | null
   messages: { role: 'user' | 'assistant'; content: ContentBlock[] }[]
+  tools?: { name: string; description: string }[]
 }
 
 /** What the stream of a voice conversation sends: its events, and between them the text the calls
@@ -611,18 +640,28 @@ export const api = {
     request: (sessionId: number, callId: number, signal?: AbortSignal) =>
       request<VoiceRequest>(`sessions/${sessionId}/voice/calls/${callId}`, { signal }),
     /** A phrase the user said; sent again with the same key, it's kept once. */
-    heard: (sessionId: number, phrase: { key: string; text: string; language: string; timing: VoiceTiming }) =>
+    heard: (sessionId: number, phrase: { key: string; text: string; language?: string; timing: VoiceTiming }) =>
       sendKept(`sessions/${sessionId}/voice/heard`, 'POST', phrase),
-    /** The user goes on speaking: cancels the calls that run. */
-    cancel: (sessionId: number) => request<void>(`sessions/${sessionId}/voice/cancel`, { method: 'POST' }),
-    /** The user's turn is over: starts the calls there's something to do for. */
-    turn: (sessionId: number) => request<void>(`sessions/${sessionId}/voice/turn`, { method: 'POST' }),
+    /** The user goes on speaking, or typing in the draft: cancels the calls that run, and the action. */
+    cancel: (sessionId: number, by: 'speech' | 'edit') =>
+      request<void>(`sessions/${sessionId}/voice/cancel`, { method: 'POST', json: { by } }),
+    /** Stops an action alone. */
+    cancelAction: (sessionId: number, action: number, by: 'user' | 'left') =>
+      sendKept(`sessions/${sessionId}/voice/actions/${action}/cancel`, 'POST', { by }),
+    /** The user's turn is over: starts the calls there's something to do for. The draft is sent with
+     * the model, if they said to. */
+    turn: (sessionId: number, model: ModelChoice) =>
+      request<void>(`sessions/${sessionId}/voice/turn`, { method: 'POST', json: model }),
     /** The draft as the user edited it; `base` is the event that set the one they edited. */
     saveDraft: (sessionId: number, text: string, base: number | null) =>
       sendKept(`sessions/${sessionId}/voice/draft`, 'PUT', { text, base }),
     /** Sends the draft as the user's message, as `enqueue` does. */
     send: (sessionId: number, model: ModelChoice) =>
       request<{ item: Queued; sent: boolean }>(`sessions/${sessionId}/voice/send`, { method: 'POST', json: model }),
+    /** The speech-to-text providers with models that are ready, for the settings. */
+    recognizers: () => request<RecognizerProvider[]>('voice/recognizers'),
+    /** The one chosen in the settings; null for the browser's own. */
+    recognizer: () => request<ChosenRecognizer | null>('voice/recognizer'),
     preferences: () => request<VoicePreferences>('voice/preferences'),
     prefer: (changes: { language?: 'hu' | 'en'; audio_notice_seen?: boolean }) =>
       request<VoicePreferences>('voice/preferences', { method: 'PATCH', json: changes }),

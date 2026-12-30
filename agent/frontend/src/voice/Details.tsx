@@ -122,6 +122,11 @@ function CallDetails({
               {content.map((block) => (block.type === 'text' ? block.text : JSON.stringify(block, null, 2))).join('\n\n')}
             </Part>
           ))}
+          {request.tools?.map(({ name, description }) => (
+            <Part key={name} title={`Tool ${name}`}>
+              {description}
+            </Part>
+          ))}
         </>
       )}
     </>
