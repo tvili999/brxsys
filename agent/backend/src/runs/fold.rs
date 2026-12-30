@@ -464,8 +464,12 @@ async fn prepare(
     let threshold = threshold(setup.window);
     let is_large = |work: &[Message]| folds::work_tokens(work) > threshold;
     let (_, mut work) = split(&stored, first);
-    // An unanswered UI keeps the work open.
-    if !is_large(work) || uis::is_open(&context.db, id, &calls(work)).await? {
+    // An unanswered UI keeps the work open, and so does a subagent that still runs: a later answer may
+    // want its report.
+    if !is_large(work)
+        || context.runs.running_subagents(Some(id)) > 0
+        || uis::is_open(&context.db, id, &calls(work)).await?
+    {
         return Ok(());
     }
     let question = Question { context, session: &session, setup, stored: &stored };

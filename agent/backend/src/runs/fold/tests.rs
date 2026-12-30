@@ -3,10 +3,11 @@
 
 use axum::http::StatusCode;
 use brxsys_provider_api::MessagesRequest;
+use brxsys_tool_api::Content;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::automations::tests::Agent;
+use crate::{agents, automations::tests::Agent, tools::Caller};
 
 /// What a large file holds, by its topic.
 fn secret(topic: &str) -> String {
@@ -97,6 +98,24 @@ fn last_asked(agent: &Agent, id: i64) -> (MessagesRequest, String) {
     let last = last.expect("it was asked").clone();
     let text = json!(last.messages).to_string();
     (last, text)
+}
+
+/// Starts a subagent as the session's run would; its session.
+async fn subagent(agent: &Agent, parent: i64, prompt: &str) -> i64 {
+    let context = agent.state.run_context();
+    let caller = Caller {
+        session: parent,
+        user: 1,
+        provider: "fake",
+        model: "fake-1",
+        effort: None,
+        call: "call-agents",
+        context: &context,
+    };
+    let input = json!({ "title": "job", "prompt": prompt, "model": "fake-1" });
+    let output = agents::call(&caller, "start", input).await;
+    let [Content::Text { text }] = &output.content[..] else { panic!("{output:?}") };
+    serde_json::from_str::<Value>(text).unwrap()["id"].as_i64().unwrap()
 }
 
 /// The session's starting point.
@@ -404,6 +423,33 @@ async fn an_open_ui_keeps_the_work_open() {
     say(&agent, id, "say bye").await;
     let (_, asked) = last_asked(&agent, id);
     assert!(asked.contains(&format!("- brx-ui:{shown} (showy/form), answered: ")), "{asked}");
+}
+
+/// A subagent that still runs after the answer keeps the work open, so that a later answer can get its
+/// report.
+#[tokio::test]
+async fn a_running_subagent_keeps_the_work_open() {
+    let agent = agent().await;
+    let id = session(&agent, "study fig", true).await;
+    noted(&agent, id).await;
+    // Started from outside the answer, as the fake model waits for those it starts.
+    assert_eq!(agent.send(id, "do it\nsleep 400").await, StatusCode::ACCEPTED);
+    let started = subagent(&agent, id, "hang").await;
+    agent.ended(id).await;
+    settled().await;
+    assert!(agent.state.runs.is_running(started));
+    assert_eq!(note(&agent, id).await, None);
+    say(&agent, id, "say hello").await;
+    assert_eq!(count(&agent, id).await, 0);
+    assert!(last_asked(&agent, id).1.contains(&secret("fig")));
+
+    // Once it's over, the work can be folded after the next answer.
+    assert!(agent.state.runs.end_subagents(id).await);
+    say(&agent, id, "say hello again").await;
+    noted(&agent, id).await;
+    say(&agent, id, "say bye").await;
+    assert_eq!(count(&agent, id).await, 1);
+    assert!(!last_asked(&agent, id).1.contains(&secret("fig")));
 }
 
 /// Subagents' work isn't folded, and a side job gets its parent's conversation as it's folded, and
