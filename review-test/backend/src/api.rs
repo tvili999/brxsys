@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     merging::{self, Changes},
-    projects, reviews,
+    graph, projects, reviews,
     samples::{self, ADDRESS, Behaviour, HOST, Sample},
     user::User,
 };
@@ -91,6 +91,7 @@ pub fn router() -> Router {
         .merge(merging::router())
         .merge(projects::router())
         .merge(reviews::router())
+        .merge(graph::router())
         .route("/api/health", get(StatusCode::OK))
         .route("/api/samples", get(list))
         .route("/api/account", get(account).put(connect).delete(disconnect))
@@ -103,7 +104,7 @@ async fn provider(_user: User) -> Json<Provider> {
         addresses: vec![ADDRESS.into()],
         projects: true,
         reviews: true,
-        graph: false,
+        graph: true,
         discussions: false,
         commits: true,
         merging: true,
@@ -160,7 +161,7 @@ async fn commit_files(
     sample.commit_files(&id).map(Json).ok_or_else(no_commit)
 }
 
-fn no_commit() -> Refusal {
+pub fn no_commit() -> Refusal {
     let error = format!("{HOST} doesn’t have this commit any more.");
     Refusal::new(StatusCode::NOT_FOUND, error)
 }

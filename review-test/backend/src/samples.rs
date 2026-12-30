@@ -3,6 +3,7 @@
 mod automation;
 mod commits;
 mod every_kind;
+pub mod history;
 mod large;
 
 use std::time::{SystemTime, UNIX_EPOCH};
