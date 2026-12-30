@@ -56,11 +56,12 @@ const MAX_KEPT_ANSWER: usize = 200;
 const NOTE_PROMPT: &str = "[This isn't from the user. Your work since their message \"{request}\" gets \
 folded once they move on to something else: your reasoning, the tool calls and their results go away. \
 Their messages and your answers stay, word for word, and so does all that was before. Write the note that \
-stays with them. It has what you need to go on: what you found, with exact names, places and values; what \
-you changed; what you ruled out; what's still unknown; and where to look again for the rest. Leave out \
-what doesn't matter to this conversation, and what your answers say already. Never claim more than you \
-saw. No secrets such as passwords, tokens or keys: only where they are. At most 300 words, whatever was \
-said about how to answer. Call no tools, and answer with only the note.]";
+stays with them. It has what you need to go on: what you found, with exact names, places and values, and \
+what the values are in, such as the currency; what you changed; what you ruled out; what's still unknown; \
+and where to look again for the rest. Leave out what doesn't matter to this conversation, and what your \
+answers say already. Never claim more than you saw. No secrets such as passwords, tokens or keys: only \
+where they are. At most 300 words, whatever was said about how to answer. Call no \
+tools, and answer with only the note.]";
 
 /// Asks whether a new message goes on with the work, and so needs its details, with the start of the
 /// work's first request for `{request}`, and the message for `{message}`.
