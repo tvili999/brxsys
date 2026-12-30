@@ -99,6 +99,10 @@
   min-width: 0;
 }
 
+.field-message {
+  overflow-wrap: anywhere;
+}
+
 .field-setup-key {
   flex: 1;
   min-width: 0;

@@ -4,7 +4,10 @@ import { useId } from 'react'
 import type { Kind } from '../api'
 import { IGNORED, LITERAL } from '../inputs'
 import { FilePicker } from './FilePicker'
-import { keepsValue, KINDS, needsNewValue, NEEDS_NEW_VALUE, rowProblem, withKind, type Row } from './row'
+import { fillFromImage } from './imageFill'
+import { keepsValue, KINDS, NO_IMAGE, withKind, type Row } from './row'
+import { rowMessage, type RowMessage } from './rowMessage'
+import { SetupKeyImage } from './SetupKeyImage'
 
 export function FieldRow({
   row,
@@ -19,8 +22,10 @@ export function FieldRow({
 }) {
   const messageId = useId()
   const patch = (changed: Partial<Row>) => onChange((row) => ({ ...row, ...changed }))
-  const problem = row.wasLeft ? rowProblem(row) : null
-  const hint = needsNewValue(row) ? NEEDS_NEW_VALUE : null
+  const message = rowMessage(row)
+  const typedValue = (
+    <TypedValue row={row} invalid={message?.kind === 'problem'} messageId={messageId} patch={patch} />
+  )
   return (
     <div className="field-row">
       <Input
@@ -49,22 +54,14 @@ export function FieldRow({
         ))}
       </Select>
       <div className="field-entered" onBlur={() => patch({ wasLeft: true })}>
-        {row.kind === 'file' ? (
+        {row.kind === 'file' && (
           <FilePicker row={row} onChange={(file) => patch({ file })} onError={onError} />
-        ) : (
-          <TypedValue row={row} invalid={problem !== null} messageId={messageId} patch={patch} />
         )}
-        {problem ? (
-          <span id={messageId} className="bx-field-error" role="alert">
-            {problem}
-          </span>
-        ) : (
-          hint && (
-            <span id={messageId} className="bx-field-hint">
-              {hint}
-            </span>
-          )
+        {row.kind === 'totp' && (
+          <SetupKeyImage onImage={(file) => void fillFromImage(file, onChange)}>{typedValue}</SetupKeyImage>
         )}
+        {(row.kind === 'text' || row.kind === 'secret') && typedValue}
+        {message && <Message id={messageId} message={message} />}
       </div>
       <IconButton
         size="sm"
@@ -75,6 +72,21 @@ export function FieldRow({
         onClick={onRemove}
       />
     </div>
+  )
+}
+
+function Message({ id, message }: { id: string; message: RowMessage }) {
+  if (message.kind === 'problem') {
+    return (
+      <span id={id} className="bx-field-error" role="alert">
+        {message.text}
+      </span>
+    )
+  }
+  return (
+    <span id={id} className="bx-field-hint field-message" role={message.kind === 'news' ? 'status' : undefined}>
+      {message.text}
+    </span>
   )
 }
 
@@ -111,7 +123,7 @@ function TypedValue({
           aria-label="Setup key or link"
           className={mask}
           shellClassName="field-setup-key"
-          onChange={(event) => patch({ value: event.target.value })}
+          onChange={(event) => patch({ value: event.target.value, image: NO_IMAGE })}
           placeholder={unchanged ?? 'Setup key or otpauth:// link'}
         />
       ) : (
