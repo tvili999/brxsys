@@ -19,6 +19,7 @@ pub struct PendingLogin {
     pub issuer: String,
     pub token_endpoint: String,
     pub jwks_uri: String,
+    pub connects_user: Option<i64>,
 }
 
 impl PendingLogin {
@@ -36,6 +37,10 @@ impl PendingLogin {
             .filter_map(|cookie| cookie.trim().split_once('='))
             .filter(|(name, _)| *name == COOKIE_NAME)
             .find_map(|(_, sealed)| jwt.open(AUDIENCE, sealed))
+    }
+
+    pub fn removed_cookie(&self) -> String {
+        self.set_cookie("", Duration::ZERO)
     }
 
     fn set_cookie(&self, value: &str, lifetime: Duration) -> String {

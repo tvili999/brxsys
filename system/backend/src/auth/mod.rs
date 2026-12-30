@@ -10,7 +10,7 @@ use std::fmt;
 use axum::{
     Json, Router,
     extract::{FromRequestParts, State},
-    http::{header::AUTHORIZATION, request::Parts},
+    http::{HeaderMap, header::AUTHORIZATION, request::Parts},
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
@@ -124,7 +124,7 @@ impl fmt::Display for Caller {
 }
 
 /// The token in an `Authorization: Bearer <token>` header.
-pub fn bearer_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -214,6 +214,33 @@ async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<Json<users:
         .ok_or(ApiError::Unauthorized)
 }
 
+fn is_api_token(headers: &HeaderMap) -> bool {
+    bearer_token(headers).is_some_and(|token| token.starts_with(api_tokens::PREFIX))
+}
+
+pub struct ShellUser(pub AuthUser);
+
+impl ShellUser {
+    async fn authenticate(headers: &HeaderMap, state: &impl AuthState) -> Result<Self, ApiError> {
+        let token = bearer_token(headers).ok_or(ApiError::Unauthorized)?;
+        match Caller::from_token(state, token).await? {
+            None => Err(ApiError::Unauthorized),
+            Some(Caller::User(user)) if !is_api_token(headers) => Ok(Self(user)),
+            Some(_) => Err(ApiError::Forbidden(
+                "only a person signed in to the shell can do this".into(),
+            )),
+        }
+    }
+}
+
+impl<S: AuthState> FromRequestParts<S> for ShellUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        Self::authenticate(&parts.headers, state).await
+    }
+}
+
 /// A signed-in user, in the shell or in a package's page, who can open packages' pages. A personal
 /// API token is refused: with a page's token it would pass for the user in person, and packages
 /// give their own page what they give no token (e.g. the vault a one-time code's setup key).
@@ -227,7 +254,7 @@ impl<S: AuthState> FromRequestParts<S> for PageUser {
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
         let caller = Caller::from_request_parts(parts, state).await?;
-        if bearer_token(&parts.headers).is_some_and(|token| token.starts_with(api_tokens::PREFIX)) {
+        if is_api_token(&parts.headers) {
             return Err(ApiError::Forbidden(
                 "an API token can't open a package's page; call the package with it instead".into(),
             ));

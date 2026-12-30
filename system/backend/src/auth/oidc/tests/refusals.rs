@@ -16,7 +16,7 @@ async fn each_failure_of_the_provider_is_told_and_the_next_try_works() {
     ] {
         let returned = world.choose("alice", &world.start().await).await;
         world.switch_on(switched_on).await;
-        let answer = world.finish(&returned).await;
+        let answer = world.finish(&returned, None).await;
         assert_eq!(answer.failure(), expected, "{switched_on}");
         world.switch_off(switched_on).await;
         assert_eq!(world.log_in("alice").await.failure(), "not_connected");
@@ -27,8 +27,14 @@ async fn each_failure_of_the_provider_is_told_and_the_next_try_works() {
 async fn a_code_works_once() {
     let world = World::new().await;
     let returned = world.choose("alice", &world.start().await).await;
-    assert_eq!(world.finish(&returned).await.failure(), "not_connected");
-    assert_eq!(world.finish(&returned).await.failure(), "invalid_answer");
+    assert_eq!(
+        world.finish(&returned, None).await.failure(),
+        "not_connected"
+    );
+    assert_eq!(
+        world.finish(&returned, None).await.failure(),
+        "invalid_answer"
+    );
 }
 
 #[tokio::test]
@@ -42,7 +48,7 @@ async fn only_the_browser_that_started_the_login_can_finish_it() {
         code: theirs.code,
         state: theirs.state,
     };
-    assert_eq!(world.finish(&sent_to_me).await.failure(), "expired");
+    assert_eq!(world.finish(&sent_to_me, None).await.failure(), "expired");
 
     let token = world.jwt.issue_scoped(1, "admin", "demo").unwrap();
     for cookie in [
@@ -55,9 +61,9 @@ async fn only_the_browser_that_started_the_login_can_finish_it() {
             code: mine.code.clone(),
             state: mine.state.clone(),
         };
-        assert_eq!(world.finish(&returned).await.failure(), "expired");
+        assert_eq!(world.finish(&returned, None).await.failure(), "expired");
     }
-    assert_eq!(world.finish(&mine).await.failure(), "not_connected");
+    assert_eq!(world.finish(&mine, None).await.failure(), "not_connected");
 }
 
 #[tokio::test]
@@ -65,5 +71,5 @@ async fn a_login_does_not_go_on_at_another_provider() {
     let mut world = World::new().await;
     let returned = world.choose("alice", &world.start().await).await;
     world.restart_with(Some(settings_for("http://127.0.0.1:1", Some(GROUP))));
-    assert_eq!(world.finish(&returned).await.failure(), "expired");
+    assert_eq!(world.finish(&returned, None).await.failure(), "expired");
 }

@@ -73,6 +73,7 @@ impl Provider {
     pub async fn begin(
         &self,
         return_address: String,
+        connects_user: Option<i64>,
     ) -> Result<(Url, PendingLogin), ProviderFailure> {
         let discovery = self.discover().await?;
         let mut login_page = web_address(&discovery.authorization_endpoint)?;
@@ -84,6 +85,7 @@ impl Provider {
             issuer: self.settings.issuer.clone(),
             token_endpoint: web_address(&discovery.token_endpoint)?.into(),
             jwks_uri: web_address(&discovery.jwks_uri)?.into(),
+            connects_user,
         };
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&pending.verifier));
         login_page.query_pairs_mut().extend_pairs([

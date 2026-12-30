@@ -1,3 +1,4 @@
+mod connecting;
 #[allow(dead_code)]
 #[path = "../../../examples/mock-idp/main.rs"]
 mod mock_idp;
@@ -14,10 +15,13 @@ use axum::{
 use mock_idp::settings::{CLIENT_ID, CLIENT_SECRET, Settings as MockSettings};
 use reqwest::Url;
 use serde_json::{Value, json};
+use sqlx::SqlitePool;
+use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
 use super::{super::Jwt, *};
+use crate::db;
 
 const ORIGIN_OF_THE_SHELL: &str = "https://brx.example.com";
 const SHORT_TIME_LIMIT: Duration = Duration::from_millis(500);
@@ -43,8 +47,10 @@ struct Return {
 
 struct World {
     mock: String,
+    db: SqlitePool,
     jwt: Arc<Jwt>,
     router: Router,
+    _dir: TempDir,
 }
 
 fn settings_for(mock: &str, group: Option<&str>) -> Settings {
@@ -71,10 +77,18 @@ impl World {
     }
 
     async fn with_provider_at(mock: String) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db::connect(&dir.path().join("system.db")).await.unwrap();
+        db::migrate(&db).await.unwrap();
+        for username in ["admin", "bob"] {
+            users::upsert(&db, username, "hash").await.unwrap();
+        }
         let mut world = Self {
             mock: mock.clone(),
+            db,
             jwt: Arc::new(Jwt::new(b"test secret")),
             router: Router::new(),
+            _dir: dir,
         };
         world.restart_with(Some(settings_for(&mock, Some(GROUP))));
         world
@@ -82,7 +96,7 @@ impl World {
 
     fn restart_with(&mut self, settings: Option<Settings>) {
         let provider = settings.map(|it| Provider::new(it, SHORT_TIME_LIMIT).unwrap());
-        let oidc = Oidc::new(Arc::clone(&self.jwt), provider);
+        let oidc = Oidc::new(self.db.clone(), Arc::clone(&self.jwt), provider);
         self.router = router().with_state(oidc);
     }
 
@@ -96,6 +110,15 @@ impl World {
             cookie: cookie.map(|cookie| cookie.to_str().unwrap().to_owned()),
             body: serde_json::from_slice(&body).unwrap_or_default(),
         }
+    }
+
+    async fn call(&self, method: &str, path: &str, token: &str) -> Answer {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::ORIGIN, ORIGIN_OF_THE_SHELL)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"));
+        self.send(request.body(Body::empty()).unwrap()).await
     }
 
     async fn start(&self) -> Answer {
@@ -124,18 +147,42 @@ impl World {
         }
     }
 
-    async fn finish(&self, returned: &Return) -> Answer {
+    async fn finish(&self, returned: &Return, token: Option<&str>) -> Answer {
         let body = json!({ "code": returned.code, "state": returned.state });
-        let request = Request::post("/oidc/finish")
+        let mut request = Request::post("/oidc/finish")
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::COOKIE, format!("other=1; {}", returned.cookie));
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
         self.send(request.body(body.to_string().into()).unwrap())
             .await
     }
 
     async fn log_in(&self, person: &str) -> Answer {
         let returned = self.choose(person, &self.start().await).await;
-        self.finish(&returned).await
+        self.finish(&returned, None).await
+    }
+
+    async fn connect(&self, token: &str, person: &str) -> Answer {
+        let started = self.call("POST", "/oidc/connect", token).await;
+        let returned = self.choose(person, &started).await;
+        self.finish(&returned, Some(token)).await
+    }
+
+    async fn user(&self, username: &str) -> users::User {
+        let user = users::find_by_username(&self.db, username).await;
+        user.unwrap().unwrap()
+    }
+
+    async fn token_of(&self, username: &str) -> String {
+        self.jwt.issue(&self.user(username).await).unwrap()
+    }
+
+    async fn connect_admin(&self) {
+        let token = self.token_of("admin").await;
+        let connected = self.connect(&token, "alice").await;
+        assert_eq!(connected.body, json!({ "outcome": "connected" }));
     }
 
     async fn switch(&self, method: reqwest::Method, failure: &str) {
