@@ -9,14 +9,20 @@ use sha2::{Digest, Sha256};
 
 pub struct Keys {
     published: KeyPair,
+    unpublished: KeyPair,
     id: String,
 }
 
 impl Keys {
     pub fn generate() -> Self {
-        let published = KeyPair::generate(KeySize::Rsa2048).expect("failed to make a key");
+        let generated = || KeyPair::generate(KeySize::Rsa2048).expect("failed to make a key");
+        let published = generated();
         let id = format!("{:x}", Sha256::digest(published.public_key()));
-        Self { published, id }
+        Self {
+            published,
+            unpublished: generated(),
+            id,
+        }
     }
 
     pub fn published(&self) -> Value {
@@ -35,18 +41,25 @@ impl Keys {
     }
 
     pub fn sign(&self, claims: &Value) -> String {
+        self.sign_with(&self.published, claims)
+    }
+
+    pub fn sign_wrongly(&self, claims: &Value) -> String {
+        self.sign_with(&self.unpublished, claims)
+    }
+
+    fn sign_with(&self, key: &KeyPair, claims: &Value) -> String {
         let header = json!({ "alg": "RS256", "kid": self.id, "typ": "JWT" });
         let part = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
         let signed = format!("{}.{}", part(&header), part(claims));
-        let mut signature = vec![0; self.published.public_modulus_len()];
-        self.published
-            .sign(
-                &RSA_PKCS1_SHA256,
-                &SystemRandom::new(),
-                signed.as_bytes(),
-                &mut signature,
-            )
-            .expect("failed to sign");
+        let mut signature = vec![0; key.public_modulus_len()];
+        key.sign(
+            &RSA_PKCS1_SHA256,
+            &SystemRandom::new(),
+            signed.as_bytes(),
+            &mut signature,
+        )
+        .expect("failed to sign");
         format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature))
     }
 }

@@ -39,6 +39,7 @@ zip = { version = "9.5.0", default-features = false, features = ["deflate-flate2
 [dev-dependencies]
 aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "ring-io"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+tokio = { version = "1.54.1", features = ["test-util"] }
 tokio-rustls = { version = "0.26", default-features = false }
 tower = { version = "0.5", features = ["util"] }
 

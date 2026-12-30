@@ -1,3 +1,5 @@
+mod control;
+mod failures;
 mod flow;
 mod refusals;
 mod settings;
@@ -82,6 +84,16 @@ impl Client {
     async fn get(&self, path: &str) -> Answer {
         self.send(Request::get(path).body(Body::empty()).unwrap())
             .await
+    }
+
+    async fn control(&self, method: &str, path: &str) -> StatusCode {
+        let request = Request::builder().method(method).uri(path);
+        self.send(request.body(Body::empty()).unwrap()).await.status
+    }
+
+    async fn switch_on(&self, failure: &str) {
+        let path = format!("/mock/failures/{failure}");
+        assert_eq!(self.control("PUT", &path).await, StatusCode::NO_CONTENT);
     }
 
     async fn choose(&self, person: &str, parameters: &[(&str, &str)]) -> Answer {

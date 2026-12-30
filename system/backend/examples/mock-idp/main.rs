@@ -1,5 +1,7 @@
 mod claims;
 mod codes;
+mod control;
+mod failures;
 mod keys;
 mod people;
 mod provider;
@@ -14,6 +16,7 @@ use std::{
 
 use axum::Router;
 use codes::Codes;
+use failures::Failures;
 use keys::Keys;
 use settings::Settings;
 use tracing_subscriber::EnvFilter;
@@ -22,6 +25,7 @@ struct Idp {
     settings: Settings,
     keys: Keys,
     codes: Mutex<Codes>,
+    failures: Mutex<Failures>,
 }
 
 impl Idp {
@@ -30,12 +34,15 @@ impl Idp {
             settings,
             keys: Keys::generate(),
             codes: Mutex::default(),
+            failures: Mutex::default(),
         })
     }
 }
 
 fn app(idp: Arc<Idp>) -> Router {
-    provider::router().with_state(idp)
+    provider::router(&idp)
+        .merge(control::router())
+        .with_state(idp)
 }
 
 fn random_text() -> String {

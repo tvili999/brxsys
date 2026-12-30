@@ -4,6 +4,7 @@ use axum::{
     Form, Json, Router,
     extract::{Query, State},
     http::{HeaderMap, StatusCode, header},
+    middleware::from_fn_with_state,
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
@@ -17,6 +18,7 @@ use crate::{
     Idp,
     claims::{TOKEN_SECONDS, claims},
     codes::Login,
+    failures::{Failure, fail_to_answer, spoil},
     people::{PEOPLE, Person},
     random_text,
     settings::{CLIENT_ID, CLIENT_SECRET, Settings},
@@ -26,12 +28,14 @@ const SCOPES: [&str; 3] = ["openid", "profile", "email"];
 
 type Parameters = HashMap<String, String>;
 
-pub fn router() -> Router<Arc<Idp>> {
+pub fn router(idp: &Arc<Idp>) -> Router<Arc<Idp>> {
     let own = |path: &str| format!("/application/o/{CLIENT_ID}/{path}");
+    let fails_on_demand = from_fn_with_state(idp.clone(), fail_to_answer);
     Router::new()
         .route(&own(".well-known/openid-configuration"), get(discovery))
         .route(&own("jwks/"), get(published_keys))
         .route("/application/o/token/", post(token))
+        .route_layer(fails_on_demand)
         .route(
             "/application/o/authorize/",
             get(show_login_page).post(log_in),
@@ -238,6 +242,10 @@ async fn token(
     if parameter("grant_type") != Some("authorization_code") {
         return Err(TokenError::InvalidGrant);
     }
+    let failures = idp.failures.lock().unwrap().clone();
+    if failures.contains(&Failure::InvalidGrant) {
+        return Err(TokenError::InvalidGrant);
+    }
     let now = get_current_timestamp();
     let login = idp
         .codes
@@ -250,13 +258,19 @@ async fn token(
             now,
         )
         .ok_or(TokenError::InvalidGrant)?;
-    let claims = claims(&login, &idp.settings.issuer(), now);
+    let mut claims = claims(&login, &idp.settings.issuer(), now);
+    spoil(&mut claims, &failures);
+    let id_token = if failures.contains(&Failure::WrongSignature) {
+        idp.keys.sign_wrongly(&claims)
+    } else {
+        idp.keys.sign(&claims)
+    };
     Ok(uncached(json!({
         "access_token": random_text(),
         "token_type": "Bearer",
         "scope": login.scopes.join(" "),
         "expires_in": TOKEN_SECONDS,
-        "id_token": idp.keys.sign(&claims),
+        "id_token": id_token,
     })))
 }
 
