@@ -119,7 +119,7 @@ struct Add {
 }
 
 #[derive(Serialize)]
-struct Added {
+pub struct Added {
     item: Queued,
     /// The session had no run, so the queue was sent on at once (this message, or one queued
     /// before it): the page follows the run.
@@ -136,10 +136,24 @@ async fn add(
     Json(body): Json<Add>,
 ) -> Result<(StatusCode, Json<Added>), ApiError> {
     let kind = body.kind.as_deref().unwrap_or("message");
-    let text = body.text.trim();
+    let added = enqueue(&state, user, id, kind, &body.text, &body.files, body.model).await?;
+    Ok((StatusCode::CREATED, Json(added)))
+}
+
+/// Queues a message (or a compaction, by its `kind`) as [`add`] describes it.
+pub async fn enqueue(
+    state: &AppState,
+    user: User,
+    id: i64,
+    kind: &str,
+    text: &str,
+    files: &[String],
+    model: ModelChoice,
+) -> Result<Added, ApiError> {
+    let text = text.trim();
     match kind {
-        "message" => sessions::check_message(text, body.files.len())?,
-        "compact" if !body.files.is_empty() => {
+        "message" => sessions::check_message(text, files.len())?,
+        "compact" if !files.is_empty() => {
             return Err(ApiError::BadRequest("a compaction takes no files".into()));
         }
         "compact" if text.len() > MAX_MESSAGE_LEN => {
@@ -154,16 +168,16 @@ async fn add(
             ));
         }
     }
-    let model = sessions::validate_model(body.model)?;
+    let model = sessions::validate_model(model)?;
     let (Some(provider), Some(model_id)) = (&model.provider, &model.model) else {
         return Err(ApiError::BadRequest("choose a model to send with".into()));
     };
     // Checked now, so that what's queued can be sent.
-    let files = if body.files.is_empty() {
+    let files = if files.is_empty() {
         Vec::new()
     } else {
         sessions::ensure_owned(&state.db, user, id).await?;
-        attachments::resolve(state.tools.api(), &body.files).await?
+        attachments::resolve(state.tools.api(), files).await?
     };
     let files = Value::Array(files).to_string();
 
@@ -188,8 +202,8 @@ async fn add(
     check_room(&mut tx, id).await?;
     tx.commit().await?;
 
-    let sent = send_on(&state, id).await;
-    Ok((StatusCode::CREATED, Json(Added { item, sent })))
+    let sent = send_on(state, id).await;
+    Ok(Added { item, sent })
 }
 
 /// Refuses what was just queued when the queue is over its limit.

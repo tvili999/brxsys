@@ -1,0 +1,513 @@
+/* The voice panel's debug view. Beside the sessions tree it goes below the conversation and the panel,
+   which share the card's upper half; on narrow or short frames, where the halves would be too small to use,
+   it's a screen of its own over the panel (the same media query is in Debug.tsx). */
+.chat-card:has(> .voice-debug) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 38%, 440px);
+}
+
+.chat-card:has(> .voice-debug) .voice-heard {
+  max-height: 44px;
+}
+
+.voice-debug-button--open {
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+}
+
+.voice-debug {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin-top: 12px;
+  border-top: 1px solid var(--bx-line);
+  background: var(--bx-surface);
+}
+
+.voice-debug:focus {
+  outline: 0;
+}
+
+.voice-debug-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0 2px;
+}
+
+.voice-debug-header h3 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--bx-text-body);
+}
+
+.voice-debug-back {
+  display: none;
+}
+
+.voice-debug-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-tiny);
+}
+
+.voice-debug-legend::before {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--bx-peach-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bx-peach) 35%, transparent);
+  content: '';
+}
+
+.voice-debug-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0;
+  color: var(--bx-text-2);
+}
+
+/* The timeline: the lanes' names stay while the lanes scroll. */
+.voice-timeline {
+  --lane: 28px;
+
+  display: flex;
+  flex: none;
+}
+
+.voice-lane-names {
+  flex: none;
+  width: 76px;
+  padding-top: 22px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-tiny);
+}
+
+.voice-lane-names span {
+  display: flex;
+  align-items: center;
+  height: var(--lane);
+  border-top: 1px solid var(--bx-line);
+}
+
+.voice-timeline-scroller {
+  flex: 1;
+  min-width: 0;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+}
+
+.voice-timeline-track {
+  position: relative;
+  min-width: 100%;
+}
+
+.voice-ticks {
+  position: relative;
+  height: 22px;
+  overflow: hidden;
+  color: var(--bx-text-3);
+  font-size: var(--bx-text-tiny);
+}
+
+.voice-ticks span {
+  position: absolute;
+  top: 2px;
+  padding-left: 4px;
+  border-left: 1px solid var(--bx-line);
+}
+
+.voice-lane {
+  position: relative;
+  height: var(--lane);
+  border-top: 1px solid var(--bx-line);
+}
+
+.voice-bar {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  /* Not hidden: its name would stick to it, rather than to what's in sight. */
+  overflow: clip;
+  background: var(--bx-surface-3);
+  color: var(--bx-text-2);
+  font: inherit;
+  font-size: var(--bx-text-tiny);
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.voice-bar span {
+  position: sticky;
+  left: 0;
+  padding: 0 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-bar i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--bx-peach-soft);
+}
+
+.voice-bar--about {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--bx-surface-3) 0 4px,
+    var(--bx-surface-2) 4px 8px
+  );
+}
+
+.voice-bar--text {
+  background: var(--bx-blue-soft);
+  color: var(--bx-blue);
+}
+
+.voice-bar--call {
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+}
+
+.voice-bar--cancelled {
+  text-decoration: line-through;
+}
+
+.voice-bar--failed {
+  background: var(--bx-rose-soft);
+  color: var(--bx-rose);
+}
+
+.voice-bar--action {
+  background: var(--bx-green-soft);
+  color: var(--bx-green);
+}
+
+.voice-bar--selected {
+  box-shadow: inset 0 0 0 2px var(--bx-accent);
+}
+
+/* Over the waiting part too. */
+.voice-bar--selected::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inherit;
+  content: '';
+}
+
+/* Where a quiet time was cut out. */
+.voice-cut {
+  position: absolute;
+  top: 22px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-inline: 1px dashed var(--bx-line);
+  background: var(--bx-surface);
+  color: var(--bx-text-3);
+  font-size: var(--bx-text-tiny);
+  white-space: nowrap;
+}
+
+.voice-debug-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--bx-line);
+}
+
+.voice-events {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.voice-events ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A long conversation has many: those out of sight aren't laid out. */
+.voice-entry {
+  display: flex;
+  flex-wrap: wrap;
+  border-radius: 8px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 28px;
+}
+
+.voice-entry--selected {
+  background: var(--bx-surface-2);
+}
+
+.voice-event {
+  display: grid;
+  flex: 1;
+  grid-template-columns: auto 84px minmax(0, 220px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--bx-text);
+  font: inherit;
+  font-size: var(--bx-text-small);
+  text-align: start;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .voice-event:hover {
+    background: var(--bx-surface-2);
+  }
+}
+
+.voice-event:focus-visible,
+.voice-interims-toggle:focus-visible {
+  outline: 2px solid var(--bx-accent);
+  outline-offset: -2px;
+}
+
+.voice-events time {
+  flex: none;
+  min-width: calc(var(--digits) * 1ch);
+  color: var(--bx-text-2);
+  font-family: var(--bx-font-mono);
+  font-size: var(--bx-text-tiny);
+}
+
+.voice-event-timing {
+  color: var(--bx-text-2);
+}
+
+.voice-event-timing,
+.voice-event-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-event-text--running {
+  color: var(--bx-text-2);
+}
+
+.voice-entry--cancelled .voice-event-text,
+.voice-entry--cancelled .voice-event-kind {
+  color: var(--bx-text-3);
+  text-decoration: line-through;
+}
+
+.voice-entry--failed .voice-event-timing,
+.voice-entry--failed .voice-event-text {
+  color: var(--bx-rose);
+}
+
+.voice-interims-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-width: 44px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--bx-text-2);
+  font: inherit;
+  font-size: var(--bx-text-tiny);
+  cursor: pointer;
+}
+
+.voice-interims-toggle .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.voice-events .voice-interims {
+  flex-basis: 100%;
+  padding: 0 6px 6px 72px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.voice-interims li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+
+.voice-interims li span {
+  min-width: 0;
+}
+
+.voice-interims-left {
+  color: var(--bx-text-3);
+}
+
+.voice-details {
+  display: flex;
+  flex: 0 0 clamp(280px, 36%, 480px);
+  flex-direction: column;
+  min-width: 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--bx-line);
+  background: var(--bx-surface);
+}
+
+.voice-details header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.voice-details h4,
+.voice-details h5 {
+  margin: 0;
+  font-size: var(--bx-text-small);
+}
+
+.voice-details h5 {
+  margin-top: 12px;
+  color: var(--bx-text-2);
+}
+
+.voice-details-body {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 12px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.voice-details pre {
+  margin: 4px 0 0;
+  font-family: var(--bx-font-mono);
+  font-size: var(--bx-text-tiny);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.voice-facts {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  font-size: var(--bx-text-small);
+}
+
+.voice-facts div {
+  display: flex;
+  gap: 8px;
+}
+
+.voice-facts dt {
+  flex: 0 0 88px;
+  color: var(--bx-text-2);
+}
+
+.voice-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.voice-details-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+@media (width < 960px), (height < 800px) {
+  .chat-card:has(> .voice-debug) {
+    display: flex;
+  }
+
+  .voice-debug {
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+    margin: 0;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    border: 0;
+  }
+
+  .voice-debug-back {
+    display: inline-flex;
+  }
+}
+
+/* A phone: the text goes under the rest, and the details over the list. */
+@media (width < 640px) {
+  /* The legend has a line of its own: the header's buttons need the width. */
+  .voice-debug-header {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .voice-debug-legend {
+    flex-basis: 100%;
+    order: 1;
+  }
+
+  .voice-lane-names {
+    width: 54px;
+  }
+
+  .voice-entry {
+    contain-intrinsic-size: auto 50px;
+  }
+
+  .voice-event {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    gap: 0 8px;
+    padding: 4px 6px;
+  }
+
+  .voice-event-text {
+    grid-column: 1 / -1;
+    min-height: 1.5em;
+  }
+
+  .voice-events .voice-interims {
+    padding-left: 16px;
+  }
+
+  .voice-details {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+  }
+}

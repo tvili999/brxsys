@@ -891,6 +891,20 @@ body,
   color: var(--bx-text);
 }
 
+/* The microphone that opens the voice panel. */
+.chat-voice-button {
+  align-self: center;
+}
+
+.chat-voice-button--open {
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+}
+
+.chat-voice-button[aria-disabled='true'] {
+  opacity: 0.45;
+}
+
 /* Over the end of the conversation, above the composer: the way back to the end, then the settings
    bar. Only what's in it takes taps. */
 .chat-above {
@@ -2469,6 +2483,11 @@ body,
 @media (width < 400px) {
   .chat-composer {
     gap: 4px;
+    padding-left: 16px;
+  }
+
+  .chat-composer-icon {
+    display: none;
   }
 }
 
@@ -2476,6 +2495,7 @@ body,
 @media (pointer: coarse) {
   .chat-send,
   .chat-composer .chat-settings-button,
+  .chat-composer .chat-voice-button,
   .chat-composer .chat-attach-button {
     width: 40px;
     height: 40px;

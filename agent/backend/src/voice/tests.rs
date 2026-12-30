@@ -1,0 +1,593 @@
+use std::time::Duration;
+
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use super::*;
+use crate::automations::tests::Agent;
+
+/// A session of user 1's on the fake provider, that nothing was said in.
+async fn session(agent: &Agent, title: &str) -> i64 {
+    let body = json!({ "title": title, "provider": "fake", "model": "fake-1" });
+    let (code, made) = agent.call("POST", "/sessions", Some(1), Some(body)).await;
+    assert_eq!(code, StatusCode::CREATED, "{made}");
+    made["id"].as_i64().unwrap()
+}
+
+async fn post(agent: &Agent, id: i64, what: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let method = if what == "draft" { "PUT" } else { "POST" };
+    let path = format!("/sessions/{id}/voice/{what}");
+    agent.call(method, &path, Some(1), body).await
+}
+
+async fn say(agent: &Agent, id: i64, text: &str) {
+    let key = format!("{:?}", Instant::now());
+    let body = json!({ "key": key, "text": text, "language": "en" });
+    let (code, error) = post(agent, id, "heard", Some(body)).await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "{error}");
+}
+
+async fn end_turn(agent: &Agent, id: i64) {
+    let (code, error) = post(agent, id, "turn", None).await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "{error}");
+}
+
+async fn stored(agent: &Agent, id: i64) -> Vec<Event> {
+    load_after(&agent.db, id, 0).await.unwrap()
+}
+
+/// The events once no call runs.
+async fn settled(agent: &Agent, id: i64) -> Vec<Event> {
+    for _ in 0..1000 {
+        if agent.state.runs.voices.of(id).calls.lock().await.is_empty() {
+            return stored(agent, id).await;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the voice calls of session {id} didn't end");
+}
+
+/// Waits until both calls wrote something.
+async fn writing(agent: &Agent, id: i64) {
+    for _ in 0..1000 {
+        let voice = agent.state.runs.voices.of(id);
+        let calls = voice.calls.lock().await;
+        if calls.len() == 2 && calls.iter().all(|call| !call.text.is_empty()) {
+            return;
+        }
+        drop(calls);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the voice calls of session {id} wrote nothing");
+}
+
+fn kinds(events: &[Event]) -> Vec<&str> {
+    events.iter().map(|event| event.kind.as_str()).collect()
+}
+
+/// The text of the last call for `purpose` that finished.
+fn finished(events: &[Event], purpose: Purpose) -> &str {
+    events
+        .iter()
+        .rfind(|event| event.kind == "call_finished" && event.is_for(purpose))
+        .map(Event::text)
+        .unwrap_or_default()
+}
+
+/// What the last call for `purpose` was sent.
+async fn request(agent: &Agent, id: i64, purpose: Purpose) -> MessagesRequest {
+    let purpose = json!(purpose);
+    let json: String = sqlx::query_scalar(
+        "SELECT request FROM voice_events WHERE session_id = ? AND kind = 'call_started'
+         AND json_extract(data, '$.purpose') = ? ORDER BY id DESC LIMIT 1",
+    )
+    .bind(id)
+    .bind(purpose.as_str())
+    .fetch_one(&agent.db)
+    .await
+    .unwrap();
+    serde_json::from_str(&json).unwrap()
+}
+
+async fn draft(agent: &Agent, id: i64) -> String {
+    Conversation::load(&agent.db, id).await.unwrap().draft
+}
+
+fn choice() -> Option<Value> {
+    Some(json!({ "provider": "fake", "model": "fake-1" }))
+}
+
+/// Each turn is answered and drafted, by calls that know the conversation and the session; the
+/// draft is sent as the user's message, and the session's model sees nothing else of it.
+#[tokio::test]
+async fn talks_drafts_and_sends() {
+    let agent = Agent::new().await;
+    let id = session(&agent, NEW_TITLE).await;
+    say(&agent, id, "say import my notes").await;
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    assert_eq!(kinds(&events)[..3], ["heard", "turn_ended", "call_started"]);
+    assert_eq!(finished(&events, Purpose::Reply), "import my notes");
+    assert_eq!(finished(&events, Purpose::Draft), "Do: say import my notes");
+    let first = events.iter().filter(|event| event.kind == "first_text");
+    assert_eq!(first.count(), 2);
+
+    // Nothing new was said: asking again starts nothing.
+    end_turn(&agent, id).await;
+    assert_eq!(settled(&agent, id).await.len(), events.len());
+
+    say(&agent, id, "skip the ones").await;
+    say(&agent, id, "say that exist").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    let reply = request(&agent, id, Purpose::Reply).await;
+    let said: Vec<_> = reply.messages.iter().map(|m| (m.role, m.text())).collect();
+    assert_eq!(
+        said,
+        [
+            (Role::User, "say import my notes".to_owned()),
+            (Role::Assistant, "import my notes".to_owned()),
+            (Role::User, "skip the ones say that exist".to_owned()),
+        ]
+    );
+    let system = reply.system.unwrap();
+    assert!(system.contains("Title: Voice session"), "{system}");
+    assert!(system.contains("It's idle"), "{system}");
+    assert!(system.contains("set to English"), "{system}");
+    assert!(system.contains("Do: say import my notes"), "the draft: {system}");
+    let drafting = request(&agent, id, Purpose::Draft).await.messages[0].text();
+    assert!(drafting.contains("words): import my notes\nUser: skip the ones"), "{drafting}");
+    assert!(!drafting.contains("Do: "), "from the conversation, not the last rewrite: {drafting}");
+    assert!(drafting.ends_with(" Write it in English."), "{drafting}");
+
+    let text = draft(&agent, id).await;
+    let (code, sent) = post(&agent, id, "send", choice()).await;
+    assert_eq!((code, &sent["sent"]), (StatusCode::OK, &json!(true)), "{sent}");
+    let (code, _) = post(&agent, id, "send", choice()).await;
+    assert_eq!(code, StatusCode::CONFLICT, "it was sent");
+    agent.ended(id).await;
+    let messages = agent.messages(id).await;
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["content"], json!([{ "type": "text", "text": text }]));
+    assert_eq!(sessions::title_of(&agent.db, User(1), id).await.unwrap(), text);
+
+    // The next draft starts over, knowing what was sent.
+    assert_eq!(draft(&agent, id).await, "");
+    say(&agent, id, "say more").await;
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    assert_eq!(finished(&events, Purpose::Draft), "Do: say more");
+    let system = request(&agent, id, Purpose::Draft).await.system.unwrap();
+    assert!(system.contains(&format!("User: {text}\n\nSession: ")), "{system}");
+}
+
+/// Speaking again cancels the calls, and the next ones read all that was said.
+#[tokio::test]
+async fn new_speech_cancels_and_loses_nothing() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    say(&agent, id, "hang").await;
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    // Asked twice, they go on.
+    end_turn(&agent, id).await;
+    assert_eq!(agent.state.runs.voices.of(id).calls.lock().await.len(), 2);
+
+    let (code, _) = post(&agent, id, "cancel", None).await;
+    assert_eq!(code, StatusCode::NO_CONTENT);
+    let events = stored(&agent, id).await;
+    let cancelled: Vec<_> = events.iter().filter(|e| e.kind == "call_cancelled").collect();
+    assert_eq!(cancelled.len(), 2);
+    assert_eq!(cancelled[1].text(), "half a draft", "what it had is kept");
+    assert_eq!(draft(&agent, id).await, "", "but isn't the draft");
+
+    // Nothing came of the speech that cancelled them: the turn is still to be answered.
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    // A phrase cancels them by itself.
+    say(&agent, id, "say it").await;
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    assert_eq!(finished(&events, Purpose::Draft), "Do: hang, say it");
+    assert!(!kinds(&events).contains(&"call_failed"));
+}
+
+/// A phrase sent again after a lost answer is kept once, and cancels nothing.
+#[tokio::test]
+async fn keeps_a_phrase_once() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let body = json!({ "key": "k1", "text": " hang ", "language": "hu" });
+    assert_eq!(post(&agent, id, "heard", Some(body.clone())).await.0, StatusCode::NO_CONTENT);
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    assert_eq!(post(&agent, id, "heard", Some(body.clone())).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(agent.state.runs.voices.of(id).calls.lock().await.len(), 2);
+    let events = stored(&agent, id).await;
+    let heard: Vec<_> = events.iter().filter(|e| e.kind == "heard").map(Event::text).collect();
+    assert_eq!(heard, ["hang"]);
+
+    // The same key in another session is another phrase.
+    let other = session(&agent, "other").await;
+    assert_eq!(post(&agent, other, "heard", Some(body)).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(stored(&agent, other).await.len(), 1);
+}
+
+/// A failed rewrite keeps the last draft, and is tried again alone.
+#[tokio::test]
+async fn a_failed_call_keeps_the_draft() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    say(&agent, id, "say one").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    say(&agent, id, "fail").await;
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    let errors: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "call_failed")
+        .map(|event| event.data.0["error"].as_str().unwrap())
+        .collect();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors.contains(&"no draft today") && errors.contains(&"the model is overloaded"));
+    assert_eq!(draft(&agent, id).await, "Do: say one");
+
+    // What was said and isn't in the draft that's sent goes on to the next.
+    let (code, sent) = post(&agent, id, "send", choice()).await;
+    assert_eq!(code, StatusCode::OK, "{sent}");
+    say(&agent, id, "say two").await;
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    assert_eq!(finished(&events, Purpose::Draft), "Do: fail, say two");
+}
+
+/// The user's edit is the draft: the next rewrite starts from it, and one that ran or that the user
+/// hadn't seen is made anew.
+#[tokio::test]
+async fn an_edit_is_kept() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    say(&agent, id, "say one").await;
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    let base = events
+        .iter()
+        .rfind(|event| event.kind == "call_finished" && event.is_for(Purpose::Draft))
+        .unwrap()
+        .id;
+    let edited = json!({ "text": "One, by hand", "base": base });
+    assert_eq!(post(&agent, id, "draft", Some(edited)).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(draft(&agent, id).await, "One, by hand");
+    end_turn(&agent, id).await;
+    assert_eq!(kinds(&settled(&agent, id).await).last(), Some(&"edited"), "it has all that was said");
+
+    say(&agent, id, "say two").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    let drafting = request(&agent, id, Purpose::Draft).await.messages[0].text();
+    assert!(drafting.contains("then read:]\nOne, by hand\n[End of the edited draft]\nUser: say two"), "{drafting}");
+
+    // An edit of the draft from before the last rewrite: what that had is to be drafted again, and
+    // only that, as it was answered.
+    let stale = json!({ "text": "One, again", "base": base });
+    assert_eq!(post(&agent, id, "draft", Some(stale)).await.0, StatusCode::NO_CONTENT);
+    let before = stored(&agent, id).await.len();
+    end_turn(&agent, id).await;
+    let events = settled(&agent, id).await;
+    assert_eq!(
+        kinds(&events[before..]),
+        ["turn_ended", "call_started", "first_text", "call_finished"]
+    );
+    assert!(events.last().unwrap().is_for(Purpose::Draft));
+
+    // One that runs is cancelled by an edit.
+    say(&agent, id, "hang").await;
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    let edited = json!({ "text": "Mine", "base": events.last().unwrap().id });
+    assert_eq!(post(&agent, id, "draft", Some(edited)).await.0, StatusCode::NO_CONTENT);
+    let voice = agent.state.runs.voices.of(id);
+    let running: Vec<_> = voice.calls.lock().await.iter().map(|call| call.purpose).collect();
+    assert_eq!(running, [Purpose::Reply]);
+    assert_eq!(draft(&agent, id).await, "Mine");
+}
+
+/// While a run goes on, the draft waits in the session's queue, and the voice model knows what the
+/// session does.
+#[tokio::test]
+async fn queues_the_draft_during_a_run() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "busy").await;
+    assert_eq!(agent.send(id, "hang").await, StatusCode::ACCEPTED);
+    for _ in 0..500 {
+        if agent.state.runs.doing(id).is_some_and(|doing| !doing.reply.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    say(&agent, id, "say next").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    let system = request(&agent, id, Purpose::Reply).await.system.unwrap();
+    assert!(system.contains("It's working on"), "{system}");
+    assert!(system.contains("it's writing: thinking it over"), "{system}");
+    let (code, sent) = post(&agent, id, "send", choice()).await;
+    assert_eq!((code, &sent["sent"]), (StatusCode::OK, &json!(false)), "{sent}");
+    assert_eq!(sent["item"]["text"], "Do: say next");
+    let title = sessions::title_of(&agent.db, User(1), id).await.unwrap();
+    assert_eq!(title, "busy", "only a voice session is named");
+}
+
+/// Reads the page's stream up to an event for which `until` holds.
+async fn follow(agent: &Agent, id: i64, query: &str, until: &str) -> String {
+    let request = Request::get(format!("/api/sessions/{id}/voice/events{query}"))
+        .header("x-brxsys-user", "1")
+        .body(Body::empty())
+        .unwrap();
+    let response = agent.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body().into_data_stream();
+    let mut read = String::new();
+    let all = async {
+        while !read.contains(until) {
+            let Some(chunk) = body.next().await else { break };
+            read.push_str(std::str::from_utf8(&chunk.unwrap()).unwrap());
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), all).await.unwrap();
+    read
+}
+
+/// A page that comes gets what was stored and the calls' text so far, then what's new.
+#[tokio::test]
+async fn streams_the_events() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    say(&agent, id, "hang").await;
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    let read = follow(&agent, id, "", "event: ready").await;
+    assert!(read.contains(r#""kind":"heard""#), "{read}");
+    assert!(read.contains(r#""text":"half a draft","whole":true"#), "{read}");
+    assert!(!read.contains("You write the prompt"), "not what the calls were sent");
+    let last = stored(&agent, id).await.last().unwrap().id;
+    let read = follow(&agent, id, &format!("?after={last}"), "event: ready").await;
+    assert!(!read.contains("event: event"), "{read}");
+
+    let (live, ()) = tokio::join!(follow(&agent, id, "", r#""text":"say new""#), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        say(&agent, id, "say new").await;
+    });
+    assert!(live.find("event: ready") < live.find("call_cancelled"), "{live}");
+
+    // Deleting the session ends its streams, and deletes the conversation.
+    let path = format!("/sessions/{id}");
+    let (read, _) = tokio::join!(follow(&agent, id, "", "never"), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        agent.call("DELETE", &path, Some(1), None).await
+    });
+    assert!(read.contains("event: ready"));
+    assert!(stored(&agent, id).await.is_empty());
+}
+
+/// What comes for a session while it's deleted leaves no conversation of it in memory, whose
+/// streams would never end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn forgets_a_session_deleted_meanwhile() {
+    let agent = Agent::new().await;
+    for _ in 0..50 {
+        let id = session(&agent, "gone").await;
+        let asks: Vec<_> = (0..16)
+            .map(|_| {
+                let state = agent.state.clone();
+                tokio::spawn(async move { voice_of(&state, User(1), id).await.is_ok() })
+            })
+            .collect();
+        sessions::remove(&agent.state, User(1), id).await.unwrap();
+        for ask in asks {
+            ask.await.unwrap();
+        }
+        let active = agent.state.runs.voices.active.lock().unwrap();
+        assert!(!active.contains_key(&id));
+    }
+}
+
+/// A summary counts for what came before it, and long conversations are cut to their ends.
+#[tokio::test]
+async fn knows_the_session_within_limits() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "long").await;
+    let insert = async |role: &str, content: Value| {
+        sqlx::query("INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)")
+            .bind(id)
+            .bind(role)
+            .bind(content.to_string())
+            .execute(&agent.db)
+            .await
+            .unwrap();
+    };
+    insert("user", json!([{ "type": "text", "text": "before it" }])).await;
+    let summary = json!([{ "type": "text", "text": "the summary", "compaction": true }]);
+    insert("user", summary).await;
+    for n in 0..100 {
+        let text = format!("reply {n} {}", "x".repeat(3000));
+        insert("assistant", json!([{ "type": "text", "text": text }])).await;
+    }
+    let text = describe(&agent.state, User(1), id).await.unwrap();
+    assert!(text.contains("the summary") && !text.contains("before it"));
+    assert!(text.contains("reply 99") && !text.contains("reply 50"));
+    assert!(text.chars().count() < MAX_RECENT + MAX_SUMMARY + 1000);
+
+    // The draft has what was said before the end that fits.
+    say(&agent, id, "say start").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    say(&agent, id, &"y".repeat(MAX_CONVERSATION)).await;
+    let conversation = Conversation::load(&agent.db, id).await.unwrap();
+    let drafting = conversation.draft_prompt("").messages[0].text();
+    assert!(drafting.contains("now:\n\nDo: say start\n\n"), "the draft goes along");
+    assert!(!drafting.contains("User: say start"));
+
+    assert_eq!(end_from(["a", "b"].into_iter()), 0);
+    let long = "x".repeat(MAX_CONVERSATION);
+    assert_eq!(end_from([long.as_str(), "b"].into_iter()), 1);
+    assert_eq!(end_from(["a", long.as_str()].into_iter()), 1);
+    assert_eq!((clip_start("árvíz", 2), clip_start("ab", 2)), ("…íz".into(), "ab".into()));
+}
+
+/// The settings' voice model answers, and calls a restart cut off are marked as failed.
+#[tokio::test]
+async fn uses_the_voice_model_and_marks_cut_off_calls() {
+    let agent = Agent::new().await;
+    let wanted = json!({ "voice_model": { "provider": "fake", "model": "fake-2" } });
+    let (code, settings) = agent.call("PATCH", "/settings", Some(1), Some(wanted)).await;
+    assert_eq!(code, StatusCode::OK, "{settings}");
+    assert_eq!(settings["voice_model"]["model"], "fake-2");
+    assert_eq!(settings["default_model"], Value::Null);
+    let gone = json!({ "voice_model": { "provider": "fake", "model": "gone" } });
+    let (code, _) = agent.call("PATCH", "/settings", Some(1), Some(gone)).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+
+    let id = session(&agent, "voice").await;
+    say(&agent, id, "hang").await;
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    assert_eq!(request(&agent, id, Purpose::Draft).await.model, "fake-2");
+    mark_cut_off(&agent.db).await.unwrap();
+    mark_cut_off(&agent.db).await.unwrap();
+    let events = stored(&agent, id).await;
+    let failed: Vec<_> = events.iter().filter(|e| e.kind == "call_failed").collect();
+    assert_eq!(failed.len(), 2, "each once");
+    assert!(failed[0].is_for(Purpose::Reply) && failed[1].is_for(Purpose::Draft));
+
+    // Null goes back to the session's provider.
+    let none = json!({ "voice_model": null });
+    agent.call("PATCH", "/settings", Some(1), Some(none)).await;
+    say(&agent, id, "say hi").await;
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    assert_eq!(request(&agent, id, Purpose::Draft).await.model, "fake-1");
+}
+
+/// A temporary session whose voice conversation goes on isn't deleted for having no messages.
+#[tokio::test]
+async fn talking_keeps_a_temporary_session() {
+    let agent = Agent::new().await;
+    let (idle, talked) = (session(&agent, "idle").await, session(&agent, "talked").await);
+    sqlx::query("UPDATE sessions SET updated_at = '2020-01-01T00:00:00.000Z'")
+        .execute(&agent.db)
+        .await
+        .unwrap();
+    say(&agent, talked, "hello").await;
+    assert_eq!(sessions::remove_expired(&agent.state).await.unwrap(), 1);
+    assert_eq!(stored(&agent, talked).await.len(), 1);
+    assert!(sessions::ensure_owned(&agent.db, User(1), idle).await.is_err());
+}
+
+/// The debug view gets all that happened, also before the last draft was sent, how the phrases were
+/// heard, and what a call was sent.
+#[tokio::test]
+async fn tells_what_happened_from_the_start() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let timing = json!({
+        "waited": 20, "speech_start": 2700, "speech_end": null, "left_out": 1,
+        "interims": [{ "before": 1500, "text": "say" }, { "before": 300, "text": "say won" }],
+    });
+    let body = json!({ "key": "k", "text": "say one", "language": "en", "timing": timing });
+    assert_eq!(post(&agent, id, "heard", Some(body)).await.0, StatusCode::NO_CONTENT);
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    assert_eq!(post(&agent, id, "send", choice()).await.0, StatusCode::OK);
+    say(&agent, id, "say two").await;
+
+    let path = format!("/sessions/{id}/voice/history");
+    let (code, history) = agent.call("GET", &path, Some(1), None).await;
+    assert_eq!(code, StatusCode::OK, "{history}");
+    let events = history.as_array().unwrap();
+    assert_eq!(events.len(), stored(&agent, id).await.len());
+    assert_eq!((&events[0]["kind"], &events[0]["timing"]), (&json!("heard"), &timing));
+    assert_eq!(events.last().unwrap()["text"], "say two");
+    assert!(events.last().unwrap().get("timing").is_none());
+    let live = follow(&agent, id, "", "event: ready").await;
+    assert_eq!(live.matches(r#""kind":"heard""#).count(), 1, "since the draft was sent: {live}");
+    assert!(live.contains(r#"{"now":"2"#), "{live}");
+
+    let started = events
+        .iter()
+        .find(|event| event["kind"] == "call_started" && event["purpose"] == "draft")
+        .unwrap();
+    let call = format!("/sessions/{id}/voice/calls/{}", started["id"]);
+    let (code, sent) = agent.call("GET", &call, Some(1), None).await;
+    assert_eq!(code, StatusCode::OK, "{sent}");
+    assert_eq!(sent, json!(request(&agent, id, Purpose::Draft).await));
+    assert!(sent["system"].as_str().unwrap().starts_with(DRAFT_PROMPT));
+
+    // Not another session's or user's, and only a call was sent something.
+    let other = session(&agent, "other").await;
+    for (user, path) in [
+        (2, path),
+        (2, call),
+        (1, format!("/sessions/{other}/voice/calls/{}", started["id"])),
+        (1, format!("/sessions/{id}/voice/calls/{}", events[0]["id"])),
+    ] {
+        let (code, _) = agent.call("GET", &path, Some(user), None).await;
+        assert_eq!(code, StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn refuses_others_and_bad_calls() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let phrase = json!({ "key": "k", "text": "hi", "language": "en" });
+    for (method, what, body) in [
+        ("GET", "events", None),
+        ("POST", "heard", Some(phrase)),
+        ("POST", "cancel", None),
+        ("POST", "turn", None),
+        ("PUT", "draft", Some(json!({ "text": "x" }))),
+        ("POST", "send", choice()),
+    ] {
+        let path = format!("/sessions/{id}/voice/{what}");
+        let (code, _) = agent.call(method, &path, Some(2), body).await;
+        assert_eq!(code, StatusCode::NOT_FOUND, "{what}");
+    }
+    for bad in [
+        json!({ "key": "k", "text": " ", "language": "en" }),
+        json!({ "key": "", "text": "hi", "language": "en" }),
+        json!({ "key": "k", "text": "hi", "language": "de" }),
+        json!({ "key": "k", "text": "x".repeat(100_001), "language": "en" }),
+        json!({ "key": "k", "text": "hi", "language": "en", "timing": {
+            "waited": 0, "interims": vec![json!({ "before": 0, "text": "h" }); MAX_INTERIMS + 1],
+        } }),
+        json!({ "key": "k", "text": "hi", "language": "en", "timing": {
+            "waited": 0, "interims": [{ "before": 0, "text": "x".repeat(100_001) }],
+        } }),
+    ] {
+        assert_eq!(post(&agent, id, "heard", Some(bad)).await.0, StatusCode::BAD_REQUEST);
+    }
+    let long = json!({ "text": "x".repeat(100_001) });
+    assert_eq!(post(&agent, id, "draft", Some(long)).await.0, StatusCode::BAD_REQUEST);
+    end_turn(&agent, id).await;
+    assert!(stored(&agent, id).await.is_empty(), "nothing was said");
+
+    // What each user chose.
+    let get = async |user| agent.call("GET", "/voice/preferences", Some(user), None).await.1;
+    assert_eq!(get(1).await, json!({ "language": null, "audio_notice_seen": false }));
+    for change in [json!({ "audio_notice_seen": true }), json!({ "language": "hu" })] {
+        let (code, _) = agent.call("PATCH", "/voice/preferences", Some(1), Some(change)).await;
+        assert_eq!(code, StatusCode::OK);
+    }
+    assert_eq!(get(1).await, json!({ "language": "hu", "audio_notice_seen": true }));
+    assert_eq!(get(2).await["language"], Value::Null);
+    let bad = json!({ "language": "xx" });
+    let (code, _) = agent.call("PATCH", "/voice/preferences", Some(1), Some(bad)).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+}

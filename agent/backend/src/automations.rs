@@ -445,7 +445,9 @@ pub(crate) mod tests {
     /// blocks are. `edit` writes a file in the shared folder, and `edit badly` fails to edit one,
     /// then they say `edited`; `say <text>` answers the text, and `ui <input>` calls
     /// `ui_create` with that JSON (the package `showy` has UIs, `mute` doesn't list its own);
-    /// summarizing `which model`, it says the model it is. Its file store has two files, [`DOCX`] and [`PNG`].
+    /// summarizing `which model`, it says the model it is. Writing the draft of a voice conversation
+    /// (see `voice.rs`), it lists the phrases, or fails after the phrase `fail` and never finishes
+    /// after `hang`. Its file store has two files, [`DOCX`] and [`PNG`].
     pub(crate) async fn fake_system() -> String {
         let fake = Router::new()
             .route(
@@ -623,6 +625,10 @@ pub(crate) mod tests {
                         .rev()
                         .find_map(|line| line.strip_prefix("User: "));
                     let last = said.rsplit('\n').next().unwrap_or_default();
+                    let drafting = request
+                        .system
+                        .as_deref()
+                        .is_some_and(|system| system.starts_with("You write the prompt"));
                     if let Some(ms) = last.strip_prefix("sleep ") {
                         let ms = ms.parse().unwrap_or(0);
                         tokio::time::sleep(Duration::from_millis(ms)).await;
@@ -660,6 +666,17 @@ pub(crate) mod tests {
                         lines.join("\n")
                     };
                     let events = match last {
+                        _ if drafting => match user.unwrap_or_default() {
+                            "fail" => vec![Event::error("no draft today", false)],
+                            "hang" => vec![Event::Text {
+                                text: "half a draft".into(),
+                            }],
+                            _ => {
+                                let phrases: Vec<_> =
+                                    said.lines().filter_map(|l| l.strip_prefix("User: ")).collect();
+                                end(format!("Do: {}", phrases.join(", ")))
+                            }
+                        },
                         _ if said.lines().any(|line| line == "describe") && !summarizing => {
                             end(described())
                         }
@@ -812,7 +829,7 @@ pub(crate) mod tests {
                             },
                         ],
                     };
-                    let hang = said.ends_with("hang");
+                    let hang = said.ends_with("hang") || (drafting && user == Some("hang"));
                     let events = stream::iter(events)
                         .map(|event| Ok::<_, std::convert::Infallible>(encode(&event)));
                     let body = if hang {

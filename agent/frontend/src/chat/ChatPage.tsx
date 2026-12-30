@@ -27,6 +27,9 @@ import {
   type Tier,
 } from '../api'
 import { parseCommand } from './commands'
+import type { Sent } from '../voice/conversation'
+import { canRecognize } from '../voice/recognition'
+import { VoicePanel } from '../voice/VoicePanel'
 import { Conversation, type DraftStore } from './Conversation'
 import { Dropdown } from './Dropdown'
 import { ModelPicker, TierPicker } from './ModelPicker'
@@ -59,6 +62,12 @@ const SESSIONS_REFRESH_MS = 5_000
  * the lists are asked again, once, in ms. */
 const RETURN_SETTLE_MS = 300
 const MAX_TITLE = 60
+/** What a session made for the voice panel is called until its first prompt names it (the backend
+ * knows it by this, see `voice.rs`). */
+const VOICE_TITLE = 'Voice session'
+/** What `panel` shows when it isn't a subagent. */
+const VOICE = 'voice'
+const NO_VOICE = 'Voice needs a browser with speech recognition, such as Chrome, Edge or Safari'
 /** Under the kit's tablet breakpoint the sessions tree is a drawer (see chat.css). */
 const DRAWER_MEDIA = '(width < 960px)'
 
@@ -100,8 +109,8 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
   const drawerClosing = useRef(false)
   const drawerButton = useRef<HTMLButtonElement>(null)
   const drawerId = useId()
-  /** The subagent shown beside its parent's conversation, and that parent. */
-  const [panel, setPanel] = useState<{ parent: number; id: number } | null>(null)
+  /** What's shown beside a session's conversation: one of its subagents, or the voice panel. */
+  const [panel, setPanel] = useState<{ parent: number; id: number | typeof VOICE } | null>(null)
   /** Like the drawer's: the panel is a screen of its own on narrow frames, which Back closes. */
   const panelEntry = useRef(false)
   const afterPanel = useRef<(() => void) | null>(null)
@@ -142,8 +151,9 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
     then?.()
   }, [])
 
-  /** Shows a subagent of the session shown beside it, or over it on narrow frames. */
-  const openPanel = useCallback((parent: number, id: number) => {
+  /** Shows a subagent of the session shown (or the voice panel) beside it, or over it on narrow
+   * frames. */
+  const openPanel = useCallback((parent: number, id: number | typeof VOICE) => {
     setPanel({ parent, id })
     if (panelEntry.current || !window.matchMedia(DRAWER_MEDIA).matches) return
     history.pushState(history.state, '', location.href)
@@ -597,6 +607,45 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
     }
   }
 
+  /** The voice panel is beside the session shown. */
+  const voiceOpen = panel?.id === VOICE && panel.parent === active && !!activeSession
+  /** A session is being made for the voice panel. */
+  const makingVoice = useRef(false)
+  /** Opens or closes the voice panel. It needs a session to be kept beside: a new one is made,
+   * with what the user had typed. */
+  const toggleVoice = async (typed: string, files: number) => {
+    if (!canRecognize()) return fail(NO_VOICE)
+    if (voiceOpen) return closePanel()
+    if (active !== null) return openPanel(active, VOICE)
+    if (!choice || makingVoice.current) return
+    if (files > 0) return fail('Send or remove the attached files first')
+    makingVoice.current = true
+    try {
+      const created = await api.createSession(VOICE_TITLE, null, choice, draftApprovals)
+      if (typed) {
+        await api.saveDraft(created.id, typed)
+        await api.saveDraft(null, '')
+      }
+      setDraftApprovals('normal')
+      setDraft(null)
+      markLoaded(created.id, [])
+      setSessions((current) => sortSessions([created, ...(current ?? [])]))
+      select(created.id)
+      openPanel(created.id, VOICE)
+    } catch (err) {
+      fail(err)
+    } finally {
+      makingVoice.current = false
+    }
+  }
+
+  /** The voice panel sent its draft to the session: its run is followed, or it waits in the queue. */
+  const voiceSent = (id: number, sent: Sent) => {
+    if (!sent || sent.sent) attach(id)
+    void refreshQueue(id)
+    void refreshSessions()
+  }
+
   const stop = () => {
     if (active === null) return
     const id = active
@@ -647,7 +696,7 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
   useEffect(() => (active === null ? undefined : announceSession(active)), [active])
   useEffect(() => (beside === null ? undefined : announceSession(beside)), [beside])
   // Its subagent deleted (elsewhere, or with a folder): the panel goes, with its history entry.
-  const panelGone = !!panel && panel.parent === active && !!sessions && panelSession === undefined
+  const panelGone = !!panel && panel.id !== VOICE && panel.parent === active && !!sessions && panelSession === undefined
   useEffect(() => {
     if (panelGone) closePanel()
   }, [panelGone, closePanel])
@@ -759,7 +808,7 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
         />
       )}
       {drawerOpen && <div className="chat-drawer-backdrop" aria-hidden onClick={() => closeDrawer()} />}
-      <div className={cx('chat-card', panelSession && 'chat-card--panel')}>
+      <div className={cx('chat-card', (panelSession || voiceOpen) && 'chat-card--panel')}>
         <div className="chat-column">
           {/* The session's title, when it's saved and whether it will go. On narrow frames always, as
               its title is the button that opens the sessions drawer. */}
@@ -870,6 +919,11 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
               // Embedded, it doesn't take the focus from the page around it, where the user may be
               // writing, nor scroll that page to itself.
               focusComposer={!embed || document.hasFocus()}
+              voice={{
+                open: voiceOpen,
+                unavailable: canRecognize() ? null : NO_VOICE,
+                onToggle: (text, files) => void toggleVoice(text, files),
+              }}
               onAnswer={answer}
               reconnecting={!!activeRun?.reconnecting || unreachable}
               context={activeSession?.context ?? null}
@@ -912,6 +966,16 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
             onClose={() => closePanel()}
             onOpenAsSession={() => closePanel(() => select(panelSession.id))}
             onFail={fail}
+          />
+        )}
+        {voiceOpen && choice && providers && (
+          <VoicePanel
+            key={activeSession.id}
+            session={activeSession.id}
+            model={choice}
+            providers={providers}
+            onSent={(sent) => voiceSent(activeSession.id, sent)}
+            onClose={() => closePanel()}
           />
         )}
       </div>

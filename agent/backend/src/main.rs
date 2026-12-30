@@ -27,6 +27,7 @@ mod tools;
 mod transcripts;
 mod uis;
 mod user;
+mod voice;
 
 use std::{env, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -119,6 +120,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .merge(settings::router())
         .merge(sounds::router())
         .merge(uis::router())
+        .merge(voice::router())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             user::remember_username,
@@ -180,6 +182,9 @@ async fn main() {
     sessions::mark_cut_off(&db)
         .await
         .expect("failed to mark the runs a restart cut off");
+    voice::mark_cut_off(&db)
+        .await
+        .expect("failed to mark the voice calls a restart cut off");
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await

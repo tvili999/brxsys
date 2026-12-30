@@ -1,0 +1,114 @@
+import type { VoiceEvent, VoicePurpose } from '../api'
+
+/** A call that runs: its text so far, and the last phrase it read (by its event). */
+type Running = { id: number; text: string; through: number }
+
+/** What the voice panel shows of a conversation since the last draft was sent, made from its events
+ * alone (see the backend's `voice.rs`). */
+export type VoiceState = {
+  /** The last event it has. */
+  last: number
+  heard: { id: number; key: string; text: string }[]
+  /** The draft, the event that set it (null when there's none), and the last phrase it has. */
+  draft: { id: number | null; text: string; through: number }
+  reply: { text: string; through: number }
+  calls: Partial<Record<VoicePurpose, Running>>
+  /** Why the last call for each purpose failed, until the next one starts. */
+  errors: Partial<Record<VoicePurpose, { message: string; through: number }>>
+}
+
+export const EMPTY: VoiceState = {
+  last: 0,
+  heard: [],
+  draft: { id: null, text: '', through: 0 },
+  reply: { text: '', through: 0 },
+  calls: {},
+  errors: {},
+}
+
+function without<T extends object>(from: T, key: keyof T): T {
+  const rest = { ...from }
+  delete rest[key]
+  return rest
+}
+
+export function addEvent(state: VoiceState, event: VoiceEvent): VoiceState {
+  if (event.id <= state.last) return state
+  const next = { ...state, last: event.id }
+  switch (event.kind) {
+    case 'heard':
+      return { ...next, heard: [...state.heard, { id: event.id, key: event.key, text: event.text }] }
+    case 'call_started':
+      return {
+        ...next,
+        calls: { ...state.calls, [event.purpose]: { id: event.id, text: '', through: event.through } },
+        errors: without(state.errors, event.purpose),
+      }
+    case 'call_finished': {
+      const { purpose, text } = event
+      const through = state.calls[purpose]?.through ?? 0
+      const calls = without(state.calls, purpose)
+      return purpose === 'draft'
+        ? { ...next, calls, draft: { id: event.id, text, through } }
+        : { ...next, calls, reply: { text, through } }
+    }
+    case 'call_cancelled':
+      return { ...next, calls: without(state.calls, event.purpose) }
+    case 'call_failed': {
+      const through = state.calls[event.purpose]?.through ?? 0
+      return {
+        ...next,
+        calls: without(state.calls, event.purpose),
+        errors: { ...state.errors, [event.purpose]: { message: event.error, through } },
+      }
+    }
+    case 'edited':
+      return { ...next, draft: { id: event.id, text: event.text, through: event.through } }
+    case 'sent':
+      return {
+        ...EMPTY,
+        last: event.id,
+        // What was said and isn't in the draft goes on to the next one.
+        heard: state.heard.filter(({ id }) => id > event.through),
+        draft: { id: null, text: '', through: event.through },
+        reply: { text: '', through: event.through },
+      }
+    default:
+      return next
+  }
+}
+
+/** More of a call's text, or all of it so far. */
+export function addText(state: VoiceState, call: number, text: string, whole: boolean): VoiceState {
+  const purpose = (['reply', 'draft'] as const).find((purpose) => state.calls[purpose]?.id === call)
+  const running = purpose && state.calls[purpose]
+  if (!running) return state
+  return {
+    ...state,
+    calls: { ...state.calls, [purpose]: { ...running, text: whole ? text : running.text + text } },
+  }
+}
+
+/** Whether something was said that wasn't answered, or isn't in the draft, and no call is on it. One
+ * that failed isn't tried again by itself. */
+export function isDue(state: VoiceState): boolean {
+  const last = state.heard.at(-1)?.id
+  if (last === undefined) return false
+  return (['reply', 'draft'] as const).some(
+    (purpose) =>
+      state[purpose].through < last && !state.calls[purpose] && !(state.errors[purpose] && state.errors[purpose].through >= last),
+  )
+}
+
+/** A reply's text, and the questions it lists (the lines that start with `- `). */
+export function splitReply(reply: string): { text: string; questions: string[] } {
+  const text: string[] = []
+  const questions: string[] = []
+  for (const line of reply.split('\n')) {
+    const question = /^\s*[-*•]\s+(.*)$/.exec(line)
+    if (question) questions.push(question[1])
+    // The start of a question that's still coming, rather than text.
+    else if (!/^\s*[-*•]?\s*$/.test(line)) text.push(line)
+  }
+  return { text: text.join('\n'), questions }
+}

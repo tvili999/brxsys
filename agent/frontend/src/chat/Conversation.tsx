@@ -1,5 +1,5 @@
 import { Banner, Button, EmptyState, IconButton, cx } from '@brxsys/ui-kit'
-import { ArrowDown, ChevronRight, Clock, Paperclip, Send, SlidersHorizontal, Sparkle, Square, Upload, X } from '@brxsys/ui-kit/icons'
+import { ArrowDown, ChevronRight, Clock, Mic, Paperclip, Send, SlidersHorizontal, Sparkle, Square, Upload, X } from '@brxsys/ui-kit/icons'
 import {
   useCallback,
   useContext,
@@ -90,6 +90,8 @@ export type ConversationProps = {
   draft?: DraftStore
   /** Whether the composer takes the focus as the conversation opens. */
   focusComposer?: boolean
+  /** The voice panel, which the composer's microphone opens and closes; none without it. */
+  voice?: VoiceToggle
   /** The connection to the backend is down (or the run's stream broke off), and it's being made
    * again: a notice above the composer says so. */
   reconnecting?: boolean
@@ -122,6 +124,14 @@ export type ConversationProps = {
 }
 
 export type Approval = { id: string; reason: string }
+
+/** The composer's microphone: whether its panel is open, why it can't be (the browser has no speech
+ * recognition), and what a click does, with what's in the composer. */
+export type VoiceToggle = {
+  open: boolean
+  unavailable: string | null
+  onToggle: (text: string, files: number) => void
+}
 
 /** Loads and saves what the user writes but hasn't sent. */
 export type DraftStore = { load: () => Promise<string>; save: (text: string) => Promise<void> }
@@ -211,6 +221,7 @@ export function Conversation({
   onRemoveQueued,
   draft,
   focusComposer = true,
+  voice,
   reconnecting = false,
   settings,
   context,
@@ -882,6 +893,7 @@ export function Conversation({
             onStop={onStop}
             draft={draft}
             autoFocus={focusComposer}
+            voice={voice}
             settingsOpen={settings ? settingsOpen : undefined}
             onToggleSettings={toggleSettings}
             context={context}
@@ -1144,6 +1156,7 @@ function Composer({
   onStop,
   draft,
   autoFocus,
+  voice,
   settingsOpen,
   onToggleSettings,
   context,
@@ -1164,6 +1177,7 @@ function Composer({
   draft?: DraftStore
   /** Whether it takes the focus as it opens. */
   autoFocus: boolean
+  voice?: VoiceToggle
   /** Whether the settings bar is open; no settings button when undefined. */
   settingsOpen?: boolean
   onToggleSettings: () => void
@@ -1235,6 +1249,16 @@ function Composer({
     element.style.height = 'auto'
     element.style.height = `${element.scrollHeight}px`
   }, [text])
+
+  // The voice panel closed with the focus in it: it comes back to the button that opens it.
+  const voiceButton = useRef<HTMLButtonElement>(null)
+  const voiceOpen = voice?.open ?? false
+  const voiceWasOpen = useRef(voiceOpen)
+  useEffect(() => {
+    const closed = voiceWasOpen.current && !voiceOpen
+    voiceWasOpen.current = voiceOpen
+    if (closed && document.activeElement === document.body) voiceButton.current?.focus()
+  }, [voiceOpen])
 
   const send = () => {
     const message = text.trim()
@@ -1382,6 +1406,25 @@ function Composer({
           onClick={(event) => {
             event.stopPropagation()
             onToggleSettings()
+          }}
+        />
+      )}
+      {voice && (
+        <IconButton
+          ref={voiceButton}
+          variant="ghost"
+          size="sm"
+          className={cx('chat-voice-button', voice.open && 'chat-voice-button--open')}
+          label={voice.unavailable ?? 'Talk'}
+          icon={<Mic />}
+          aria-pressed={voice.open}
+          // It still says why when it's tapped, as a touch screen shows no tooltip.
+          aria-disabled={voice.unavailable !== null}
+          onClick={(event) => {
+            event.stopPropagation()
+            // Kept first: opening it may make the session, which has a composer of its own.
+            saveDraft()
+            voice.onToggle(text, attachments.items.length)
           }}
         />
       )}
