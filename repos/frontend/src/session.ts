@@ -5,6 +5,11 @@ import type { System } from './open'
 /** This page's session: the signed-in user's token, from the frame embedding the page. */
 export const session = createSession()
 
+export function signedInUser(): number {
+  const state = session.getState()
+  return state.status === 'ready' ? state.grant.user.id : 0
+}
+
 /** Gives the provider's page its token, when it's shown to connect an account. */
 export const frameHost = session.frameHost()
 
