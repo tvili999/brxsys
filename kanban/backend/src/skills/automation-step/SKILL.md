@@ -29,6 +29,9 @@ go on or to finish and report.
 
 ## Reporting: once, at the end
 
+Wait for the subagents you started before you report: reporting stops those still running, and you
+can't start more after it.
+
 `brx_request` with `POST /api/steps/<step>/finish` and the body:
 
 ```json

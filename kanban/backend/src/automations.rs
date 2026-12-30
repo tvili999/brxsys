@@ -31,6 +31,9 @@
 //! - The task leaving the column some other way stops the run, keeping its sessions. A run that
 //!   ends stops its script steps' runs.
 //!
+//! A step's session usually still answers when it reports, and may finish its answer. Its subagents
+//! would go on working after that, so they're stopped before the run goes on to the next step.
+//!
 //! Joins: a link into a join is either one that can arrive before the join ever went on (its
 //! source is reachable from the start without passing the join), or one that comes round a loop
 //! through the join itself, such as a fixer's going back to the check. A loop's link makes the
@@ -1022,6 +1025,11 @@ impl Automations {
         let said = format!("“{}” {}", step.name, status);
         record_step(&mut change, run, step, &said, json!({ "what": status })).await?;
         change.commit(state).await?;
+        if let Some(session) = step.session_id
+            && let Err(err) = self.agent.stop_subagents(run.user_id, session).await
+        {
+            tracing::warn!(session, %err, "couldn't stop a step's subagents");
+        }
         let port = if success { "success" } else { "failure" };
         self.go_on(state, run, step.node_id, port).await?;
         self.settle(state, run.id).await?;
