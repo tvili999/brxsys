@@ -1,5 +1,4 @@
-import { Banner, Button, CopyField, Field, Stack } from '@brxsys/ui-kit'
-import { providerFailureText } from '../login/providerFailure'
+import { Button, CopyField, Field, Stack } from '@brxsys/ui-kit'
 import type { AccountConnectionViewModel } from './useAccountConnection'
 
 type Props = {
@@ -9,9 +8,7 @@ type Props = {
 }
 
 export function ConnectAccount({ connection, providerName, returnAddress }: Props) {
-  const { connecting, connectFailure, connect } = connection
-  const failure =
-    connectFailure && providerFailureText(connectFailure, { providerName, passwordInstead: false })
+  const { connecting, connect } = connection
   return (
     <Stack gap={4}>
       <Field
@@ -20,7 +17,6 @@ export function ConnectAccount({ connection, providerName, returnAddress }: Prop
       >
         <CopyField value={returnAddress} copyLabel="Copy the return address" />
       </Field>
-      {failure && <Banner title={failure.title}>{failure.nextStep}</Banner>}
       <div>
         <Button
           variant="primary"

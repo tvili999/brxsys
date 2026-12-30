@@ -1,4 +1,5 @@
-import { Bell, Box, Cable, KeyRound, PanelsTopLeft } from '@brxsys/ui-kit/icons'
+import { Bell, Box, Cable, CircleUser, KeyRound, PanelsTopLeft } from '@brxsys/ui-kit/icons'
+import { AccountSection } from './AccountSection'
 import { ApiTokensSection } from './ApiTokensSection'
 import { DevTunnelsSection } from './DevTunnelsSection'
 import { NotificationsSection } from './NotificationsSection'
@@ -7,6 +8,7 @@ import { PagesSection } from './PagesSection'
 
 /** Settings sections in menu order; each is a page at /settings/<id>. */
 export const SETTINGS_SECTIONS = [
+  { id: 'account', label: 'Account', Icon: CircleUser, Component: AccountSection },
   { id: 'pages', label: 'Pages', Icon: PanelsTopLeft, Component: PagesSection },
   { id: 'packages', label: 'Packages', Icon: Box, Component: PackagesSection },
   { id: 'dev-tunnels', label: 'Dev tunnels', Icon: Cable, Component: DevTunnelsSection },
