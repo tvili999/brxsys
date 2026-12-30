@@ -1,10 +1,19 @@
 import type { Field, FieldInput, Kind } from '../api'
-import { setupKeyProblem, type SetupKeyProblem } from '../totp/setupKey'
+import { setupKeyError } from '../totp/setupKey'
 
 type SavedField = Pick<Field, 'id' | 'value'> & {
   kind: Kind
   file?: { name: string; size: number }
 }
+
+export type RowImage =
+  | { status: 'none' }
+  | { status: 'reading'; reading: number }
+  | { status: 'read'; link: string }
+  | { status: 'failed'; problem: string }
+
+export const NO_IMAGE: RowImage = { status: 'none' }
+export const IMAGE_BEING_READ = 'Reading the image…'
 
 export type Row = {
   key: number
@@ -15,6 +24,7 @@ export type Row = {
   file: File | null
   shown: boolean
   wasLeft: boolean
+  image: RowImage
 }
 
 export const KINDS: { kind: Kind; label: string }[] = [
@@ -26,14 +36,6 @@ export const KINDS: { kind: Kind; label: string }[] = [
 
 export const NEEDS_NEW_VALUE = 'Changing the kind needs a new value'
 
-const SETUP_KEY_PROBLEMS: Record<SetupKeyProblem, string> = {
-  'not-a-key': 'This isn’t a valid setup key: it has only the letters A to Z and the digits 2 to 7',
-  'counter-based': 'Counter-based codes aren’t supported, only time-based ones',
-  'google-export': 'Exports of Google Authenticator aren’t supported: use the setup key the service gave',
-  steam: 'Steam’s codes aren’t supported',
-  'unsupported-code': 'This link asks for codes of a length, period or algorithm that isn’t supported',
-}
-
 let nextKey = 0
 
 export const newRow = (row: Partial<Row> = {}): Row => ({
@@ -44,6 +46,7 @@ export const newRow = (row: Partial<Row> = {}): Row => ({
   file: null,
   shown: false,
   wasLeft: false,
+  image: NO_IMAGE,
   ...row,
 })
 
@@ -51,7 +54,7 @@ export const savedRow = (name: string, saved: SavedField): Row =>
   newRow({ name, saved, kind: saved.kind, value: saved.value ?? '' })
 
 export function withKind(row: Row, kind: Kind): Row {
-  const next = { ...row, kind, wasLeft: false }
+  const next = { ...row, kind, wasLeft: false, image: NO_IMAGE }
   const savedText = row.saved?.value ?? ''
   if (kind === 'totp' && row.value === savedText) return { ...next, value: '' }
   if (kind === row.saved?.kind && row.value === '') return { ...next, value: savedText }
@@ -66,12 +69,11 @@ export const keepsValue = (row: Row) => row.saved !== undefined && !needsNewValu
 const isBlank = (row: Row) => row.value.trim() === ''
 
 export function rowProblem(row: Row): string | null {
+  if (row.image.status === 'reading') return IMAGE_BEING_READ
   const isEmpty = row.kind === 'file' ? row.file === null : isBlank(row)
   if (isEmpty && needsNewValue(row)) return NEEDS_NEW_VALUE
   if (row.kind !== 'totp') return null
-  if (isEmpty) return keepsValue(row) ? null : 'Enter a setup key or an otpauth:// link'
-  const problem = setupKeyProblem(row.value)
-  return problem && SETUP_KEY_PROBLEMS[problem]
+  return isEmpty && keepsValue(row) ? null : setupKeyError(row.value)
 }
 
 export async function fieldInput(row: Row, readFile: (file: File) => Promise<string>): Promise<FieldInput> {
