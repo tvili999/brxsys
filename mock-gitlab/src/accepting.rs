@@ -80,6 +80,8 @@ fn accept(gitlab: &mut Gitlab, at: usize, by: u64, choices: Choices) -> ApiResul
     }
     let merge_request = &mut gitlab.merge_requests[at];
     merge_request.state = "merged";
+    merge_request.rebase = None;
+    merge_request.merge_error = None;
     merge_request.updated_at = merged.at;
     merge_request.merged = Some(merged);
     Ok(())

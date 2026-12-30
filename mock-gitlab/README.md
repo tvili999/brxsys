@@ -120,8 +120,9 @@ exists, and the rest is a 404.
 | `GET …/repository/commits/:sha` | Also by the name of a branch or a tag. With `stats`. |
 | `GET …/repository/commits/:sha/diff` | In pages, with `unidiff`. A merge commit is compared with its first parent. |
 | `GET /projects/:id/merge_requests` | In pages. `state`, `search` (in the title and the description), `source_branch`, `sort`, and `order_by` with `created_at`, `updated_at` or `title`. |
-| `GET /projects/:id/merge_requests/:iid` | With `detailed_merge_status`, `has_conflicts`, `head_pipeline`, `user.can_merge`, `squash`, `force_remove_source_branch`, `merged_at` and `merge_user`. `include_diverged_commits_count` adds `diverged_commits_count`. |
+| `GET /projects/:id/merge_requests/:iid` | With `detailed_merge_status`, `has_conflicts`, `head_pipeline`, `user.can_merge`, `squash`, `force_remove_source_branch`, `merged_at` and `merge_user`. `include_diverged_commits_count` adds `diverged_commits_count`, and `include_rebase_in_progress` adds `rebase_in_progress`. `merge_error` says why a rebase failed. |
 | `PUT …/merge_requests/:iid/merge` | With `sha`, `squash` and `should_remove_source_branch`, see below |
+| `PUT …/merge_requests/:iid/rebase` | See below |
 | `GET …/merge_requests/:iid/commits` | In pages, the newest first |
 | `GET …/versions`, `GET …/versions/:version_id` | With `unidiff` |
 | `GET …/diffs` | In pages, with `unidiff` |
@@ -180,6 +181,20 @@ It's refused like this, and by the first that applies:
 
 So where the pipeline has to pass, a push first gives a 405 because the new one runs, and not a 409. A
 token that may only read gets a 403, `insufficient_scope`.
+
+### Rebasing
+
+`PUT …/merge_requests/:iid/rebase` answers at once with a 202 and `{"rebase_in_progress": true}`. A second
+later it's done, and only the merge request says how it went:
+
+- It has a new version whose commits start from the newest one of `main`, and a new pipeline if it had
+  one, which runs until it's told how it ends. Comments stay at their lines.
+- Or nothing changed, and `merge_error` has the reason: `Rebase failed: Rebase locally, resolve all
+  conflicts, then push the branch.` The next rebase or push takes it back.
+
+One that isn't behind stays as it is. Every developer can rebase, also who may not merge. The others get
+a `403 Forbidden - Cannot push to source branch`, and it's a 403 too when the branch was deleted. While
+one runs, and when the merge request isn't open, it's a 409.
 
 ### Commenting on a line
 

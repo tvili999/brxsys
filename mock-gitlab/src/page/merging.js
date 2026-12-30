@@ -42,6 +42,8 @@ export function merging(data, change) {
       h('span', {}, 'Merging: ', h('strong', {}, data.merge_status)),
       isOpen && conflictsButton(data, change),
       isOpen && statusSelect(data, change),
+      data.rebasing && h('span', { class: 'tag' }, 'being rebased'),
+      data.merge_error && h('span', { class: 'bad' }, data.merge_error),
     ),
     pipelineRow(data, change),
   ]

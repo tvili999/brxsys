@@ -188,6 +188,8 @@ async fn merge_request(
     let mut body = summary_json(&gitlab, merge_request);
     body["pipeline"] = json!(merge_request.pipeline_status());
     body["conflicts"] = gitlab.has_conflicts(merge_request).into();
+    body["rebasing"] = merge_request.rebase.is_some().into();
+    body["merge_error"] = json!(merge_request.merge_error);
     body["made_to_conflict"] = merge_request.made_to_conflict.into();
     body["made_merge_status"] = json!(merge_request.made_merge_status);
     body["merged_by"] = json!(

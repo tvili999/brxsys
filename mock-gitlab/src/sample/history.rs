@@ -143,6 +143,8 @@ impl History {
             author: opened.author,
             source_branch: branch,
             merged: None,
+            rebase: None,
+            merge_error: None,
             squash: None,
             remove_source_branch: None,
             made_to_conflict: false,

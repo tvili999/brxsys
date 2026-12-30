@@ -75,6 +75,11 @@ impl ApiError {
         Self::new(StatusCode::FORBIDDEN, json!({ "message": "403 Forbidden" }))
     }
 
+    pub fn forbidden_as(reason: &str) -> Self {
+        let message = format!("403 Forbidden - {reason}");
+        Self::new(StatusCode::FORBIDDEN, json!({ "message": message }))
+    }
+
     pub fn not_mergeable() -> Self {
         let message = json!({ "message": "405 Method Not Allowed" });
         Self::new(StatusCode::METHOD_NOT_ALLOWED, message)

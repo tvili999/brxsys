@@ -36,6 +36,7 @@ impl Signature {
     }
 }
 
+#[derive(Clone)]
 pub struct Commit {
     pub id: String,
     pub parents: Vec<String>,

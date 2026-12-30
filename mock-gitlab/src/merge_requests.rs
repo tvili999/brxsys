@@ -117,11 +117,15 @@ async fn merge_request(
 ) -> ApiResult<Json<Value>> {
     let user = caller.reader()?;
     let with_commits_behind = params.flag("include_diverged_commits_count")? == Some(true);
+    let with_rebase = params.flag("include_rebase_in_progress")? == Some(true);
     let gitlab = mock.gitlab();
     let merge_request = &gitlab.merge_requests[find(&gitlab, user, &project, &iid)?];
     let mut body = merge_request_json(&gitlab, merge_request, user, &mock.url.base);
     if with_commits_behind {
         body["diverged_commits_count"] = gitlab.commits_behind(merge_request).into();
+    }
+    if with_rebase {
+        body["rebase_in_progress"] = merge_request.rebase.is_some().into();
     }
     Ok(Json(body))
 }
@@ -179,7 +183,7 @@ pub fn merge_request_json(
         "merge_when_pipeline_succeeds": false,
         "merge_status": merge_status,
         "detailed_merge_status": status,
-        "merge_error": null,
+        "merge_error": merge_request.merge_error,
         "has_conflicts": has_conflicts,
         "sha": refs.head,
         "merge_commit_sha": merged.and_then(|merged| merged.merge_commit.as_ref()),

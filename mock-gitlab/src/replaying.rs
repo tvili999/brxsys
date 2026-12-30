@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
-use crate::{diff::File, repository::Repository};
+use crate::{
+    diff::File,
+    repository::{Commit, Repository},
+};
 
 struct Tree<'a> {
     repository: &'a Repository,
@@ -11,6 +14,21 @@ struct Tree<'a> {
 impl Repository {
     pub fn changes_onto(&self, commit: &str, changes: &[File]) -> Option<Vec<File>> {
         Tree::at(self, commit).replay(changes)
+    }
+
+    pub fn commits_onto(&self, commit: &str, commits: &[&Commit]) -> Option<Vec<Commit>> {
+        let mut tree = Tree::at(self, commit);
+        let mut replayed = Vec::new();
+        for commit in commits {
+            let changes = tree.replay(&commit.changes_to_first_parent)?;
+            if !changes.is_empty() {
+                replayed.push(Commit {
+                    changes_to_first_parent: changes,
+                    ..(*commit).clone()
+                });
+            }
+        }
+        Some(replayed)
     }
 
     fn text_at(&self, commit: &str, path: &str) -> Option<&str> {

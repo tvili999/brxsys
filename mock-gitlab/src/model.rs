@@ -10,6 +10,7 @@ use crate::{
     discussions::Discussion,
     merging::MergeSettings,
     pipelines::Pipeline,
+    rebasing::Rebase,
     repository::{DEFAULT_BRANCH, Person, Repository, Signature},
 };
 
@@ -82,6 +83,8 @@ pub struct MergeRequest {
     pub author: u64,
     pub source_branch: String,
     pub merged: Option<Merged>,
+    pub rebase: Option<Rebase>,
+    pub merge_error: Option<&'static str>,
     pub squash: Option<bool>,
     pub remove_source_branch: Option<bool>,
     pub made_to_conflict: bool,

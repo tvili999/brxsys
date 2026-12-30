@@ -23,6 +23,7 @@ mod pipelines;
 mod positions;
 mod projects;
 mod push;
+mod rebasing;
 mod refs;
 mod replaying;
 mod repository;

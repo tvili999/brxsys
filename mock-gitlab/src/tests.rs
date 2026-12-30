@@ -11,6 +11,7 @@ mod merge_status;
 mod page;
 mod positions;
 mod push;
+mod rebasing;
 mod routes;
 mod situations;
 mod traffic;
