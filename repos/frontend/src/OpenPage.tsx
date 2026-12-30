@@ -6,7 +6,7 @@ import { favoritesOf } from './favorites'
 import { Home } from './home'
 import { browserStorage } from './kept'
 import { lastNumbers } from './numbers'
-import { readHash, writeHash } from './pageHash'
+import { goTo, PROJECTS, readHash } from './pageHash'
 import { ProjectsPage } from './ProjectsPage'
 import { session, signedInUser, system } from './session'
 import { Viewer } from './Viewer'
@@ -15,7 +15,7 @@ const openHome = () => new Home(system, favoritesOf(session.fetch), () => lastNu
 
 /** The package's own page: the favorite projects, or the merge request in its address. */
 export function OpenPage() {
-  const [{ address, commit }, setPlace] = useState(() => readHash(window.location.hash))
+  const [place, setPlace] = useState(() => readHash(window.location.hash))
   const [home] = useState(openHome)
 
   useEffect(() => {
@@ -24,22 +24,21 @@ export function OpenPage() {
     return () => window.removeEventListener('hashchange', follow)
   }, [])
 
-  const open = (typed: string) => {
-    window.location.hash = writeHash({ address: typed, commit: null })
-  }
-  const showCommit = (picked: string | null) => {
-    const place = { address, commit: picked }
-    setPlace(place)
-    window.location.hash = writeHash(place)
-  }
+  const open = (address: string) => goTo({ kind: 'review', address, commit: null, project: null })
+  if (place.kind !== 'review') return <ProjectsPage home={home} onOpen={open} />
 
-  if (!address) return <ProjectsPage home={home} onOpen={open} />
+  const { address, commit } = place
+  const showCommit = (picked: string | null) => {
+    const next = { ...place, commit: picked }
+    setPlace(next)
+    goTo(next)
+  }
   return (
     <Container className="open-page">
       <PageHeader
         title="Repos"
         actions={
-          <Button size="sm" icon={<ArrowLeft />} onClick={() => open('')}>
+          <Button size="sm" icon={<ArrowLeft />} onClick={() => goTo(PROJECTS)}>
             Projects
           </Button>
         }

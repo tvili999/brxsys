@@ -1,7 +1,8 @@
 import { Pill } from '@brxsys/ui-kit'
-import { ArrowRight, ExternalLink, GitBranch } from '@brxsys/ui-kit/icons'
+import { ArrowRight, GitBranch } from '@brxsys/ui-kit/icons'
 import type { Files, Review, ReviewState } from './contract'
 import { countLines } from './files'
+import { HostLink } from './HostLink'
 import { LineCounts } from './LineCounts'
 import { MergeControls, MergeNotes } from './MergeControls'
 import { Switch } from './Switch'
@@ -51,10 +52,7 @@ export function Summary({ review, files, providerName, merging, small, titled, l
           {files && <span aria-hidden>·</span>}
         </span>
         {files && <FilesCount files={files} />}
-        <a className="summary-link" href={review.url} target="_blank" rel="noreferrer">
-          <ExternalLink aria-hidden />
-          <span>Open in {providerName}</span>
-        </a>
+        <HostLink href={review.url} name={providerName} />
         {layout && (
           <Switch
             label="How the changes are laid out"
