@@ -1,6 +1,7 @@
 import { createSession, type Grant } from '@brxsys/client'
 import { PROVIDER_LABEL } from './contract'
 import type { System } from './open'
+import { LOOKUP_LABEL, type TaskSource } from './tasks'
 
 /** This page's session: the signed-in user's token, from the frame embedding the page. */
 export const session = createSession()
@@ -32,14 +33,16 @@ async function tokenFor(pkg: string): Promise<string> {
   return token
 }
 
+async function packagesWith(label: string): Promise<string[] | null> {
+  if (!(await session.token())) return null
+  const response = await session.fetch(`/api/packages?label=${encodeURIComponent(label)}`)
+  if (!response.ok) throw new Error(`the packages can't be listed: ${response.status}`)
+  return ((await response.json()) as { name: string }[]).map(({ name }) => name)
+}
+
 /** The system, asked from the browser: the providers answer only the user's own calls. */
 export const system: System = {
-  async providers() {
-    if (!(await session.token())) return null
-    const response = await session.fetch(`/api/packages?label=${encodeURIComponent(PROVIDER_LABEL)}`)
-    if (!response.ok) throw new Error(`the packages can't be listed: ${response.status}`)
-    return ((await response.json()) as { name: string }[]).map(({ name }) => name)
-  },
+  providers: () => packagesWith(PROVIDER_LABEL),
   async ask(pkg, path, timeoutMs, change, given) {
     const late = AbortSignal.timeout(timeoutMs)
     const signal = given ? AbortSignal.any([late, given]) : late
@@ -56,3 +59,5 @@ export const system: System = {
     return ask()
   },
 }
+
+export const taskSource: TaskSource = { lookups: () => packagesWith(LOOKUP_LABEL), ask: system.ask }
