@@ -6,6 +6,7 @@ import { ApartCard } from './ApartCard'
 import { BottomBar } from './BottomBar'
 import { CommentsList, type Filter } from './CommentsList'
 import { CommitBar, CommitNotes } from './CommitBar'
+import { CommitCard } from './CommitCard'
 import { CommitChanges } from './CommitChanges'
 import type { Files, Review } from './contract'
 import { FileCards } from './FileCards'
@@ -135,6 +136,7 @@ export function ChangesView({ review, files, provider, address, commit, onCommit
         {commits.has && (
           <div ref={top} className="commit-top">
             <CommitBar view={{ ...commits, pick: pickCommit }} />
+            {shown.kind === 'commit' && <CommitCard key={shown.commit.id} commit={shown.commit} base={desk.base} />}
           </div>
         )}
         {commits.has && <CommitNotes view={commits} />}
