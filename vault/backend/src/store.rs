@@ -1,5 +1,5 @@
 //! The vault's storage: entries in `vault.db`, file fields' contents in `files.db`, everything but
-//! an entry's name and owner sealed with the key in `vault.key`.
+//! an entry's name, owner and folder sealed with the key in `vault.key`.
 //!
 //! A file is written before the entry that points to it and deleted after, so a crash in between
 //! leaves only files no entry points to; they're swept on start.
@@ -10,7 +10,7 @@ use std::{collections::HashSet, path::Path, str::FromStr, sync::Arc, time::Durat
 
 use serde::{Deserialize, Serialize};
 use sqlx::{
-    SqlitePool,
+    FromRow, SqlitePool,
     migrate::Migrator,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
@@ -18,7 +18,8 @@ use sqlx::{
 use crate::{
     crypto::Cipher,
     error::ApiError,
-    folders::Folders,
+    folders::{Folders, begin_writing, ensure_target_exists},
+    patch::Patch,
     temporary::{self, Temporary},
     user::User,
 };
@@ -43,13 +44,13 @@ impl Kind {
 }
 
 /// What's sealed in an entry's row.
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Serialize, Deserialize)]
 pub struct Body {
     pub description: String,
     pub fields: Vec<Field>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Field {
     /// Stays the same when the field is renamed, so a change can keep its value.
     pub id: String,
@@ -62,7 +63,7 @@ pub struct Field {
     pub file: Option<FileInfo>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileInfo {
     /// Its row in `files.db`; a new file gets a new one.
     pub id: String,
@@ -76,6 +77,8 @@ pub struct Entry {
     pub name: String,
     /// `None` for a shared entry.
     pub owner: Option<i64>,
+    pub folder_id: Option<i64>,
+    pub folder_path: Option<String>,
     pub body: Body,
     pub created_at: String,
     pub updated_at: String,
@@ -85,8 +88,42 @@ pub struct Entry {
 pub struct Draft {
     pub name: String,
     pub shared: bool,
+    pub folder_id: Patch<i64>,
     pub description: String,
     pub fields: Vec<DraftField>,
+}
+
+impl Entry {
+    fn has_content(&self, row: &NewRow, body: &Body) -> bool {
+        self.name == row.name && self.owner == row.owner && self.body == *body
+    }
+}
+
+struct NewRow<'a> {
+    id: &'a str,
+    name: &'a str,
+    owner: Option<i64>,
+    folder_id: Patch<i64>,
+    body: Vec<u8>,
+}
+
+impl NewRow<'_> {
+    fn name_is_taken(&self, err: sqlx::Error) -> ApiError {
+        match err.as_database_error() {
+            Some(db) if db.is_unique_violation() => {
+                let scope = if self.owner.is_none() {
+                    "shared"
+                } else {
+                    "personal"
+                };
+                ApiError::Conflict(format!(
+                    "there's already a {scope} entry named {}",
+                    self.name
+                ))
+            }
+            _ => err.into(),
+        }
+    }
 }
 
 pub struct DraftField {
@@ -104,13 +141,31 @@ pub struct NewFile {
     pub content: Vec<u8>,
 }
 
-type Row = (String, String, Option<i64>, Vec<u8>, String, String);
+#[derive(FromRow)]
+struct Row {
+    id: String,
+    name: String,
+    owner: Option<i64>,
+    folder_id: Option<i64>,
+    folder_path: Option<String>,
+    body: Vec<u8>,
+    created_at: String,
+    updated_at: String,
+}
 
 /// An entry's columns, as `Row` has them.
 macro_rules! select {
     ($rest:literal) => {
         concat!(
-            "SELECT id, name, owner, body, created_at, updated_at FROM entries",
+            "SELECT id, name, owner, folder_id, body, created_at, updated_at, (
+                 WITH RECURSIVE up(parent_id, path) AS (
+                     SELECT parent_id, name FROM folders WHERE id = entries.folder_id
+                     UNION ALL
+                     SELECT folders.parent_id, folders.name || '/' || up.path
+                     FROM folders JOIN up ON folders.id = up.parent_id
+                 )
+                 SELECT path FROM up WHERE parent_id IS NULL
+             ) AS folder_path FROM entries",
             $rest
         )
     };
@@ -249,38 +304,80 @@ impl Store {
             &entry_aad(&id),
             &serde_json::to_vec(&body).map_err(ApiError::internal)?,
         );
-        let owner = (!draft.shared).then_some(user.0);
-        let query = if old.is_some() {
+        let row = NewRow {
+            id: &id,
+            name: &draft.name,
+            owner: (!draft.shared).then_some(user.0),
+            folder_id: draft.folder_id,
+            body: sealed,
+        };
+        let saved = match &old {
+            Some(old) => {
+                let content_is_same = old.has_content(&row, &body);
+                self.update(row, content_is_same).await
+            }
+            None => self.insert(row).await,
+        };
+        if let Err(err) = saved {
+            let ids: Vec<String> = new_files.into_iter().map(|(id, _)| id).collect();
+            self.delete_files(&ids).await;
+            return Err(err);
+        }
+        self.delete_files(&dropped).await;
+        self.get(user, &id).await
+    }
+
+    async fn insert(&self, row: NewRow<'_>) -> Result<(), ApiError> {
+        let mut tx = begin_writing(&self.entries).await?;
+        let folder_id = match row.folder_id {
+            Patch::Set(Some(folder)) => {
+                ensure_target_exists(&mut tx, folder).await?;
+                Some(folder)
+            }
+            Patch::Set(None) | Patch::Missing => None,
+        };
+        sqlx::query(
+            "INSERT INTO entries (id, name, owner, folder_id, body) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(row.id)
+        .bind(row.name)
+        .bind(row.owner)
+        .bind(folder_id)
+        .bind(&row.body)
+        .execute(&mut *tx)
+        .await
+        .map_err(|err| row.name_is_taken(err))?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn update(&self, row: NewRow<'_>, content_is_same: bool) -> Result<(), ApiError> {
+        let mut tx = begin_writing(&self.entries).await?;
+        if let Patch::Set(folder) = row.folder_id {
+            if let Some(folder) = folder {
+                ensure_target_exists(&mut tx, folder).await?;
+            }
+            sqlx::query("UPDATE entries SET folder_id = ? WHERE id = ?")
+                .bind(folder)
+                .bind(row.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        if !content_is_same {
             sqlx::query(
                 "UPDATE entries SET name = ?, owner = ?, body = ?, updated_at = CURRENT_TIMESTAMP \
                  WHERE id = ?",
             )
-        } else {
-            sqlx::query("INSERT INTO entries (name, owner, body, id) VALUES (?, ?, ?, ?)")
-        };
-        let saved = query
-            .bind(&draft.name)
-            .bind(owner)
-            .bind(sealed)
-            .bind(&id)
-            .execute(&self.entries)
-            .await;
-        if let Err(err) = saved {
-            let ids: Vec<String> = new_files.into_iter().map(|(id, _)| id).collect();
-            self.delete_files(&ids).await;
-            return Err(match err.as_database_error() {
-                Some(db) if db.is_unique_violation() => {
-                    let scope = if draft.shared { "shared" } else { "personal" };
-                    ApiError::Conflict(format!(
-                        "there's already a {scope} entry named {}",
-                        draft.name
-                    ))
-                }
-                _ => err.into(),
-            });
+            .bind(row.name)
+            .bind(row.owner)
+            .bind(&row.body)
+            .bind(row.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|err| row.name_is_taken(err))?;
         }
-        self.delete_files(&dropped).await;
-        self.get(user, &id).await
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Deletes an entry `user` sees, and its files.
@@ -325,6 +422,7 @@ impl Store {
         let draft = Draft {
             name: name.to_owned(),
             shared: true,
+            folder_id: Patch::Missing,
             description: body.description,
             fields,
         };
@@ -352,23 +450,31 @@ impl Store {
             .map_err(ApiError::Internal)
     }
 
-    fn entry(
-        &self,
-        (id, name, owner, body, created_at, updated_at): Row,
-    ) -> Result<Entry, ApiError> {
+    fn entry(&self, row: Row) -> Result<Entry, ApiError> {
+        let id = row.id;
         let body = self
             .cipher
-            .open(&entry_aad(&id), &body)
+            .open(&entry_aad(&id), &row.body)
             .and_then(|plain| serde_json::from_slice(&plain).map_err(|err| err.to_string()))
             .map_err(|err| ApiError::Internal(format!("entry {id}: {err}")))?;
         Ok(Entry {
             id,
-            name,
-            owner,
+            name: row.name,
+            owner: row.owner,
+            folder_id: row.folder_id,
+            folder_path: row.folder_path,
             body,
-            created_at,
-            updated_at,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
         })
+    }
+
+    #[cfg(test)]
+    pub async fn pretend_all_were_updated_long_ago(&self) {
+        sqlx::query("UPDATE entries SET updated_at = '2026-01-01 00:00:00'")
+            .execute(&self.entries)
+            .await
+            .unwrap();
     }
 
     /// How many rows there are: entries and files.
@@ -554,6 +660,7 @@ mod tests {
         Draft {
             name: name.into(),
             shared,
+            folder_id: Patch::Missing,
             description: "A login".into(),
             fields,
         }
@@ -638,6 +745,43 @@ mod tests {
 
         store.delete(me, &entry.id).await.unwrap();
         assert_eq!(files(&store).await, 0);
+    }
+
+    #[tokio::test]
+    async fn entries_from_before_folders_stay_as_they_were() {
+        const BEFORE_FOLDERS: i64 = 20261111000000;
+        let dir = tempfile::tempdir().unwrap();
+        let options = SqliteConnectOptions::new()
+            .filename(dir.path().join("vault.db"))
+            .create_if_missing(true);
+        let old = SqlitePool::connect_with(options).await.unwrap();
+        ENTRIES.run_to(BEFORE_FOLDERS, &old).await.unwrap();
+        let cipher = Cipher::load(&dir.path().join("vault.key"), true).unwrap();
+        let sealed = cipher.seal(
+            &entry_aad("a"),
+            br#"{"description":"Old","fields":[{"id":"f","name":"token","kind":"secret","value":"x"}]}"#,
+        );
+        sqlx::query(
+            "INSERT INTO entries (id, name, owner, body, updated_at) \
+             VALUES ('a', 'github', 1, ?, '2026-01-02 00:00:00')",
+        )
+        .bind(&sealed)
+        .execute(&old)
+        .await
+        .unwrap();
+        old.close().await;
+
+        let store = Store::open(dir.path()).await.unwrap();
+        let entry = store.get(User(1), "a").await.unwrap();
+        assert_eq!((entry.owner, entry.folder_id), (Some(1), None));
+        assert_eq!(entry.updated_at, "2026-01-02 00:00:00");
+        assert_eq!(by_name(&entry, "token").value.as_deref(), Some("x"));
+        let body: Vec<u8> = sqlx::query_scalar("SELECT body FROM entries WHERE id = 'a'")
+            .fetch_one(&store.entries)
+            .await
+            .unwrap();
+        assert_eq!(body, sealed);
+        assert!(store.folders.list().await.unwrap().is_empty());
     }
 
     #[tokio::test]

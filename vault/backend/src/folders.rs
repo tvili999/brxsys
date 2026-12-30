@@ -78,6 +78,28 @@ impl Folders {
         tx.commit().await?;
         Ok(folder)
     }
+
+    pub async fn delete_moving_contents_up(&self, id: i64) -> Result<(), ApiError> {
+        let mut tx = begin_writing(&self.db).await?;
+        let folder = existing(&mut tx, id).await?;
+        ensure_subfolders_fit_in_parent(&mut tx, &folder).await?;
+        for statement in [
+            "UPDATE folders SET parent_id = ? WHERE parent_id = ?",
+            "UPDATE entries SET folder_id = ? WHERE folder_id = ?",
+        ] {
+            sqlx::query(statement)
+                .bind(folder.parent_id)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query("DELETE FROM folders WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
 }
 
 pub async fn begin_writing(db: &SqlitePool) -> Result<Transaction<'static, Sqlite>, sqlx::Error> {
@@ -155,6 +177,26 @@ async fn ensure_name_is_free(
         Some(taken) => Err(ApiError::Conflict(format!(
             "there's already a folder named “{}” there",
             taken.name
+        ))),
+        None => Ok(()),
+    }
+}
+
+async fn ensure_subfolders_fit_in_parent(
+    conn: &mut SqliteConnection,
+    folder: &Folder,
+) -> Result<(), ApiError> {
+    let siblings = inside(conn, folder.parent_id).await?;
+    let subfolders = inside(conn, Some(folder.id)).await?;
+    let clashing = subfolders.iter().find(|subfolder| {
+        siblings
+            .iter()
+            .any(|sibling| sibling.id != folder.id && look_the_same(&sibling.name, &subfolder.name))
+    });
+    match clashing {
+        Some(clashing) => Err(ApiError::Conflict(format!(
+            "its folder “{}” would move up next to another one of that name: rename one of them first",
+            clashing.name
         ))),
         None => Ok(()),
     }

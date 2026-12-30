@@ -11,7 +11,7 @@ use crate::{AppState, entries::store, error::ApiError, folders::Folder, patch::P
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/folders", get(list).post(create))
-        .route("/folders/{id}", patch(change))
+        .route("/folders/{id}", patch(change).delete(delete))
 }
 
 #[derive(Deserialize)]
@@ -62,6 +62,16 @@ async fn change(
     Ok(Json(folder))
 }
 
+async fn delete(
+    State(state): State<AppState>,
+    user: User,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    store(&state)?.folders.delete_moving_contents_up(id).await?;
+    tracing::info!(user = user.0, folder = id, "deleted a folder");
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -69,7 +79,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{store::Store, test_api::TestApi};
+    use crate::{entries, store::Store, test_api::TestApi, v1};
 
     type Caller = &'static [(&'static str, &'static str)];
 
@@ -84,6 +94,7 @@ mod tests {
 
     struct Api {
         api: TestApi,
+        store: Arc<Store>,
         _dir: tempfile::TempDir,
     }
 
@@ -92,7 +103,11 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let store = Arc::new(Store::open(dir.path()).await.unwrap());
             Self {
-                api: TestApi::new(router(), store),
+                api: TestApi::new(
+                    router().merge(entries::router()).merge(v1::router()),
+                    store.clone(),
+                ),
+                store,
                 _dir: dir,
             }
         }
@@ -111,6 +126,53 @@ mod tests {
         async fn change(&self, id: i64, body: Value) -> (u16, Value) {
             self.call("PATCH", &format!("/api/folders/{id}"), body)
                 .await
+        }
+
+        async fn delete(&self, id: i64) -> (u16, Value) {
+            self.call("DELETE", &format!("/api/folders/{id}"), Value::Null)
+                .await
+        }
+
+        async fn save(
+            &self,
+            caller: Caller,
+            id: Option<&str>,
+            name: &str,
+            extra: Value,
+        ) -> (u16, Value) {
+            let mut body = json!({
+                "name": name,
+                "shared": true,
+                "description": "A login",
+                "fields": [{ "name": "user", "kind": "text", "value": "bot" }],
+            });
+            let extra = extra.as_object().unwrap().clone();
+            body.as_object_mut().unwrap().extend(extra);
+            match id {
+                Some(id) => {
+                    let known = self.entry(caller, name).await;
+                    body["fields"][0]["id"] = known["fields"][0]["id"].clone();
+                    let path = format!("/api/entries/{id}");
+                    self.api.call(caller, "PUT", &path, body).await
+                }
+                None => self.api.call(caller, "POST", "/api/entries", body).await,
+            }
+        }
+
+        async fn new_entry(&self, caller: Caller, name: &str, extra: Value) -> String {
+            let (status, entry) = self.save(caller, None, name, extra).await;
+            assert_eq!(status, 201, "{entry}");
+            entry["id"].as_str().unwrap().to_owned()
+        }
+
+        async fn entry(&self, caller: Caller, name: &str) -> Value {
+            let (_, list) = self
+                .api
+                .call(caller, "GET", "/api/entries", Value::Null)
+                .await;
+            let entries = list.as_array().unwrap();
+            let found = entries.iter().find(|entry| entry["name"] == name);
+            found.cloned().unwrap_or_default()
         }
 
         async fn tree(&self) -> Value {
@@ -154,6 +216,7 @@ mod tests {
                 ("GET", "/api/folders", Value::Null),
                 ("POST", "/api/folders", json!({ "name": "x" })),
                 ("PATCH", one.as_str(), json!({ "name": "x" })),
+                ("DELETE", one.as_str(), Value::Null),
             ] {
                 let (status, _) = api.api.call(caller, method, path, body).await;
                 assert_eq!(status, refused, "{method} {path}");
@@ -233,6 +296,169 @@ mod tests {
             let mut statuses = [one.0, other.0];
             statuses.sort();
             assert_eq!(statuses, [200, 400]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_is_gone_is_said_to_be() {
+        let api = Api::new().await;
+        let id = api.folder("Work", None).await;
+        assert_eq!(api.delete(id).await.0, 204);
+        assert_eq!(api.delete(id).await.0, 404);
+        assert_eq!(api.change(id, json!({ "name": "x" })).await.0, 404);
+        let into = json!({ "name": "x", "parent_id": id });
+        assert_eq!(api.call("POST", "/api/folders", into).await.0, 400);
+        assert_ne!(api.folder("Work", None).await, id);
+    }
+
+    #[tokio::test]
+    async fn deleting_moves_subfolders_up_unless_a_name_clashes() {
+        let api = Api::new().await;
+        let work = api.folder("Work", None).await;
+        let old = api.folder("Old", Some(work)).await;
+        let same_as_its_parent = api.folder("old", Some(old)).await;
+        let staging = api.folder("STAGING", Some(old)).await;
+        let clashing = api.folder("Staging", Some(work)).await;
+
+        let before = api.tree().await;
+        let (status, error) = api.delete(old).await;
+        assert_eq!(status, 409);
+        assert!(error["error"].as_str().unwrap().contains("STAGING"));
+        assert_eq!(api.tree().await, before);
+
+        assert_eq!(api.delete(clashing).await.0, 204);
+        assert_eq!(api.delete(old).await.0, 204);
+        assert_eq!(
+            api.tree().await,
+            json!([
+                { "id": work, "parent_id": null, "name": "Work" },
+                { "id": same_as_its_parent, "parent_id": work, "name": "old" },
+                { "id": staging, "parent_id": work, "name": "STAGING" },
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_save_without_the_folder_keeps_it() {
+        let api = Api::new().await;
+        let work = api.folder("Work", None).await;
+        let id = api
+            .new_entry(USER, "github", json!({ "folder_id": work }))
+            .await;
+        for (extra, folder) in [
+            (json!({ "description": "Changed" }), json!(work)),
+            (json!({ "folder_id": null }), Value::Null),
+            (json!({}), Value::Null),
+            (json!({ "folder_id": work }), json!(work)),
+        ] {
+            let (status, saved) = api.save(USER, Some(&id), "github", extra).await;
+            assert_eq!(status, 200, "{saved}");
+            assert_eq!(saved["folder_id"], folder);
+            assert_eq!(api.entry(OTHER, "github").await["folder_id"], folder);
+        }
+        let gone = json!({ "folder_id": work + 1, "description": "Lost" });
+        assert_eq!(
+            api.save(USER, Some(&id), "github", gone.clone()).await.0,
+            400
+        );
+        assert_eq!(api.save(USER, None, "gitlab", gone).await.0, 400);
+        let kept = api.entry(USER, "github").await;
+        assert_eq!(kept["folder_id"], work);
+        assert_eq!(kept["description"], "A login");
+        assert_eq!(api.store.rows().await.0, 1);
+    }
+
+    #[tokio::test]
+    async fn only_a_change_of_the_secret_itself_updates_its_time() {
+        const LONG_AGO: &str = "2026-01-01 00:00:00";
+        let api = Api::new().await;
+        let work = api.folder("Work", None).await;
+        let id = api.new_entry(USER, "github", json!({})).await;
+        api.store.pretend_all_were_updated_long_ago().await;
+
+        let moved = json!({ "folder_id": work });
+        let (_, saved) = api.save(USER, Some(&id), "github", moved).await;
+        assert_eq!(
+            (&saved["folder_id"], &saved["updated_at"]),
+            (&json!(work), &json!(LONG_AGO))
+        );
+        api.change(work, json!({ "name": "Home" })).await;
+        api.delete(work).await;
+        let entry = api.entry(USER, "github").await;
+        assert_eq!(entry["folder_id"], Value::Null);
+        assert_eq!(entry["updated_at"], LONG_AGO);
+
+        let changed = json!({ "description": "Changed" });
+        let (_, saved) = api.save(USER, Some(&id), "github", changed).await;
+        assert_ne!(saved["updated_at"], LONG_AGO);
+    }
+
+    #[tokio::test]
+    async fn deleting_moves_every_secret_up_and_tells_nobody_of_a_personal_one() {
+        let api = Api::new().await;
+        let work = api.folder("Work", None).await;
+        let staging = api.folder("Staging", Some(work)).await;
+        let inside = json!({ "folder_id": staging });
+        api.new_entry(USER, "github", inside.clone()).await;
+        let personal = json!({ "folder_id": staging, "shared": false });
+        api.new_entry(OTHER, "diary", personal).await;
+
+        assert_eq!(api.entry(USER, "diary").await, Value::Null);
+        assert_eq!(api.delete(staging).await, (204, json!("")));
+        assert_eq!(api.entry(USER, "github").await["folder_id"], work);
+        assert_eq!(api.entry(OTHER, "diary").await["folder_id"], work);
+        assert_eq!(api.delete(work).await, (204, json!("")));
+        assert_eq!(api.entry(USER, "github").await["folder_id"], Value::Null);
+        assert_eq!(api.entry(OTHER, "diary").await["folder_id"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_secret_in_a_folder_is_read_by_name_as_before() {
+        let api = Api::new().await;
+        let work = api.folder("Work", None).await;
+        let staging = api.folder("Staging", Some(work)).await;
+        api.new_entry(USER, "github", json!({ "folder_id": staging }))
+            .await;
+        api.new_entry(USER, "loose", json!({})).await;
+        let hidden = json!({ "folder_id": staging, "shared": false });
+        api.new_entry(OTHER, "diary", hidden).await;
+
+        for caller in [USER, PACKAGE, VM_FOR_USER] {
+            let read = |path: &'static str| api.api.call(caller, "GET", path, Value::Null);
+            assert_eq!(
+                read("/api/v1/entries").await.1,
+                json!([
+                    {
+                        "name": "github",
+                        "shared": true,
+                        "folder": "Work/Staging",
+                        "description": "A login",
+                        "fields": [{ "name": "user", "kind": "text" }],
+                    },
+                    {
+                        "name": "loose",
+                        "shared": true,
+                        "folder": null,
+                        "description": "A login",
+                        "fields": [{ "name": "user", "kind": "text" }],
+                    },
+                ])
+            );
+            assert_eq!(
+                read("/api/v1/entries/github").await.1,
+                json!({
+                    "name": "github",
+                    "shared": true,
+                    "folder": "Work/Staging",
+                    "description": "A login",
+                    "fields": { "user": "bot" },
+                })
+            );
+            assert_eq!(
+                read("/api/v1/entries/github/user").await,
+                (200, json!("bot"))
+            );
+            assert_eq!(read("/api/v1/entries/diary").await.0, 404);
         }
     }
 }
