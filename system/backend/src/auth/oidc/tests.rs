@@ -1,6 +1,7 @@
 #[allow(dead_code)]
 #[path = "../../../examples/mock-idp/main.rs"]
 mod mock_idp;
+mod refusals;
 mod start;
 
 use std::{sync::Arc, time::Duration};
@@ -32,6 +33,12 @@ impl Answer {
     fn failure(&self) -> &str {
         self.body["failure"].as_str().unwrap_or("none")
     }
+}
+
+struct Return {
+    cookie: String,
+    code: String,
+    state: String,
 }
 
 struct World {
@@ -96,10 +103,54 @@ impl World {
         self.send(request.body(Body::empty()).unwrap()).await
     }
 
-    async fn switch_on(&self, failure: &str) {
+    async fn choose(&self, person: &str, started: &Answer) -> Return {
+        assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+        let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+        let answer = client
+            .build()
+            .unwrap()
+            .post(started.body["url"].as_str().unwrap())
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(format!("person={person}"))
+            .send()
+            .await
+            .unwrap();
+        let address = answer.headers()[header::LOCATION].to_str().unwrap();
+        let cookie = started.cookie.as_ref().unwrap();
+        Return {
+            cookie: cookie.split_once(';').unwrap().0.to_owned(),
+            code: parameter(address, "code").unwrap(),
+            state: parameter(address, "state").unwrap(),
+        }
+    }
+
+    async fn finish(&self, returned: &Return) -> Answer {
+        let body = json!({ "code": returned.code, "state": returned.state });
+        let request = Request::post("/oidc/finish")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::COOKIE, format!("other=1; {}", returned.cookie));
+        self.send(request.body(body.to_string().into()).unwrap())
+            .await
+    }
+
+    async fn log_in(&self, person: &str) -> Answer {
+        let returned = self.choose(person, &self.start().await).await;
+        self.finish(&returned).await
+    }
+
+    async fn switch(&self, method: reqwest::Method, failure: &str) {
         let address = format!("{}/mock/failures/{failure}", self.mock);
-        let answer = reqwest::Client::new().put(address).send().await.unwrap();
+        let request = reqwest::Client::new().request(method, address);
+        let answer = request.send().await.unwrap();
         assert_eq!(answer.status(), StatusCode::NO_CONTENT);
+    }
+
+    async fn switch_on(&self, failure: &str) {
+        self.switch(reqwest::Method::PUT, failure).await;
+    }
+
+    async fn switch_off(&self, failure: &str) {
+        self.switch(reqwest::Method::DELETE, failure).await;
     }
 }
 

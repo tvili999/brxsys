@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use axum::http::{HeaderMap, header::COOKIE};
 use serde::{Deserialize, Serialize};
 
 use super::super::Jwt;
@@ -24,6 +25,17 @@ impl PendingLogin {
     pub fn cookie(&self, jwt: &Jwt) -> Result<String, jsonwebtoken::errors::Error> {
         let sealed = jwt.seal(AUDIENCE, self, TIME_TO_LOG_IN)?;
         Ok(self.set_cookie(&sealed, TIME_TO_LOG_IN))
+    }
+
+    pub fn of_browser(headers: &HeaderMap, jwt: &Jwt) -> Option<Self> {
+        headers
+            .get_all(COOKIE)
+            .iter()
+            .filter_map(|cookies| cookies.to_str().ok())
+            .flat_map(|cookies| cookies.split(';'))
+            .filter_map(|cookie| cookie.trim().split_once('='))
+            .filter(|(name, _)| *name == COOKIE_NAME)
+            .find_map(|(_, sealed)| jwt.open(AUDIENCE, sealed))
     }
 
     fn set_cookie(&self, value: &str, lifetime: Duration) -> String {

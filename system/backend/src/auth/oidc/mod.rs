@@ -1,4 +1,5 @@
 mod failure;
+mod id_token;
 mod pending;
 mod provider;
 mod service;
@@ -10,14 +11,15 @@ use axum::{
     Json, Router,
     extract::State,
     http::{
-        HeaderMap,
+        HeaderMap, StatusCode,
         header::{ORIGIN, SET_COOKIE},
     },
     response::{AppendHeaders, IntoResponse},
     routing::{get, post},
 };
+use pending::PendingLogin;
 use reqwest::Url;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use failure::ProviderFailure;
 pub use provider::{Provider, TIME_LIMIT};
@@ -30,6 +32,7 @@ pub fn router() -> Router<Oidc> {
     Router::new()
         .route("/options", get(options))
         .route("/oidc/login", post(start_login))
+        .route("/oidc/finish", post(finish))
 }
 
 #[derive(Serialize)]
@@ -80,4 +83,24 @@ fn return_address(headers: &HeaderMap) -> Result<String, ApiError> {
         .filter(|origin| matches!(origin.scheme(), "http" | "https"))
         .map(|origin| format!("{}/login/callback", origin.origin().ascii_serialization()))
         .ok_or_else(|| ApiError::BadRequest("the request needs the Origin of its page".into()))
+}
+
+#[derive(Deserialize)]
+struct Returned {
+    code: String,
+    state: String,
+}
+
+async fn finish(
+    State(oidc): State<Oidc>,
+    headers: HeaderMap,
+    Json(returned): Json<Returned>,
+) -> Result<StatusCode, ApiError> {
+    let provider = oidc.provider()?;
+    let pending = PendingLogin::of_browser(&headers, oidc.jwt())
+        .filter(|pending| pending.state == returned.state)
+        .filter(|pending| pending.issuer == provider.settings.issuer)
+        .ok_or(ProviderFailure::Expired)?;
+    let identity = provider.finish(&pending, &returned.code).await?;
+    Err(oidc.log_in(&identity).into())
 }
