@@ -108,6 +108,43 @@
   }
 }
 
+.login-provider {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.login-provider .bx-button {
+  height: auto;
+  min-height: var(--bx-button-height);
+  margin-top: 0;
+  padding-block: 10px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.login-divider::before,
+.login-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--bx-line);
+}
+
+.login-spinner {
+  width: 24px;
+  height: 24px;
+  color: var(--bx-accent);
+}
+
 /* The signed-in frame: the top bar, then the page. */
 .shell {
   display: flex;
