@@ -148,7 +148,10 @@ async fn main() {
     let admin_username = required_env("ADMIN_USERNAME");
     let admin_password = required_env("ADMIN_PASSWORD");
     let provider = auth::oidc::Settings::read(|name| env::var(name).ok())
-        .unwrap_or_else(|problem| panic!("{problem}"));
+        .unwrap_or_else(|problem| panic!("{problem}"))
+        .map(|settings| auth::oidc::Provider::new(settings, auth::oidc::TIME_LIMIT))
+        .transpose()
+        .expect("failed to set up the client of the identity provider");
 
     let db = db::connect(&database_path)
         .await
@@ -165,7 +168,7 @@ async fn main() {
             .await
             .expect("failed to load JWT secret"),
     );
-    let oidc = auth::oidc::Oidc::new(provider);
+    let oidc = auth::oidc::Oidc::new(Arc::clone(&jwt), provider);
     let files = files::Files::new(db.clone(), Arc::clone(&jwt), &data_dir)
         .await
         .expect("failed to set up the file store");

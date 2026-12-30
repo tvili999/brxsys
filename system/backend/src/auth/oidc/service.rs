@@ -1,21 +1,32 @@
 use std::sync::Arc;
 
-use super::settings::Settings;
+use super::{super::Jwt, provider::Provider};
+use crate::error::ApiError;
 
 #[derive(Clone)]
 pub struct Oidc {
-    provider: Option<Arc<Settings>>,
+    jwt: Arc<Jwt>,
+    provider: Option<Arc<Provider>>,
 }
 
 impl Oidc {
-    pub fn new(provider: Option<Settings>) -> Self {
+    pub fn new(jwt: Arc<Jwt>, provider: Option<Provider>) -> Self {
         Self {
+            jwt,
             provider: provider.map(Arc::new),
         }
     }
 
+    pub fn jwt(&self) -> &Jwt {
+        &self.jwt
+    }
+
+    pub fn provider(&self) -> Result<&Provider, ApiError> {
+        self.provider.as_deref().ok_or(ApiError::NotFound)
+    }
+
     pub fn provider_name(&self) -> Option<&str> {
         let provider = self.provider.as_ref()?;
-        Some(&provider.name)
+        Some(&provider.settings.name)
     }
 }
