@@ -1,27 +1,19 @@
 import { Button, Card, Container, Input, PageHeader } from '@brxsys/ui-kit'
 import { Link } from '@brxsys/ui-kit/icons'
 import { useEffect, useState, type FormEvent } from 'react'
+import { readHash, writeHash } from './pageHash'
 import { Viewer } from './Viewer'
-
-/** The page's own address has the merge request's after its `#`. */
-function addressInHash(): string {
-  const hash = window.location.hash.slice(1)
-  try {
-    return decodeURIComponent(hash)
-  } catch {
-    return hash
-  }
-}
 
 /** The package's own page, where a merge request is opened by its address. */
 export function OpenPage() {
-  const [address, setAddress] = useState(addressInHash)
+  const [{ address, commit }, setPlace] = useState(() => readHash(window.location.hash))
   const [typed, setTyped] = useState(address)
 
   useEffect(() => {
     const follow = () => {
-      setAddress(addressInHash())
-      setTyped(addressInHash())
+      const place = readHash(window.location.hash)
+      setPlace(place)
+      setTyped(place.address)
     }
     window.addEventListener('hashchange', follow)
     return () => window.removeEventListener('hashchange', follow)
@@ -29,7 +21,12 @@ export function OpenPage() {
 
   const open = (event: FormEvent) => {
     event.preventDefault()
-    window.location.hash = encodeURIComponent(typed.trim())
+    window.location.hash = writeHash({ address: typed.trim(), commit: null })
+  }
+  const showCommit = (picked: string | null) => {
+    const place = { address, commit: picked }
+    setPlace(place)
+    window.location.hash = writeHash(place)
   }
 
   return (
@@ -54,7 +51,7 @@ export function OpenPage() {
       </form>
       {address && (
         <Card className="open-card">
-          <Viewer key={address} address={address} />
+          <Viewer key={address} address={address} commit={commit} onCommit={showCommit} />
         </Card>
       )}
     </Container>

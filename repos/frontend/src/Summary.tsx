@@ -15,7 +15,7 @@ const STATES = {
 
 type SummaryProps = {
   review: Review
-  files: Files
+  files: Files | null
   providerName: string
   titled: boolean
   /** Null when there's nothing to choose. */
@@ -26,7 +26,6 @@ type SummaryProps = {
 /** What the merge request is, in a line. */
 export function Summary({ review, files, providerName, titled, layout, onLayout }: SummaryProps) {
   const { label, tone } = STATES[review.state]
-  const count = files.files.length
   return (
     <header className="summary">
       {titled && (
@@ -45,13 +44,9 @@ export function Summary({ review, files, providerName, titled, layout, onLayout 
           <Branch name={review.source_branch} label="From" />
           <ArrowRight aria-hidden />
           <Branch name={review.target_branch} label="to" />
-          <span aria-hidden>·</span>
+          {files && <span aria-hidden>·</span>}
         </span>
-        <span className="summary-count">
-          {count}
-          {files.incomplete && '+'} {count === 1 && !files.incomplete ? 'file' : 'files'}
-        </span>
-        <LineCounts {...countLines(files.files)} />
+        {files && <FilesCount files={files} />}
         <a className="summary-link" href={review.url} target="_blank" rel="noreferrer">
           <ExternalLink aria-hidden />
           <span>Open in {providerName}</span>
@@ -69,6 +64,18 @@ export function Summary({ review, files, providerName, titled, layout, onLayout 
         )}
       </div>
     </header>
+  )
+}
+
+function FilesCount({ files: { files, incomplete } }: { files: Files }) {
+  return (
+    <>
+      <span className="summary-count">
+        {files.length}
+        {incomplete && '+'} {files.length === 1 && !incomplete ? 'file' : 'files'}
+      </span>
+      <LineCounts {...countLines(files)} />
+    </>
   )
 }
 

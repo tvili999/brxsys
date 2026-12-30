@@ -25,6 +25,10 @@ pub const COMMENTS_PATH: &str = "/review/v1/discussions/{discussion}/comments";
 /// The user's own: `PUT` a [`Text`] to change it, which answers the [`Comment`], and `DELETE`.
 pub const COMMENT_PATH: &str = "/review/v1/discussions/{discussion}/comments/{comment}";
 
+pub const COMMITS_PATH: &str = "/review/v1/commits";
+pub const COMMIT_PATH: &str = "/review/v1/commits/{commit}";
+pub const COMMIT_FILES_PATH: &str = "/review/v1/commits/{commit}/files";
+
 /// The system sets it to the signed-in user's id.
 pub const USER_HEADER: &str = "x-brxsys-user";
 /// The system sets it on a call that a package makes for a user. Such a call must be refused.
@@ -45,6 +49,8 @@ pub struct Provider {
     /// Whether it has the discussions too. Without them the viewer only shows the changes.
     #[serde(default)]
     pub discussions: bool,
+    #[serde(default)]
+    pub commits: bool,
 }
 
 /// A merge request, or whatever the provider's service calls it.
@@ -124,6 +130,24 @@ pub enum Change {
 pub enum NoDiff {
     Binary,
     TooLarge,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Commits {
+    pub version: String,
+    pub commits: Vec<Commit>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Commit {
+    pub id: String,
+    pub author: String,
+    pub created_at: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u32>,
 }
 
 /// Everything that was said about a review, oldest first.
@@ -266,15 +290,23 @@ mod tests {
             .skip(1)
             .map(|rest| rest.split("```").next().unwrap())
             .collect();
-        let [_label, provider, review, files, discussions, new, error] = examples[..] else {
+        let [_label, provider, review, files, commits, discussions, new, error] = examples[..] else {
             panic!("{} examples", examples.len())
         };
         same::<Provider>(provider);
         same::<Review>(review);
         same::<Files>(files);
+        same::<Commits>(commits);
         same::<Discussions>(discussions);
         same::<NewDiscussion>(new);
         same::<Error>(error);
+    }
+
+    #[test]
+    fn a_provider_that_says_nothing_of_commits_has_none() {
+        let provider = json!({ "name": "Git", "addresses": [] });
+        let provider: Provider = serde_json::from_value(provider).unwrap();
+        assert!(!provider.commits);
     }
 
     #[test]

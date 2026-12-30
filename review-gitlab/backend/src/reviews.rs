@@ -7,7 +7,7 @@ use brxsys_review_provider_api::{
     State as ReviewState,
 };
 use reqwest::Url;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{
     AppState, address,
@@ -30,6 +30,7 @@ async fn provider(_user: User, State(state): State<AppState>) -> Result<Json<Pro
         name: "GitLab".into(),
         addresses: servers.into_iter().map(|server| server.address).collect(),
         discussions: true,
+        commits: true,
     }))
 }
 
@@ -37,7 +38,7 @@ async fn provider(_user: User, State(state): State<AppState>) -> Result<Json<Pro
 pub struct Asked {
     pub url: String,
     #[serde(default)]
-    version: String,
+    pub version: String,
     /// Of a new comment.
     pub key: Option<String>,
 }
@@ -160,20 +161,45 @@ impl Opened<'_> {
         self.session.list(&self.url(&["versions"])).await
     }
 
+    pub fn version_url(&self, version: &Version) -> Url {
+        self.url(&["versions", &version.id.to_string()])
+    }
+
     pub async fn diffs(&self, version: &Version) -> Result<Vec<Diff>, Failure> {
-        let url = self.url(&["versions", &version.id.to_string()]);
-        let whole: Whole = self.session.get(&with_names(url)).await?;
+        let url = with_names(self.version_url(version));
+        let whole: Whole = self.session.get(&url).await?;
         Ok(whole.diffs)
     }
 
-    /// The files of the version, or of the newest one when that isn't there any more.
+    pub async fn version_or_newest(&self, asked: &str) -> Result<Option<Shown>, Failure> {
+        let mut versions = self.versions().await?;
+        let at = versions.iter().position(|it| it.commits.name() == asked);
+        let at = at.unwrap_or(0);
+        Ok((at < versions.len()).then(|| Shown {
+            version: versions.swap_remove(at),
+            is_newest: at == 0,
+        }))
+    }
+
+    pub async fn list_if_newest<T: DeserializeOwned>(
+        &self,
+        shown: &Shown,
+        url: Url,
+    ) -> Result<Option<Vec<T>>, Failure> {
+        if !shown.is_newest {
+            return Ok(None);
+        }
+        let read = self.session.list(&url).await?;
+        // A push while the pages were read would mix two versions.
+        let mut newest = self.url(&["versions"]);
+        newest.query_pairs_mut().append_pair("per_page", "1");
+        let newest: Vec<Version> = self.session.get(&newest).await?;
+        let same = newest.first().is_some_and(|it| it.id == shown.version.id);
+        Ok(same.then_some(read))
+    }
+
     async fn files(&self, asked: &str) -> Result<Files, Failure> {
-        let versions = self.versions().await?;
-        let at = versions
-            .iter()
-            .position(|it| it.commits.name() == asked)
-            .unwrap_or(0);
-        let Some(version) = versions.get(at) else {
+        let Some(shown) = self.version_or_newest(asked).await? else {
             // GitLab is still looking at a new merge request.
             return Ok(Files {
                 version: String::new(),
@@ -181,17 +207,9 @@ impl Opened<'_> {
                 incomplete: false,
             });
         };
-        let mut diffs = None;
-        if at == 0 {
-            let read = self.session.list(&with_names(self.url(&["diffs"]))).await?;
-            // A push while the pages were read would mix two versions.
-            let mut newest = self.url(&["versions"]);
-            newest.query_pairs_mut().append_pair("per_page", "1");
-            let newest: Vec<Version> = self.session.get(&newest).await?;
-            let same = newest.first().is_some_and(|newest| newest.id == version.id);
-            diffs = same.then_some(read);
-        }
-        let diffs: Vec<Diff> = match diffs {
+        let newest = self.list_if_newest(&shown, with_names(self.url(&["diffs"])));
+        let version = &shown.version;
+        let diffs: Vec<Diff> = match newest.await? {
             Some(diffs) => diffs,
             None => self.diffs(version).await?,
         };
@@ -203,8 +221,13 @@ impl Opened<'_> {
     }
 }
 
+pub struct Shown {
+    pub version: Version,
+    is_newest: bool,
+}
+
 /// Asks for diffs in the unified format.
-fn with_names(mut url: Url) -> Url {
+pub fn with_names(mut url: Url) -> Url {
     url.query_pairs_mut().append_pair("unidiff", "true");
     url
 }

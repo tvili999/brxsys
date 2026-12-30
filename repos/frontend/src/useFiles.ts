@@ -3,7 +3,7 @@ import type { ChangedFile } from './contract'
 import { elementId, prepareFiles, readingLine } from './files'
 
 /** The changed files of a merge request: which are folded, which one is being read, and going to one. */
-export function useFiles(files: ChangedFile[]) {
+export function useFiles(files: ChangedFile[], isShown = true) {
   const { items, tree } = useMemo(() => prepareFiles(files), [files])
   /** What the user folded and unfolded, by the files' ids. */
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map())
@@ -61,6 +61,7 @@ export function useFiles(files: ChangedFile[]) {
   }, [target])
 
   useEffect(() => {
+    if (!isShown) return
     let frame = 0
     const look = () => {
       frame = 0
@@ -78,11 +79,12 @@ export function useFiles(files: ChangedFile[]) {
     window.addEventListener('scroll', onScroll, { passive: true })
     window.addEventListener('resize', onScroll)
     return () => {
+      settled.current = null
       cancelAnimationFrame(frame)
       window.removeEventListener('scroll', onScroll)
       window.removeEventListener('resize', onScroll)
     }
-  }, [items])
+  }, [items, isShown])
 
   return { items, tree, folds, reading: Math.min(reading, items.length - 1), list, setFolded, pick, reveal }
 }
@@ -90,7 +92,7 @@ export function useFiles(files: ChangedFile[]) {
 export type FilesView = ReturnType<typeof useFiles>
 
 /** Only this page scrolls, not the one around the frame, as `scrollIntoView` would do. */
-function scrollToElement(element: Element) {
+export function scrollToElement(element: Element) {
   window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top)
 }
 

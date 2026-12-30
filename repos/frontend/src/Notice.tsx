@@ -23,10 +23,10 @@ export function Notice({ title, what, icon, onRetry }: { title: string; what: Re
   )
 }
 
-export function Loading() {
+export function Loading({ what = 'Loading the merge request' }: { what?: string }) {
   return (
     <div className="loading">
-      <span className="bx-spinner" role="status" aria-label="Loading the merge request" />
+      <span className="bx-spinner" role="status" aria-label={what} />
     </div>
   )
 }
