@@ -3,9 +3,8 @@ import { Eye, EyeOff, Paperclip, X } from '@brxsys/ui-kit/icons'
 import { useId, useRef, useState } from 'react'
 import { MAX_FILE } from '../api'
 import { IGNORED, LITERAL } from '../inputs'
+import type { Entered } from './fieldProblem'
 import type { AskedField } from './params'
-
-export type Entered = { value: string; file: File | null }
 
 /**
  * A field of the form, by its type. A secret isn't a password input, which browsers offer to save:
@@ -29,7 +28,7 @@ export function RequestField({
   const picker = useRef<HTMLInputElement>(null)
   const optional = field.required === false
   const label = field.label ?? field.name
-  const hidden = (field.type === 'secret' || field.type === 'long_text') && !shown
+  const hidden = ['secret', 'long_text', 'totp'].includes(field.type) && !shown
   const invalid = error !== undefined
   const control = {
     id,
@@ -60,9 +59,16 @@ export function RequestField({
       case 'text':
         return <Input {...typed} invalid={invalid} onChange={(event) => onChange({ value: event.target.value })} />
       case 'secret':
+      case 'totp':
         return (
           <div className="field-input">
-            <Input {...typed} mono invalid={invalid} onChange={(event) => onChange({ value: event.target.value })} />
+            <Input
+              {...typed}
+              mono
+              invalid={invalid}
+              placeholder={field.type === 'totp' ? 'Setup key or otpauth:// link' : undefined}
+              onChange={(event) => onChange({ value: event.target.value })}
+            />
             {reveal}
           </div>
         )

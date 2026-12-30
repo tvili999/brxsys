@@ -84,6 +84,28 @@ impl Api {
         (Saved::of("temporary", &listed[0]), name)
     }
 
+    async fn store_for_a_while(&self, caller: Caller, setup: &str) -> (u16, Value) {
+        let body = json!({ "fields": otp(setup) });
+        let path = "/api/v1/temporary";
+        self.api.call(caller, "POST", path, body).await
+    }
+
+    async fn reads_the_code_of(&self, caller: Caller, entry: &str, setup: &str) -> bool {
+        let totp = setup_key_input::parse(setup).unwrap();
+        let before = totp.current_code().code;
+        let path = format!("/api/v1/entries/{entry}");
+        let (status, whole) = self.api.call(caller, "GET", &path, Value::Null).await;
+        assert_eq!(status, 200, "{whole}");
+        let (status, headers, body) = self.api.get_text(caller, &format!("{path}/otp")).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(headers["content-type"], "text/plain; charset=utf-8");
+        let expires_in = headers["x-code-expires-in"].to_str().unwrap();
+        assert!((1..=totp.period).contains(&expires_in.parse().unwrap()));
+        let valid = [before, totp.current_code().code];
+        let is_valid = |code: &str| valid.iter().any(|valid| valid == code);
+        is_valid(&body) && is_valid(whole["fields"]["otp"].as_str().unwrap())
+    }
+
     async fn gives_the_code_of(&self, saved: &Saved, setup: &str) -> bool {
         let totp = setup_key_input::parse(setup).unwrap();
         let before = totp.current_code().code;
@@ -306,6 +328,14 @@ async fn no_answer_has_the_key_and_the_lists_say_only_the_kind() {
         .await;
     let (_, entries) = api.get("/api/entries").await;
     let (_, temporaries) = api.get("/api/temporary").await;
+    let (_, for_packages) = api
+        .api
+        .call(PACKAGE, "GET", "/api/v1/entries", Value::Null)
+        .await;
+    assert_eq!(
+        for_packages[0]["fields"],
+        json!([{ "name": "otp", "kind": "totp" }])
+    );
     assert_eq!(
         entries[0]["fields"][0],
         json!({ "id": entry.field_id, "name": "otp", "kind": "totp" })
@@ -314,7 +344,9 @@ async fn no_answer_has_the_key_and_the_lists_say_only_the_kind() {
         temporaries[0]["fields"][0],
         json!({ "id": temporary.field_id, "name": "otp", "kind": "totp" })
     );
-    let mut answers = vec![created, changed.1, entries, temporaries];
+    let stored = api.store_for_a_while(PACKAGE, KEY).await;
+    assert_eq!(stored.0, 201);
+    let mut answers = vec![created, changed.1, entries, temporaries, stored.1];
     for path in [
         entry.field.clone(),
         temporary.field,
@@ -342,36 +374,68 @@ async fn no_answer_has_the_key_and_the_lists_say_only_the_kind() {
 }
 
 #[tokio::test]
-async fn packages_and_the_chat_do_not_support_codes_yet() {
+async fn whoever_can_read_an_entry_by_name_reads_its_current_code() {
+    let api = Api::new().await;
+    let link = format!("otpauth://totp/a?secret={KEY}&algorithm=SHA512&digits=8&period=60");
+    api.new_entry("github", true, otp(KEY)).await;
+    api.new_entry("github", false, otp(OTHER_KEY)).await;
+    api.new_entry("mine", false, otp(OTHER_KEY)).await;
+    let (_, temporary) = api.new_temporary(otp(&link)).await;
+
+    for caller in [USER, TOKEN_OF_USER] {
+        assert!(api.reads_the_code_of(caller, "github", OTHER_KEY).await);
+        assert!(api.reads_the_code_of(caller, "mine", OTHER_KEY).await);
+        assert!(api.reads_the_code_of(caller, &temporary, &link).await);
+    }
+    for caller in [OTHER_USER, PACKAGE, MADE_FOR_USER] {
+        assert!(api.reads_the_code_of(caller, "github", KEY).await);
+        assert!(api.reads_the_code_of(caller, &temporary, &link).await);
+        for path in ["/api/v1/entries/mine", "/api/v1/entries/mine/otp"] {
+            let (status, answer) = api.api.call(caller, "GET", path, Value::Null).await;
+            assert_eq!(status, 404, "{answer}");
+        }
+    }
+    for path in ["/api/v1/entries/github", "/api/v1/entries/github/otp"] {
+        assert_eq!(api.api.call(&[], "GET", path, Value::Null).await.0, 401);
+    }
+}
+
+#[tokio::test]
+async fn packages_store_a_key_for_a_while_and_read_its_codes() {
+    let api = Api::new().await;
+    let link = format!("otpauth://totp/a?secret={KEY}&digits=7&period=45");
+    for caller in [USER, PACKAGE, MADE_FOR_USER] {
+        for setup in ["jbsw y3dp-ehpk 3pxp\n", &link] {
+            let (status, created) = api.store_for_a_while(caller, setup).await;
+            assert_eq!(status, 201, "{created}");
+            assert_eq!(created.as_object().unwrap().len(), 2);
+            let name = created["name"].as_str().unwrap();
+            assert!(api.reads_the_code_of(caller, name, setup).await);
+        }
+        for refused in [format!("steam://{KEY}"), format!("{KEY}!")] {
+            let (status, answer) = api.store_for_a_while(caller, &refused).await;
+            assert_eq!(status, 400);
+            assert!(answer["error"].as_str().unwrap().starts_with("otp "));
+            assert!(!answer.to_string().contains(KEY), "{answer}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_chat_is_told_the_kind_and_reads_the_code_like_the_page() {
     let api = Api::new().await;
     api.new_entry("github", true, otp(KEY)).await;
     let (_, temporary) = api.new_temporary(otp(KEY)).await;
-    for caller in [USER, PACKAGE] {
-        let read = async |path: &str| api.api.call(caller, "GET", path, Value::Null).await;
-        let (_, listed) = read("/api/v1/entries").await;
+    for (name, collection) in [("github", "entries"), (&temporary, "temporary")] {
+        let params = json!({ "entry": name, "field": "otp" });
+        let (status, shown) = api.call("POST", "/api/show", params).await;
+        assert_eq!(status, 200);
+        let saved = Saved::of(collection, &shown);
         assert_eq!(
-            listed[0]["fields"],
-            json!([{ "name": "otp", "kind": "unknown" }])
+            shown["fields"],
+            json!([{ "id": saved.field_id, "name": "otp", "kind": "totp" }])
         );
-        for name in ["github", &temporary] {
-            let (status, entry) = read(&format!("/api/v1/entries/{name}")).await;
-            assert_eq!((status, &entry["fields"]), (200, &json!({})));
-            let (status, field) = read(&format!("/api/v1/entries/{name}/otp")).await;
-            assert_eq!(status, 409, "{field}");
-        }
-        let create = json!({ "fields": otp(KEY) });
-        let (status, refused) = api
-            .api
-            .call(caller, "POST", "/api/v1/temporary", create)
-            .await;
-        assert_eq!(status, 400);
-        assert!(!refused.to_string().contains(KEY));
-    }
-    for name in ["github", &temporary] {
-        let (_, shown) = api
-            .call("POST", "/api/show", json!({ "entry": name }))
-            .await;
-        assert_eq!(shown["fields"][0]["kind"], "unknown");
+        assert!(api.gives_the_code_of(&saved, KEY).await);
     }
 }
 

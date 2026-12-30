@@ -3,6 +3,7 @@ import { Check, Copy, Download, Eye, EyeOff } from '@brxsys/ui-kit/icons'
 import type { UiDisplay } from '@brxsys/client'
 import type { Field } from '../api'
 import { UNSUPPORTED } from '../unsupported'
+import { ShownCode } from './ShownCode'
 import { useField } from './useField'
 
 /** A field's value with its buttons: on one line in a sentence (`inline`), or in full in a block. */
@@ -22,8 +23,11 @@ export function ShownField({
 }) {
   const { shown, busy, copied, error, toggle, copy, download } = useField(path, field, onGone)
   const inline = display === 'inline'
-  if (field.kind === 'unknown' || field.kind === 'totp') return <UnsupportedField name={field.name} display={display} />
   const name = of ? `${field.name} of ${of}` : field.name
+  if (field.kind === 'unknown') return <UnsupportedField name={field.name} display={display} />
+  if (field.kind === 'totp') {
+    return <ShownCode path={path} fieldId={field.id} name={name} display={display} onGone={onGone} />
+  }
   const button = { size: 'sm', variant: 'ghost', 'aria-disabled': busy } as const
 
   return (

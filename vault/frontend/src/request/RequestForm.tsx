@@ -3,13 +3,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, errorMessage, readBase64, type SavedRequest } from '../api'
 import { IGNORED } from '../inputs'
 import { openPage, type ModalPages } from '../modal/open'
+import { fieldProblem, isEmpty, type Entered } from './fieldProblem'
 import type { AskedField, Params } from './params'
-import { RequestField, type Entered } from './RequestField'
+import { RequestField } from './RequestField'
 
 /** How long an entry stays that isn't saved under a name, in seconds. */
 const KEPT_FOR = 24 * 3600
-
-const isEmpty = ({ value, file }: Entered) => !file && !value.trim()
 
 /**
  * The form itself. What was typed stays through every error; it's gone once it's saved. It's saved
@@ -62,13 +61,12 @@ export function RequestForm({
     setErrors(errors)
   }
 
-  /** Whether all that's required is there; otherwise it says what isn't. */
+  /** Whether all that's required is there and can be saved; otherwise it says what's wrong. */
   const isFilled = () => {
     const wrong: Record<string, string> = {}
     for (const field of params.fields) {
-      if (field.required !== false && isEmpty(latest.current[field.name])) {
-        wrong[field.name] = field.type === 'file' ? 'Choose a file' : 'Fill this in'
-      }
+      const problem = fieldProblem(field, latest.current[field.name])
+      if (problem) wrong[field.name] = problem
     }
     if (Object.keys(wrong).length > 0) {
       showErrors(wrong)
