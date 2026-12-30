@@ -1,5 +1,6 @@
 import { navigate, useUrl } from '../router'
 import { useThemeColor } from '../themeColor'
+import { AccountScene } from './AccountScene'
 import { LoginScene } from './LoginScene'
 import { PreviewBar } from './PreviewBar'
 import { previewStateOf } from './previewStates'
@@ -15,7 +16,11 @@ export function LoginPreviewPage() {
         state={state}
         onSelect={(id) => navigate(`${PATH}?state=${id}`, { replace: true })}
       />
-      <LoginScene key={state.id} state={state} />
+      {state.kind === 'login' ? (
+        <LoginScene key={state.id} state={state} />
+      ) : (
+        <AccountScene key={state.id} state={state} />
+      )}
     </div>
   )
 }

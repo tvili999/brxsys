@@ -1,3 +1,4 @@
+import type { Account, Connection } from '../account/account'
 import type { LoginOptions } from '../login/loginOptions'
 import type { ProviderFailure } from '../login/providerFailure'
 
@@ -13,7 +14,15 @@ export type LoginPreviewState = {
   refusesPassword?: boolean
 }
 
-export type PreviewState = LoginPreviewState
+export type AccountPreviewState = {
+  kind: 'account'
+  id: string
+  label: string
+  account: Account
+  serverFails?: boolean
+}
+
+export type PreviewState = LoginPreviewState | AccountPreviewState
 
 const BOTH: LoginOptions = { passwordLogin: true, provider: SAMPLE_PROVIDER }
 const PROVIDER_ONLY: LoginOptions = { passwordLogin: false, provider: SAMPLE_PROVIDER }
@@ -88,8 +97,64 @@ const LOGIN_STATES: LoginPreviewState[] = [
   },
 ]
 
+export const SAMPLE_CONNECTION: Connection = {
+  accountName: 'anna.smith',
+  connectedAt: '2026-11-12T09:30:00Z',
+  disconnectLock: null,
+}
+
+const NOT_CONNECTED: Account = { username: 'anna', provider: SAMPLE_PROVIDER, connection: null }
+const CONNECTED: Account = { ...NOT_CONNECTED, connection: SAMPLE_CONNECTION }
+
+const ACCOUNT_STATES: AccountPreviewState[] = [
+  {
+    kind: 'account',
+    id: 'account-no-provider',
+    label: 'No provider',
+    account: { ...NOT_CONNECTED, provider: null },
+  },
+  {
+    kind: 'account',
+    id: 'account-not-connected',
+    label: 'Not connected',
+    account: NOT_CONNECTED,
+  },
+  { kind: 'account', id: 'account-connected', label: 'Connected', account: CONNECTED },
+  {
+    kind: 'account',
+    id: 'account-no-password',
+    label: 'Connected, user without a password',
+    account: { ...CONNECTED, connection: { ...SAMPLE_CONNECTION, disconnectLock: 'no_password' } },
+  },
+  {
+    kind: 'account',
+    id: 'account-admin',
+    label: 'Connected, admin with password login off',
+    account: {
+      ...CONNECTED,
+      username: 'admin',
+      connection: { ...SAMPLE_CONNECTION, disconnectLock: 'password_login_off' },
+    },
+  },
+  {
+    kind: 'account',
+    id: 'account-connect-fails',
+    label: 'Connecting fails',
+    account: NOT_CONNECTED,
+    serverFails: true,
+  },
+  {
+    kind: 'account',
+    id: 'account-disconnect-fails',
+    label: 'Disconnecting fails',
+    account: CONNECTED,
+    serverFails: true,
+  },
+]
+
 export const PREVIEW_GROUPS: { label: string; states: PreviewState[] }[] = [
   { label: 'Login page', states: LOGIN_STATES },
+  { label: 'Settings > Account', states: ACCOUNT_STATES },
 ]
 
 const ALL_STATES = PREVIEW_GROUPS.flatMap(({ states }) => states)
