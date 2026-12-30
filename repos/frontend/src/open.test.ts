@@ -46,7 +46,7 @@ const problem = async (answers: Record<string, Answer>, value?: string) => {
 }
 
 describe('chooseProvider', () => {
-  const known = (pkg: string, ...addresses: string[]): Known => ({ pkg, name: pkg, addresses, projects: true, discussions: false, commits: false, merging: false })
+  const known = (pkg: string, ...addresses: string[]): Known => ({ pkg, name: pkg, addresses, projects: true, reviews: true, discussions: false, commits: false, merging: false })
   const choose = (value: string, ...providers: Known[]) => chooseProvider(new URL(value), providers)?.pkg ?? null
 
   it('goes by the host, the scheme and the port', () => {
@@ -97,7 +97,7 @@ describe('openReview', () => {
   })
 
   it('says what’s wrong with the address', async () => {
-    for (const value of ['41', '', '!41', 'javascript:alert(1)', 'git.example.com/a']) {
+    for (const value of ['41', '', '!41', 'javascript:alert(1)', 'git.example.com/a', `${address}/${'a'.repeat(2000)}`]) {
       expect(await problem({}, value)).toEqual({ kind: 'not-an-address' })
     }
     expect(await problem({}, 'https://other.example/1')).toEqual({ kind: 'no-provider', host: 'other.example', silent: [] })

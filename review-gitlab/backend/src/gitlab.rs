@@ -39,7 +39,7 @@ const MAX_REDIRECTS: usize = 3;
 /// Of one answer, and of all the pages of a list together.
 const MAX_ANSWER: usize = 64 * 1024 * 1024;
 /// The most that GitLab gives.
-const PER_PAGE: usize = 100;
+pub const PER_PAGE: usize = 100;
 /// Of a list. GitLab itself keeps no more than a few thousand files of a merge request.
 const MAX_PAGES: usize = 100;
 
@@ -228,9 +228,20 @@ struct Answer {
     body: Vec<u8>,
 }
 
+impl Answer {
+    fn next_page(&self, page: usize, is_full: bool) -> Option<usize> {
+        let next = match self.headers.get("x-next-page") {
+            Some(next) => next.to_str().ok()?.parse().ok(),
+            // Something in between left it out.
+            None => is_full.then_some(page + 1),
+        };
+        next.filter(|next| *next > page)
+    }
+}
+
 pub struct Page<T> {
     pub items: Vec<T>,
-    pub more: bool,
+    pub next: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -311,31 +322,30 @@ impl Session<'_> {
                 return Err(Failure::TooLarge);
             }
             let mut more: Vec<T> = read(&answer.body)?;
-            let next = match answer.headers.get("x-next-page") {
-                Some(next) => next.to_str().ok().and_then(|next| next.parse().ok()),
-                // Something in between left it out.
-                None => (more.len() == PER_PAGE).then_some(page + 1),
-            };
+            let next = answer.next_page(page, more.len() == PER_PAGE);
             items.append(&mut more);
             match next {
-                Some(next) if next > page => page = next,
-                _ => return Ok(items),
+                Some(next) => page = next,
+                None => return Ok(items),
             }
         }
         Err(Failure::TooLarge)
     }
 
-    pub async fn first_page<T: DeserializeOwned>(&self, url: &Url) -> Result<Page<T>, Failure> {
+    pub async fn page<T: DeserializeOwned>(
+        &self,
+        url: &Url,
+        page: usize,
+        per_page: usize,
+    ) -> Result<Page<T>, Failure> {
         let mut url = url.clone();
         url.query_pairs_mut()
-            .append_pair("per_page", &PER_PAGE.to_string());
+            .append_pair("per_page", &per_page.to_string())
+            .append_pair("page", &page.to_string());
         let answer = self.send(Call::read(url)).await?;
         let items: Vec<T> = read(&answer.body)?;
-        let more = match answer.headers.get("x-next-page") {
-            Some(next) => !next.is_empty(),
-            None => items.len() == PER_PAGE,
-        };
-        Ok(Page { items, more })
+        let next = answer.next_page(page, items.len() == per_page);
+        Ok(Page { items, next })
     }
 
     pub async fn count(&self, url: &Url) -> Result<Option<u32>, Failure> {

@@ -5,7 +5,7 @@ import { packageUrl } from '@brxsys/client'
 export const PROVIDER_LABEL = 'brxsys.review-provider=1'
 
 /** Without `discussions` it only has the changes. */
-export type Provider = { name: string; addresses: string[]; projects: boolean; discussions: boolean; commits: boolean; merging: boolean }
+export type Provider = { name: string; addresses: string[]; projects: boolean; reviews: boolean; discussions: boolean; commits: boolean; merging: boolean }
 
 export type ReviewState = 'open' | 'draft' | 'merged' | 'closed'
 
@@ -79,6 +79,7 @@ export function readProvider(data: unknown): Provider {
     name: text(from, 'name'),
     addresses: from.addresses.filter((address) => typeof address === 'string'),
     projects: from.projects === true,
+    reviews: from.reviews === true,
     discussions: from.discussions === true,
     commits: from.commits === true,
     merging: from.merging === true,
@@ -87,6 +88,10 @@ export function readProvider(data: unknown): Provider {
 
 export function readReview(data: unknown): Review {
   const from = fields(data)
+  return { ...readAbout(from), version: text(from, 'version') }
+}
+
+export function readAbout(from: Fields): Omit<Review, 'version'> {
   const state = oneOf(from.state, ['open', 'draft', 'merged', 'closed'])
   const url = webAddress(text(from, 'url'))
   if (!state || !url) throw new Nonsense()
@@ -98,7 +103,6 @@ export function readReview(data: unknown): Review {
     source_branch: text(from, 'source_branch'),
     target_branch: text(from, 'target_branch'),
     url: url.href,
-    version: text(from, 'version'),
   }
 }
 

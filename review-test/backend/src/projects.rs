@@ -1,16 +1,16 @@
 use std::time::Duration;
 
-use axum::{Json, Router, extract::Query, http::StatusCode, routing::get};
+use axum::{Json, Router, http::StatusCode, routing::get};
 use brxsys_review_provider_api::{PROJECT_PATH, PROJECTS_PATH, Project, Projects, State};
 use serde::Deserialize;
 
 use crate::{
-    api::Refusal,
+    api::{Query, Refusal},
     samples::{self, ADDRESS, HOST},
     user::User,
 };
 
-const BOARD: &str = "example/board";
+pub const BOARD: &str = "example/board";
 const SLOW: &str = "example/slow";
 const RENAMED: (&str, &str) = ("example/old-tools", "example/tools");
 
@@ -69,7 +69,17 @@ struct Asked {
 }
 
 async fn one(_user: User, Query(asked): Query<Asked>) -> Result<Json<Project>, Refusal> {
-    let path = asked.url.strip_prefix(ADDRESS).ok_or_else(|| {
+    let project = find(&asked.url).await?;
+    let is_board = project.url == format!("{ADDRESS}{BOARD}");
+    let open_reviews = if is_board { count_open() } else { 0 };
+    Ok(Json(Project {
+        open_reviews: Some(open_reviews),
+        ..project
+    }))
+}
+
+pub async fn find(address: &str) -> Result<Project, Refusal> {
+    let path = address.strip_prefix(ADDRESS).ok_or_else(|| {
         let error = format!("That isn’t the address of a project at {HOST}.");
         Refusal::new(StatusCode::BAD_REQUEST, error)
     })?;
@@ -86,11 +96,7 @@ async fn one(_user: User, Query(asked): Query<Asked>) -> Result<Json<Project>, R
     if path == SLOW {
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
-    let open_reviews = if path == BOARD { count_open() } else { 0 };
-    Ok(Json(Project {
-        open_reviews: Some(open_reviews),
-        ..project
-    }))
+    Ok(project)
 }
 
 fn count_open() -> u32 {

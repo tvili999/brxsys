@@ -108,6 +108,15 @@
   fill: color-mix(in srgb, var(--bx-peach) 55%, transparent);
 }
 
+.star--off,
+.star--off:hover {
+  color: var(--bx-text-3);
+}
+
+.star--off .lucide {
+  fill: none;
+}
+
 .project-line {
   display: flex;
   grid-column: 1 / -1;

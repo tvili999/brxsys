@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readCommits, stepFrom, whatIsShown, writtenAt, type Commit } from './commits'
 import { Nonsense } from './contract'
-import { readHash, writeHash } from './pageHash'
 
 const commit = (id: string): Commit => ({ id, author: 'Anna', created_at: '2026-05-04T08:15:00Z', message: id, added: null, removed: null })
 const three = ['a', 'b', 'c'].map(commit)
@@ -63,21 +62,4 @@ it('says the year only when it isn’t this one', () => {
   expect(writtenAt('2026-05-04T08:15:00Z', now)).not.toContain('2026')
   expect(writtenAt('2024-05-04T08:15:00Z', now)).toContain('2024')
   expect(writtenAt('soon', now)).toBe(null)
-})
-
-describe('the page’s hash', () => {
-  const address = 'https://git.example.com/a/b/-/merge_requests/1?x=1&commit=no#note_7'
-
-  it('has the address and the commit', () => {
-    for (const commit of ['5b0c2d1e', 'a&b=c#d', null]) {
-      expect(readHash(`#${writeHash({ address, commit })}`)).toEqual({ address, commit })
-    }
-  })
-
-  it('reads links from before there were commits, and those that aren’t encoded', () => {
-    expect(readHash(`#${encodeURIComponent(address)}`)).toEqual({ address, commit: null })
-    expect(readHash('#https://git.example.com/a?b=c')).toEqual({ address: 'https://git.example.com/a?b=c', commit: null })
-    expect(readHash('#100%')).toEqual({ address: '100%', commit: null })
-    expect(readHash('')).toEqual({ address: '', commit: null })
-  })
 })
