@@ -1,6 +1,6 @@
 import { cx } from '@brxsys/ui-kit'
 import { ChevronRight, Folder, FolderOpen, KeyRound } from '@brxsys/ui-kit/icons'
-import type { CSSProperties, Ref } from 'react'
+import type { CSSProperties, ReactNode, Ref } from 'react'
 import type { Entry } from '../api'
 import { ScopePill } from '../ScopePill'
 import { folderRow, moveWithKey, secretRow } from './rows'
@@ -11,6 +11,7 @@ type Actions = {
   isOpen: (folder: FolderNode) => boolean
   onToggle: (folder: FolderNode) => void
   onOpenSecret: (entry: Entry) => void
+  folderMenu: (folder: FolderNode) => ReactNode
 }
 
 const indented = (depth: number) => ({ '--depth': depth }) as CSSProperties
@@ -74,6 +75,7 @@ function FolderItem({ folder, depth, ...actions }: { folder: FolderNode; depth: 
             <span className="tree-count-unit">{folder.secretCount === 1 ? ' secret' : ' secrets'}</span>
           </span>
         </button>
+        {actions.folderMenu(folder)}
       </div>
       {open && (
         <ul>

@@ -12,6 +12,10 @@
   padding: 32px;
 }
 
+.secrets-card > .bx-card-header {
+  flex-wrap: wrap;
+}
+
 .entry-folder {
   display: flex;
   align-items: center;

@@ -1,21 +1,39 @@
 import { Banner, Button, Card, CardHeader, EmptyState } from '@brxsys/ui-kit'
-import { KeyRound, Plus } from '@brxsys/ui-kit/icons'
+import { FolderPlus, KeyRound, Plus } from '@brxsys/ui-kit/icons'
+import { FolderDialogs } from './folders/FolderDialogs'
+import { FolderMenu } from './folders/FolderMenu'
 import { SecretTree } from './folders/SecretTree'
 import { useSecretsCard } from './useSecretsCard'
 import type { Vault } from './useVault'
 
 export function SecretsCard({ vault }: { vault: Vault }) {
   const { entries, tree, error } = vault
-  const { treeRef, toggle } = useSecretsCard(vault)
+  const { treeRef, dialogs, toggle, pick } = useSecretsCard(vault)
   const isEmpty = entries?.length === 0 && tree.folders.length === 0
   return (
-    <Card>
+    <Card className="secrets-card">
       <CardHeader
         title="Secrets"
         actions={
-          <Button size="sm" variant="primary" icon={<Plus />} disabled={!entries} onClick={() => vault.newEntry(null)}>
-            New
-          </Button>
+          <div className="entry-actions">
+            <Button
+              size="sm"
+              icon={<FolderPlus />}
+              disabled={!entries}
+              onClick={() => dialogs.ask({ kind: 'create', parent: null })}
+            >
+              New folder
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              icon={<Plus />}
+              disabled={!entries}
+              onClick={() => vault.newEntry(null)}
+            >
+              New
+            </Button>
+          </div>
         }
       />
       {error && <Banner title="Couldn't load the secrets">{error}</Banner>}
@@ -32,8 +50,10 @@ export function SecretsCard({ vault }: { vault: Vault }) {
           isOpen={vault.openFolders.isOpen}
           onToggle={toggle}
           onOpenSecret={(entry) => vault.showEntry(entry.id)}
+          folderMenu={(folder) => <FolderMenu name={folder.name} onPick={(action) => pick(action, folder)} />}
         />
       )}
+      <FolderDialogs dialogs={dialogs} />
     </Card>
   )
 }

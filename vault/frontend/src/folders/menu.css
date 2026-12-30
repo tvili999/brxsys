@@ -1,0 +1,56 @@
+.folder-menu {
+  position: fixed;
+  inset: auto;
+  min-width: 200px;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--bx-line);
+  border-radius: 14px;
+  background: var(--bx-surface);
+  color: var(--bx-text);
+  box-shadow: var(--bx-shadow-overlay);
+}
+
+.folder-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.folder-menu-item:hover {
+  background: var(--bx-surface-2);
+}
+
+.folder-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.folder-menu-item > .lucide {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--bx-text-2);
+}
+
+.folder-dialog .bx-modal-heading,
+.folder-dialog .bx-field {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (width < 640px), (pointer: coarse) {
+  .folder-menu-button {
+    width: 40px;
+    height: 40px;
+  }
+}
