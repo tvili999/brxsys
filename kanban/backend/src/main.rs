@@ -16,6 +16,7 @@ mod settings;
 mod skills;
 mod spa;
 mod system;
+mod task_lookup;
 mod task_views;
 mod tasks;
 mod types;
@@ -40,10 +41,12 @@ pub struct AppState {
 }
 
 fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
-    // The agent's skills are at the app's root, beside `/api` (see `brxsys-tool-api`).
+    // What other packages call by a contract is at the app's root, beside `/api`: the agent's skills
+    // (see `brxsys-tool-api`), and finding tasks (see `brxsys-task-lookup-api`).
     let router = Router::new()
         .nest("/api", api::router(state.clone()))
-        .merge(skills::router().with_state(state));
+        .merge(skills::router().with_state(state.clone()))
+        .merge(task_lookup::router().with_state(state));
 
     // In dev, Vite serves the frontend and proxies /api here.
     let router = match static_dir {

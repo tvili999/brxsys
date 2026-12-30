@@ -52,6 +52,11 @@ export default defineConfig(({ command }) => ({
         target: backendUrl,
         rewrite: (path) => path.slice(publicPath.length - 1),
       },
+      // Other packages finding tasks (see the backend's task_lookup.rs).
+      [`${publicPath}task-lookup/`]: {
+        target: backendUrl,
+        rewrite: (path) => path.slice(publicPath.length - 1),
+      },
     },
   },
 }))
