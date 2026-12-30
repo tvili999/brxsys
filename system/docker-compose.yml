@@ -5,7 +5,7 @@ name: brxsys-system
 
 services:
   system:
-    build:
+    build: &dev-image
       context: .docker
       dockerfile: Dockerfile.dev
       args:
@@ -45,6 +45,33 @@ services:
       brxsys:
         aliases:
           - brxsys-system
+
+  mock-idp:
+    profiles: [mock-idp]
+    build: *dev-image
+    image: brxsys/system:dev
+    init: true
+    user: dev
+    working_dir: /app/system/backend
+    entrypoint: ["cargo", "run", "--locked", "--example", "mock-idp"]
+    ports:
+      - "127.0.0.1:8930:8930"
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      LISTEN_ADDR: 0.0.0.0:8930
+      EXTERNAL_URL: http://mock-idp.localhost:8930
+      RETURN_ADDRESSES: ${MOCK_IDP_RETURN_ADDRESSES:-http://localhost:8080/login/callback}
+    volumes:
+      - ..:/app
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-target:/home/dev/target
+    networks:
+      default:
+        aliases:
+          - mock-idp.localhost
+      brxsys:
+        aliases:
+          - mock-idp.localhost
 
 networks:
   # Shared with dev clients running on this host. Create it once: docker network create brxsys

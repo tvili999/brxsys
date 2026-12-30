@@ -321,6 +321,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "argon2",
+ "aws-lc-rs",
  "axum",
  "base64 0.22.1",
  "bollard",

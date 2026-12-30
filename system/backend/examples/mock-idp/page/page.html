@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mock identity provider</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="page.css" />
+    <script type="module" src="page.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Mock identity provider</h1>
+      <button id="reset" type="button">Reset</button>
+    </header>
+    <p id="problem" class="bad" role="alert" hidden></p>
+    <main>
+      <h2>Settings</h2>
+      <dl id="settings"></dl>
+      <h2>People</h2>
+      <div class="scroll"><table id="people"></table></div>
+      <h2>Failures</h2>
+      <div id="failures"></div>
+      <h2>Requests</h2>
+      <div class="scroll"><table id="requests"></table></div>
+    </main>
+  </body>
+</html>
