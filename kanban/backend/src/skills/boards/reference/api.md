@@ -1,7 +1,7 @@
 # Kanban API reference
 
-All paths are under `/api` of the package `{{package}}`, for the `brx_request` tool (from a VM:
-`$BRX_URL/pkg/{{package}}/api`). In a `PATCH`, leave out a field to keep it as
+Paths are under `/api` of the package `{{package}}` unless said otherwise, for the `brx_request`
+tool (from a VM: `$BRX_URL/pkg/{{package}}/api`). In a `PATCH`, leave out a field to keep it as
 it is. A field marked "nullable" takes `null` to clear it.
 
 ## Folders and boards
@@ -60,6 +60,13 @@ characters of `a-z`, `0-9`, `_`, `-` and `.` (but not just `.` or `..`). A value
 characters and not empty. A task has at most 50. It stays when the task moves, also to another
 board. `GET /tasks/<id>` has it as `metadata`; the tasks of `GET /boards/<id>` don't. Changing it
 never starts an automation.
+
+**To find tasks by a value**, `POST /task-lookup/v1/tasks` (at the package's root, not under `/api`)
+with `{"name": "mr", "values": ["https://example.com/41"]}`, up to 100 values. It changes nothing, and
+answers `{"tasks": {"<value>": [...]}}` with every value asked for: its tasks' `id`, `title`, `board`
+and `column` (names), `done` and `path` (the task's page, after `/pages/{{package}}`), those that
+aren't done first, then the newest. The comparison is exact. It needs a user, so use `brx_request`: a
+`curl` from a VM gets a `401`.
 
 ## Comments and files
 
