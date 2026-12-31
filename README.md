@@ -33,6 +33,7 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
 | `client/` | `@brxsys/client`: browser helpers for package pages: the user's token, embedding other packages, shell modals, `previewFiles`, listening to the microphone. See its [README](client/README.md). |
 | `dev-client/` | Tunnels an app under development into a running system, served at `/pkg/<name>/` as if installed. See its [README](dev-client/README.md). |
 | `demo-app/` | The smallest package, the one to copy when starting a new one. See its [README](demo-app/README.md). |
+| `mock-gitlab/` | A stand-in for GitLab's merge request API, for development and tests. Not a package. See its [README](mock-gitlab/README.md). |
 
 ### Packages
 
