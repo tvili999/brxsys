@@ -104,6 +104,7 @@ export function PackageUiFrame({ ui, display, label }: { ui: PackageUi; display:
         id,
         context: { id: ui.id, name: ui.name, display, params: ui.params, answered },
       }
+      if (ui.reference !== null) answer.context.reference = ui.reference
       if (answered) answer.context.answer = ui.answer
       to.postMessage(answer)
       window.clearTimeout(unsized)
@@ -171,6 +172,18 @@ export function PackageUiFrame({ ui, display, label }: { ui: PackageUi; display:
       port.current = null
     }
   }, [near, pkg, display, sizeKey])
+
+  // The page keeps the chat's theme, also when that changes while it's open.
+  useEffect(() => {
+    const chat = document.documentElement
+    const observer = new MutationObserver(() => {
+      const frame = iframe.current
+      if (!frame?.contentWindow || !showsPackage(frame.contentWindow, pkg)) return
+      frame.contentDocument!.documentElement.dataset.theme = chat.dataset.theme
+    })
+    observer.observe(chat, { attributeFilter: ['data-theme'] })
+    return () => observer.disconnect()
+  }, [pkg])
 
   // Answered while the page is open, here or elsewhere: it hears of it.
   const answeredAtFirst = useRef(ui.answered_at !== null)

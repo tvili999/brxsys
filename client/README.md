@@ -119,7 +119,7 @@ import { getUi } from '@brxsys/client'
 
 const ui = getUi() // null when the page isn't shown in the chat
 if (ui) {
-  const { params, display, answered, answer } = await ui.context()
+  const { params, reference, display, answered, answer } = await ui.context()
   // Draw it, then tell its size, and again when that changes (a ResizeObserver).
   const { width, height } = content.getBoundingClientRect()
   ui.resize({ width, height })
@@ -134,6 +134,11 @@ if (ui) {
 - The page runs as the signed-in user, like any page of the package: `session.fetch` works as
   usual. The parameters come from a model, so treat them as a stranger's input: check them in the
   package, and don't do anything on load that the user should decide.
+- `reference` is what the package's backend gave back when it was told of this UI, if it takes part
+  in that (`prepare` in `agent/tool-api`), e.g. the id of what it started making for it. It's in the
+  conversation, so check that the signed-in user may see what's behind it.
+- The page has the chat's theme, as `data-theme` on `<html>`, which the chat also changes when its
+  own changes.
 - **It shows once it tells its size** with `resize`; until then the link's text stands in its place.
   A page that asks for its context but never tells a size shows after a moment at a default one, and
   one that doesn't ask within 20 seconds counts as broken, until it does. A block takes its height
