@@ -1,0 +1,7 @@
+{
+  "name": "review-gitlab",
+  "version": "0.1.0",
+  "icon": "icon.svg",
+  "port": 8080,
+  "labels": { "brxsys.review-provider": "1" }
+}
