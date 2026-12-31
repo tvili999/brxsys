@@ -1,0 +1,10 @@
+{
+  "name": "ui-maker",
+  "version": "0.1.0",
+  "icon": "icon.svg",
+  "port": 8080,
+  "labels": {
+    "brxsys.ai-ui": "1",
+    "brxsys.ai-skills": "1"
+  }
+}
