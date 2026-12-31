@@ -110,9 +110,12 @@ function callEntry({ started, end }: Call, first: number | null): Entry {
   const lost = ended !== null && ended - from > MAX_CALL_MS
   const to = lost ? (first ?? from) : ended
   const status = !end ? 'running' : end.kind === 'call_finished' ? 'done' : end.kind === 'call_failed' ? 'failed' : 'cancelled'
+  const usage = end?.kind === 'call_finished' ? end.usage : null
   const timing = [
+    started.branch ? `in a branch${started.effort ? `, ${started.effort} effort` : ''}` : '',
     first !== null ? `first text after ${seconds(first - from)}` : status === 'running' ? 'waiting for text' : '',
     to === null || lost ? '' : `${status === 'done' ? 'done' : status} after ${seconds(to - from)}`,
+    started.branch && usage ? `${usage.cache_read} tokens from the cache` : '',
   ]
   return {
     id: `event-${started.id}`,

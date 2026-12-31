@@ -448,7 +448,9 @@ pub(crate) mod tests {
     /// summarizing `which model`, it says the model it is. Writing the draft of a voice conversation
     /// (see `voice.rs`), it lists the phrases, or fails after the phrase `fail` and never finishes
     /// after `hang`. In a voice conversation, words with `honey` in them aren't for it, unless it's not
-    /// told that there may be such. Its file store has two files, [`DOCX`] and [`PNG`].
+    /// told that there may be such. In a branch of a session it answers `[send it]` to what ends with
+    /// `send it`. `read <name>` reads that file in the shared folder, and answers what it got. What it's
+    /// asked in a session is kept in [`ASKED`]. Its file store has two files, [`DOCX`] and [`PNG`].
     /// The speech-to-text provider `hears` says how much audio it got (see [`fake_listen`]); `deaf`
     /// doesn't answer. The text-to-speech provider `speaks` answers with who says what, but for its
     /// voice `gone`; `mute` doesn't answer.
@@ -649,6 +651,10 @@ pub(crate) mod tests {
                         .map(|message| message.text())
                         .find(|text| !text.is_empty())
                         .unwrap_or_default();
+                    if request.session.is_some() {
+                        ASKED.lock().unwrap().push(request.clone());
+                    }
+                    let in_branch = request.session.as_ref().is_some_and(|s| s.contains("-voice-"));
                     // What `count` took: a prompt that grows with the conversation, part of it read
                     // from the cache, and a short reply.
                     let usage = Event::Usage(Usage {
@@ -750,10 +756,25 @@ pub(crate) mod tests {
                                 },
                             ]
                         }
+                        _ if in_branch && last.ends_with("send it") => end("[Send it]".into()),
+                        _ if last.starts_with("read ") && !summarizing && !answered_tools => vec![
+                            Event::Text { text: "let me look".into() },
+                            Event::ToolUse {
+                                id: format!("call-{}", request.messages.len()),
+                                name: "shared_read_file".into(),
+                                input: json!({ "path": format!("/shared/{}", &last["read ".len()..]) }),
+                            },
+                            Event::Stop { reason: StopReason::ToolUse },
+                        ],
+                        _ if last.starts_with("read ") && !summarizing => {
+                            let results = request.messages.last().map(|m| m.content.clone());
+                            end(format!("got {}", json!(results)))
+                        }
                         _ if last.contains("honey") && !summarizing => {
-                            let doubts = request.system.as_deref().is_some_and(|system| {
-                                system.contains("your whole answer is only [not for me]")
-                            });
+                            let mut told = request.system.clone().unwrap_or_default();
+                            told.extend(request.messages.iter().map(|message| message.text()));
+                            let doubts = told.contains("your whole answer is only [not for me]")
+                                && !said.contains("these words are for you");
                             end(if doubts { "[Not for me]" } else { "yes, dear" }.into())
                         }
                         _ if last.starts_with("say ") && !summarizing => {
@@ -921,6 +942,11 @@ pub(crate) mod tests {
         url
     }
 
+    /// What the fake provider was asked in sessions and their branches: of all tests, so find a
+    /// test's by words of its own.
+    pub(crate) static ASKED: std::sync::Mutex<Vec<MessagesRequest>> =
+        std::sync::Mutex::new(Vec::new());
+
     /// The calls of the fake package `tooly`'s tools, as (tool, the `ToolCall`), and the cancels it
     /// took: of all tests, so find a session's by its id.
     pub(crate) static TOOL_CALLS: std::sync::Mutex<Vec<(String, Value)>> =
@@ -1013,6 +1039,11 @@ pub(crate) mod tests {
     }
 
     impl Agent {
+        /// The shared folder.
+        pub(crate) fn shared(&self) -> std::path::PathBuf {
+            self._dir.path().join("shared")
+        }
+
         pub(crate) async fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let db = crate::db::open(&dir.path().join("state.db")).await.unwrap();

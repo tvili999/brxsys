@@ -30,6 +30,9 @@
 //! cancelled (see `Tools::give_up`), so that e.g. a command in a shell ends too.
 
 mod compact;
+mod trunk;
+
+pub use trunk::{At, Trunk};
 
 pub use compact::{MARKER as COMPACTION, has_news, is_compaction};
 
@@ -38,7 +41,10 @@ use compact::Trigger;
 use std::{
     collections::{BTreeMap, HashMap},
     convert::Infallible,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -190,6 +196,8 @@ const MAX_ACTIVITY_CHARS: usize = 200;
 
 pub struct Runs {
     active: Mutex<HashMap<i64, Arc<Run>>>,
+    /// Counts the runs that started: each one's number.
+    started: AtomicU64,
     /// Counts the runs that ended, for whoever waits for one to (see [`Runs::ended`]).
     ended: watch::Sender<u64>,
     /// Held while a subagent is started, so two starts don't both fit in the last free place.
@@ -212,6 +220,7 @@ impl Default for Runs {
     fn default() -> Self {
         Self {
             active: Mutex::default(),
+            started: AtomicU64::new(0),
             ended: watch::Sender::new(0),
             subagent_starts: tokio::sync::Mutex::new(()),
             queue: tokio::sync::Mutex::new(()),
@@ -220,8 +229,66 @@ impl Default for Runs {
     }
 }
 
+/// What a run asks its model with, the same in all its requests. A request that begins as the run's
+/// do, with the same of this, is read from the provider's cache.
+pub struct Setup {
+    pub provider: String,
+    pub model: String,
+    pub system: String,
+    pub toolset: Toolset,
+    /// Of the model, as its provider says it is: how many tokens its context holds, whether it sees
+    /// images, and the efforts it takes (`None` when the provider didn't answer).
+    window: Option<u64>,
+    pub vision: bool,
+    pub efforts: Option<Vec<Effort>>,
+}
+
+impl Setup {
+    /// Looks up what a run of the session has now. A subagent (with a `parent`) can't start
+    /// subagents of its own, nor show UIs.
+    async fn new(
+        context: &Context,
+        session: i64,
+        parent: Option<i64>,
+        user: i64,
+        provider: &str,
+        model: &str,
+        approvals: Approvals,
+    ) -> Self {
+        let (toolset, answers) = tokio::join!(
+            context.tools.discover(parent.is_some()),
+            context.providers.model(provider, model),
+        );
+        let skills = context
+            .tools
+            .skills()
+            .prompt(&toolset.package_skills())
+            .await;
+        // Whose session it is, as the proxy last named them (see `user.rs`), e.g. for the `user`
+        // of a notification: a VM's key has no user of its own.
+        let username = user::username_of(&context.db, user)
+            .await
+            .inspect_err(|err| tracing::warn!(?err, "couldn't read the user's name"))
+            .ok()
+            .flatten();
+        Self {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+            system: approvals.system_prompt(&skills, parent, session, username.as_deref()),
+            toolset,
+            window: answers.as_ref().and_then(|model| model.context_window),
+            vision: answers.as_ref().is_some_and(|model| model.vision),
+            efforts: answers.map(|model| model.efforts),
+        }
+    }
+}
+
 struct Run {
     session: i64,
+    /// Tells it from the session's other runs.
+    number: u64,
+    /// What it asks its model with, once that's looked up; never for one that only compacts.
+    setup: OnceLock<Arc<Setup>>,
     /// The session that started this one, for a subagent.
     parent: Option<i64>,
     /// Where the parent's run is found.
@@ -462,6 +529,8 @@ impl Runs {
         let (events, receiver) = broadcast::channel(1024);
         let run = Arc::new(Run {
             session: request.session,
+            number: self.started.fetch_add(1, Ordering::Relaxed),
+            setup: OnceLock::new(),
             parent: request.parent,
             runs: Arc::downgrade(self),
             // Known from the start, so a page attaching at once sees it.
@@ -660,16 +729,8 @@ impl Run {
         let mut progress = self.progress.lock().unwrap();
         let reply = &mut progress.reply;
         match &event {
-            RunEvent::Text(text) => match reply.last_mut() {
-                Some(ContentBlock::Text { text: last }) => last.push_str(text),
-                _ => reply.push(ContentBlock::Text { text: text.clone() }),
-            },
-            RunEvent::Thinking(thinking) => match reply.last_mut() {
-                Some(ContentBlock::Thinking { thinking: last }) => last.push_str(thinking),
-                _ => reply.push(ContentBlock::Thinking {
-                    thinking: thinking.clone(),
-                }),
-            },
+            RunEvent::Text(text) => add_text(reply, text),
+            RunEvent::Thinking(thinking) => add_thinking(reply, thinking),
             RunEvent::ToolUse { id, name, input } => {
                 reply.push(ContentBlock::ToolUse {
                     id: id.clone(),
@@ -805,38 +866,28 @@ impl Run {
     }
 
     async fn answer_rounds(&self, context: &Context, request: Request) -> Outcome {
-        // The model that answers: its window, for its replies' context size, and whether it sees
-        // images; asked meanwhile. A subagent can't start subagents of its own, nor show UIs.
-        let (toolset, model) = tokio::join!(
-            context.tools.discover(request.parent.is_some()),
-            context.providers.model(&request.provider, &request.model),
+        let session = request.session;
+        let setup = Arc::new(
+            Setup::new(
+                context,
+                session,
+                request.parent,
+                request.user,
+                &request.provider,
+                &request.model,
+                request.approvals,
+            )
+            .await,
         );
-        let window = model.as_ref().and_then(|model| model.context_window);
-        let vision = model.is_some_and(|model| model.vision);
-        let mut images = Loader::new(context.tools.api(), vision);
+        let _ = self.setup.set(Arc::clone(&setup));
+        // The window of the model that answers, for its replies' context size.
+        let window = setup.window;
+        let toolset = &setup.toolset;
+        let mut images = Loader::new(context.tools.api(), setup.vision);
         let mut messages = match provider_messages(&request.messages, &mut images).await {
             Ok(messages) => messages,
             Err(err) => return Outcome::Error(format!("a stored message couldn't be read: {err}")),
         };
-        let skills = context
-            .tools
-            .skills()
-            .prompt(&toolset.package_skills())
-            .await;
-        // Whose session it is, as the proxy last named them (see `user.rs`), e.g. for the `user`
-        // of a notification: a VM's key has no user of its own.
-        let username = user::username_of(&context.db, request.user)
-            .await
-            .inspect_err(|err| tracing::warn!(?err, "couldn't read the user's name"))
-            .ok()
-            .flatten();
-        let session = request.session;
-        let system = request.approvals.system_prompt(
-            &skills,
-            request.parent,
-            session,
-            username.as_deref(),
-        );
         // How many tokens the model saw last time, as the last measured reply left it: what decides
         // when to compact.
         let mut used = sessions::context_size(&context.db, session)
@@ -883,11 +934,11 @@ impl Run {
             let body = MessagesRequest {
                 model: request.model.clone(),
                 effort: request.effort,
-                system: Some(system.clone()),
+                system: Some(setup.system.clone()),
                 messages: messages.clone(),
                 tools: toolset.definitions(),
                 // Lets the provider continue its own session for this one.
-                session: Some(format!("agent-session-{session}")),
+                session: Some(conversation_name(session)),
                 branch_of: None,
             };
             let tier = match &routing {
@@ -941,7 +992,7 @@ impl Run {
                         call: "",
                         context,
                     };
-                    self.run_tools(context, &toolset, &calls, &caller).await
+                    self.run_tools(context, toolset, &calls, &caller).await
                 }
                 _ => (HashMap::new(), None),
             };
@@ -1234,6 +1285,43 @@ impl Run {
             }
         }
     }
+}
+
+/// What the provider knows a session's conversation as.
+fn conversation_name(session: i64) -> String {
+    format!("agent-session-{session}")
+}
+
+/// Adds more text to a reply on its way.
+pub fn add_text(reply: &mut Vec<ContentBlock>, text: &str) {
+    match reply.last_mut() {
+        Some(ContentBlock::Text { text: last }) => last.push_str(text),
+        _ => reply.push(ContentBlock::Text { text: text.to_owned() }),
+    }
+}
+
+/// Adds more reasoning to a reply on its way.
+pub fn add_thinking(reply: &mut Vec<ContentBlock>, thinking: &str) {
+    match reply.last_mut() {
+        Some(ContentBlock::Thinking { thinking: last }) => last.push_str(thinking),
+        _ => reply.push(ContentBlock::Thinking { thinking: thinking.to_owned() }),
+    }
+}
+
+/// The results of a reply's calls (the call, its content, and whether it failed) as the message that
+/// the provider gets, with their images.
+pub async fn results_message(
+    images: &mut Loader<'_>,
+    results: &[(String, Vec<Block>, bool)],
+) -> Result<ProviderMessage, String> {
+    let mut content: Value = results
+        .iter()
+        .map(|(id, content, is_error)| tool_result(id, content, *is_error))
+        .collect();
+    images.resolve(&mut content).await;
+    let content = serde_json::from_value(content)
+        .map_err(|err| format!("the tool results couldn't be read: {err}"))?;
+    Ok(ProviderMessage { role: Role::User, content })
 }
 
 /// A tool call in one line: its name and its input, cut short.

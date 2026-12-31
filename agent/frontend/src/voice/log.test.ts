@@ -76,6 +76,19 @@ describe('entries', () => {
     })
   })
 
+  it('tells of a branch of the session, and what came from the cache', () => {
+    const branch = { ...started(1, 0), branch: true } as VoiceEvent
+    expect(entriesOf([branch])[0].timing).toBe('in a branch, low effort, waiting for text')
+    const usage = { input: 4, output: 20, cache_read: 37_215, cache_write: 616 }
+    const end: VoiceEvent = {
+      id: 3, at: at(2_000), kind: 'call_finished', call: 1, purpose: 'reply', text: 'a', served_by: { provider: 'p', model: 'm' }, usage,
+    }
+    expect(entriesOf([branch, first(2, 900, 1), end])[0].timing).toBe(
+      'in a branch, low effort, first text after 0.9 s, done after 2.0 s, 37215 tokens from the cache',
+    )
+    expect(entriesOf([started(1, 0), end])[0].timing).toBe('done after 2.0 s')
+  })
+
   it('follows an action to its end, in one entry', () => {
     const events: VoiceEvent[] = [
       started(1, 0),

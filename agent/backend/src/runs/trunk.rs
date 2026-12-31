@@ -1,0 +1,171 @@
+//! A session's conversation as its model has it now, for another one to branch from it: what the
+//! provider has read of it is reused, and the session never gets what the branch adds (see
+//! `voice/branch.rs`).
+
+use std::sync::Arc;
+
+use brxsys_provider_api::{Effort, Message as ProviderMessage, MessagesRequest, Role};
+
+use super::{
+    Approvals, Block, Context, Loader, Setup, conversation_name, provider_messages,
+    results_message,
+};
+use crate::{
+    error::ApiError,
+    router::{Routing, Tier},
+    sessions::{self, ModelChoice, Session},
+    user::User,
+};
+
+/// Stand for the results of calls that have none.
+const UNFINISHED: &str = "[This call isn't finished: the session is still busy with it.]";
+const CUT_OFF: &str = "[This call was cut off.]";
+
+/// Where a session is. While a run goes on it's at that run, whatever that does meanwhile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum At {
+    Run(u64),
+    Idle {
+        /// Its last message.
+        message: Option<i64>,
+        provider: String,
+        model: String,
+        approvals: String,
+    },
+}
+
+/// What a branch starts with.
+pub struct Trunk {
+    session: i64,
+    pub at: At,
+    pub setup: Arc<Setup>,
+    /// For an auto model: whose model has read the conversation.
+    pub tier: Option<Tier>,
+    /// Empty for a session that nothing was said in.
+    pub messages: Vec<ProviderMessage>,
+}
+
+impl At {
+    /// Where the session is now, answering with `model`.
+    pub async fn of(context: &Context, session: &Session, model: &ModelChoice) -> Result<Self, ApiError> {
+        let run = context.runs.active.lock().unwrap().get(&session.id).map(|run| run.number);
+        if let Some(run) = run {
+            return Ok(Self::Run(run));
+        }
+        let message = sqlx::query_scalar("SELECT MAX(id) FROM messages WHERE session_id = ?")
+            .bind(session.id)
+            .fetch_one(&context.db)
+            .await?;
+        Ok(Self::Idle {
+            message,
+            provider: model.provider.clone().unwrap_or_default(),
+            model: model.model.clone().unwrap_or_default(),
+            approvals: session.approvals.clone(),
+        })
+    }
+}
+
+impl Trunk {
+    /// The conversation of the user's session, which is `at` there. The run that goes on isn't
+    /// disturbed: its calls without a result yet get one that says so.
+    pub async fn of(
+        context: &Context,
+        user: User,
+        session: &Session,
+        model: &ModelChoice,
+        at: At,
+    ) -> Result<Self, String> {
+        let run = context.runs.active.lock().unwrap().get(&session.id).cloned();
+        let setup = match run.as_ref().and_then(|run| run.setup.get()) {
+            Some(setup) => Arc::clone(setup),
+            None => {
+                let (Some(provider), Some(model)) = (&model.provider, &model.model) else {
+                    return Err("choose a model for the session".into());
+                };
+                let approvals = Approvals::parse(&session.approvals).unwrap_or_default();
+                let setup = Setup::new(
+                    context,
+                    session.id,
+                    session.parent_id,
+                    user.0,
+                    provider,
+                    model,
+                    approvals,
+                );
+                Arc::new(setup.await)
+            }
+        };
+        // Before the messages: results that are stored in between are in those.
+        let finished = run
+            .as_ref()
+            .map(|run| run.progress.lock().unwrap().results.clone())
+            .unwrap_or_default();
+        let stored = sessions::load_messages(&context.db, session.id).await.map_err(|err| {
+            tracing::error!(?err, session = session.id, "couldn't read the messages to branch from");
+            "couldn't read the session's messages"
+        })?;
+        let mut images = Loader::new(context.tools.api(), setup.vision);
+        let mut messages = provider_messages(&stored, &mut images)
+            .await
+            .map_err(|err| format!("a stored message couldn't be read: {err}"))?;
+        let open: Vec<_> = messages
+            .last()
+            .filter(|last| last.role == Role::Assistant)
+            .into_iter()
+            .flat_map(ProviderMessage::tool_uses)
+            .map(|(id, ..)| {
+                let result = finished.iter().find(|(finished, ..)| finished == id).cloned();
+                let why = if run.is_some() { UNFINISHED } else { CUT_OFF };
+                result.unwrap_or_else(|| (id.to_owned(), vec![Block::text(why)], false))
+            })
+            .collect();
+        if !open.is_empty() {
+            messages.push(results_message(&mut images, &open).await?);
+        }
+        let routing = Routing::of(
+            context.providers.routes(),
+            &setup.provider,
+            &setup.model,
+            session.id,
+            session.parent_id,
+        );
+        let tier = routing.await.map(|_| match session.parent_id {
+            Some(_) => Tier::SIDE,
+            None => session.phase.as_deref().and_then(Tier::parse).unwrap_or(Tier::FIRST),
+        });
+        Ok(Self { session: session.id, at, setup, tier, messages })
+    }
+
+    /// The request of a branch called `name` (by [`Self::branch_name`]), which goes on with `added`.
+    pub fn request(
+        &self,
+        name: String,
+        added: &[ProviderMessage],
+        effort: Option<Effort>,
+    ) -> MessagesRequest {
+        let mut messages = self.messages.clone();
+        for message in added {
+            match messages.last_mut() {
+                // As in the session itself.
+                Some(last) if last.role == message.role => {
+                    last.content.extend(message.content.iter().cloned());
+                }
+                _ => messages.push(message.clone()),
+            }
+        }
+        MessagesRequest {
+            model: self.setup.model.clone(),
+            effort,
+            system: Some(self.setup.system.clone()),
+            messages,
+            tools: self.setup.toolset.definitions(),
+            session: Some(name),
+            branch_of: (!self.messages.is_empty()).then(|| conversation_name(self.session)),
+        }
+    }
+
+    /// What the provider knows a branch as.
+    pub fn branch_name(&self, branch: &str) -> String {
+        format!("{}-{branch}", conversation_name(self.session))
+    }
+}
