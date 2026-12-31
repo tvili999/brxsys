@@ -158,8 +158,9 @@ impl Test {
     }
 
     async fn make_from(&self, user: i64, params: Value) -> String {
+        let kind = if params["output"].is_null() { "show" } else { "ask" };
         let body = json!({ "params": params, "session": "1", "user": user });
-        let (status, made) = self.send("POST", "/ai/v1/ui/show/prepare", AGENT, body).await;
+        let (status, made) = self.send("POST", &format!("/ai/v1/ui/{kind}/prepare"), AGENT, body).await;
         assert_eq!(status, StatusCode::OK, "{made}");
         made["reference"].as_str().unwrap().to_owned()
     }
@@ -202,6 +203,12 @@ impl Test {
         let (status, _) = self.as_user("1", "POST", &path, json!({ "design": design })).await;
         assert_eq!(status, StatusCode::ACCEPTED);
         self.made(reference).await
+    }
+
+    async fn answer(&self, reference: &str, design: &Value) {
+        let path = format!("{reference}/answered");
+        let (status, _) = self.as_user("1", "POST", &path, json!({ "design": design })).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
     }
 }
 
@@ -286,7 +293,7 @@ async fn only_its_user_sees_a_ui_and_only_the_agent_makes_one() {
     let reference = test.make(1, "A chart", json!({ "n": 1 })).await;
     let ui = test.made(&reference).await;
     let report = json!({ "design": ui["design"], "error": "x", "wrong": "x", "errors": [] });
-    for (method, path) in [("GET", ""), ("POST", "/broken"), ("POST", "/retry"), ("POST", "/fix"), ("POST", "/back")] {
+    for (method, path) in [("GET", ""), ("POST", "/broken"), ("POST", "/retry"), ("POST", "/fix"), ("POST", "/back"), ("POST", "/answered")] {
         let path = format!("{reference}{path}");
         let (status, _) = test.as_user("2", method, &path, report.clone()).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
@@ -328,6 +335,16 @@ async fn checking_makes_nothing() {
     let (status, body) = check(json!({ "description": "x", "input": {}, "level": "opus" })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["error"].as_str().unwrap().contains("\"capable\""), "{body}");
+    let output = json!({ "type": "object", "properties": { "password": { "type": "string" } } });
+    for step in ["check", "prepare"] {
+        let params = json!({ "description": "x", "input": {}, "output": output });
+        let body = json!({ "params": params, "session": "1", "user": 1 });
+        let (status, body) = test.send("POST", &format!("/ai/v1/ui/ask/{step}"), AGENT, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body["error"].as_str().unwrap().contains("vault/request"), "{body}");
+    }
+    let body = json!({ "params": { "description": "x", "input": {} }, "session": "1", "user": 1 });
+    assert_eq!(test.send("POST", "/ai/v1/ui/other/check", AGENT, body).await.0, StatusCode::NOT_FOUND);
     assert_eq!(test.asked().await, 0);
 }
 
@@ -550,10 +567,101 @@ async fn a_ui_that_breaks_while_it_is_fixed_gets_the_fix() {
 }
 
 #[tokio::test]
-async fn lists_its_ui_and_its_skill() {
+async fn one_to_answer_is_made_for_its_answer() {
+    let mut test = Test::new().await;
+    let ask = |kind: &str| {
+        let output = json!({ "type": "object", "properties": { "pick": { "type": kind } } });
+        json!({ "description": "A list", "input": { "n": 1 }, "output": output })
+    };
+    let show = test.make(1, "A list", json!({ "n": 1 })).await;
+    let show = test.made(&show).await;
+    let first = test.make_from(1, ask("integer")).await;
+    let ui = test.made(&first).await;
+    let other = test.make_from(1, ask("string")).await;
+    let other = test.made(&other).await;
+    assert!(ui["design"] != show["design"] && ui["design"] != other["design"]);
+    let again = test.make_from(1, ask("integer")).await;
+    assert_eq!(test.made(&again).await, ui);
+    test.restart().await;
+    test.fixed(&first, "x", &[]).await;
+
+    let asked = test.provider.asked.lock().await;
+    let asks: Vec<bool> = asked
+        .iter()
+        .map(|request| {
+            let told = request.system.as_ref().unwrap().contains("ui.submit(value)");
+            assert_eq!(told, request.messages[0].text().contains("JSON Schema of the answer"));
+            told
+        })
+        .collect();
+    assert_eq!(asks, [false, true, true, true], "a fix is told of the answer too");
+}
+
+#[tokio::test]
+async fn an_answered_ui_stays_as_it_is() {
+    let mut test = Test::new().await;
+    let answered = test.make(1, "A form", json!({ "n": 1 })).await;
+    let first = test.made(&answered).await;
+    assert_eq!(first["answered"], false);
+    let open = test.make(1, "A form", json!({ "n": 2 })).await;
+    let other = test.make(1, "Another", json!({ "n": 2 })).await;
+    let other = test.made(&other).await;
+
+    test.answer(&answered, &other["design"]).await;
+    assert_eq!(test.made(&answered).await, first, "it never showed that one");
+    test.answer(&answered, &first["design"]).await;
+    let kept = test.made(&answered).await;
+    assert_eq!((&kept["design"], &kept["answered"]), (&first["design"], &json!(true)));
+
+    test.report(&answered, &first["design"], "x").await;
+    assert_eq!(test.fixed(&answered, "x", &[]).await, kept);
+    assert_eq!(test.asked().await, 2);
+    // What's done in another UI with the same design doesn't change it either.
+    let fixed = test.fixed(&open, "x", &[]).await;
+    assert_ne!(fixed["design"], first["design"]);
+    assert_eq!(test.made(&answered).await, kept);
+
+    // Going back in the other one leaves one that was answered with the fix.
+    let later = test.make(1, "A form", json!({ "n": 3 })).await;
+    test.answer(&later, &fixed["design"]).await;
+    let later_kept = test.made(&later).await;
+    assert_eq!(test.go_back(&open, &fixed["design"]).await, first);
+    assert_eq!(test.go_back(&later, &fixed["design"]).await, later_kept);
+    test.restart().await;
+    assert_eq!(test.made(&later).await, later_kept);
+    test.answer(&later, &first["design"]).await;
+    assert_eq!(test.made(&later).await, later_kept, "it's answered once");
+}
+
+#[tokio::test]
+async fn answering_ends_what_was_being_written() {
+    let test = Test::new().await;
+    let reference = test.make(1, "A form", json!({ "n": 1 })).await;
+    let ui = test.made(&reference).await;
+    test.fail(Some("hangs")).await;
+    let body = json!({ "design": ui["design"], "wrong": "", "errors": [] });
+    test.as_user("1", "POST", &format!("{reference}/fix"), body).await;
+    test.answer(&reference, &ui["design"]).await;
+    let kept = test.made(&reference).await;
+    assert_eq!((&kept["design"], &kept["answered"]), (&ui["design"], &json!(true)));
+
+    // It broke in another tab, and is answered in the one where it works.
+    test.fail(None).await;
+    let reference = test.make(1, "A list", json!({ "n": 1 })).await;
+    let ui = test.made(&reference).await;
+    test.report(&reference, &ui["design"], "x").await;
+    test.answer(&reference, &ui["design"]).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(test.made(&reference).await["design"], ui["design"]);
+}
+
+#[tokio::test]
+async fn lists_its_uis_and_its_skill() {
     let test = Test::new().await;
     let (_, uis) = test.send("GET", "/ai/v1/ui", AGENT, Value::Null).await;
     assert_eq!((&uis[0]["name"], &uis[0]["path"]), (&json!("show"), &json!("/show")));
+    assert_eq!((&uis[1]["name"], &uis[1]["path"]), (&json!("ask"), &json!("/ask")));
+    assert_eq!((&uis[0]["answers"], &uis[1]["answers"]), (&Value::Null, &json!(true)));
     let (_, skills) = test.send("GET", "/ai/v1/skills", AGENT, Value::Null).await;
     assert_eq!(skills[0]["name"], "making-uis");
     let request = Request::get("/ai/v1/skills/making-uis/SKILL.md").body(Body::empty()).unwrap();

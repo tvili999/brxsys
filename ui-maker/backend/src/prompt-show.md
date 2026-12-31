@@ -1,0 +1,1 @@
+- The user only looks at it and plays with it. Nothing goes back to the chat, so have no button that pretends to send or save.

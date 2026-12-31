@@ -2,7 +2,8 @@
 //! the code a model wrote. A design is used again for every request with the same key by its user,
 //! and is never changed: when one breaks with some data, that UI gets a new design, and the UIs it
 //! works in stay as they are. When the user says that something is wrong with one, all the UIs that
-//! show it get the new design, and all of them go back when the user does.
+//! show it get the new design, and all of them go back when the user does. One that the user answered
+//! keeps its design from then on.
 
 use std::{
     collections::HashMap,
@@ -50,12 +51,15 @@ pub struct Ui {
     user_id: i64,
     description: String,
     input: String,
+    /// The JSON Schema of the answer, when it takes one.
+    output: Option<String>,
     key: String,
     level: Level,
     pub state: String,
     pub design_id: Option<i64>,
     pub fixes: i64,
     pub fixing: bool,
+    pub answered: bool,
     pub error: Option<String>,
 }
 
@@ -112,13 +116,15 @@ impl Maker {
         let key = request.key();
         let design = self.design_for(user, &key, 0).await?;
         let ui: Ui = sqlx::query_as(
-            "INSERT INTO uis (reference, user_id, description, input, key, level, state, design_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+            "INSERT INTO uis (reference, user_id, description, input, output, key, level, state,
+                              design_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
         )
         .bind(&reference)
         .bind(user)
         .bind(&request.description)
         .bind(request.input.to_string())
+        .bind(request.output.as_ref().map(ToString::to_string))
         .bind(key)
         .bind(request.level)
         .bind(if design.is_some() { "ready" } else { "making" })
@@ -160,7 +166,7 @@ impl Maker {
         // A fix the user asked for meanwhile isn't lost: `write` finds it.
         let again: Option<Ui> = sqlx::query_as(
             "UPDATE uis SET state = 'making', fixing = 0, error = NULL, fixes = fixes + 1
-             WHERE id = ? AND state = 'ready' AND design_id = ? AND fixes < ? RETURNING *",
+             WHERE id = ? AND state = 'ready' AND design_id = ? AND NOT answered AND fixes < ? RETURNING *",
         )
         .bind(ui.id)
         .bind(design)
@@ -193,11 +199,12 @@ impl Maker {
 
     /// The user says that something is wrong with the design `ui` shows, maybe `wrong`, and `errors`
     /// is what failed while it was open: has it written again. The UI stays as it is meanwhile. One
-    /// that shows another design by now, or is being fixed already, is left alone.
+    /// that shows another design by now, is being fixed already or is answered is left alone.
     pub async fn fix(&self, ui: &Ui, design: i64, wrong: &str, errors: &[String]) -> sqlx::Result<()> {
         let changed: Option<Ui> = sqlx::query_as(
             "UPDATE uis SET fixing = 1, error = iif(state = 'ready', NULL, error)
-             WHERE id = ? AND design_id = ? AND state != 'making' AND NOT fixing RETURNING *",
+             WHERE id = ? AND design_id = ? AND state != 'making' AND NOT fixing AND NOT answered
+             RETURNING *",
         )
         .bind(ui.id)
         .bind(design)
@@ -221,7 +228,7 @@ impl Maker {
     /// The user wants the design back that `design` replaced. As with a fix, that's for all the UIs
     /// that show it, and it isn't used for another one.
     pub async fn go_back(&self, ui: &Ui, design: i64) -> sqlx::Result<()> {
-        if ui.design_id != Some(design) || ui.state != "ready" || ui.fixing {
+        if ui.design_id != Some(design) || ui.state != "ready" || ui.fixing || ui.answered {
             return Ok(());
         }
         let Some(before) = self.design(design).await?.before_id else {
@@ -230,7 +237,7 @@ impl Maker {
         let mut changes = self.db.begin().await?;
         sqlx::query(
             "UPDATE uis SET design_id = ?, fixes = 0, error = NULL
-             WHERE user_id = ? AND design_id = ? AND state = 'ready' AND NOT fixing",
+             WHERE user_id = ? AND design_id = ? AND state = 'ready' AND NOT fixing AND NOT answered",
         )
         .bind(before)
         .bind(ui.user_id)
@@ -242,6 +249,22 @@ impl Maker {
             .execute(&mut *changes)
             .await?;
         changes.commit().await
+    }
+
+    /// The user answered `ui` while it showed `design`: that's what it shows from now on, also when it was
+    /// being written again meanwhile. Only the first time counts.
+    pub async fn answered(&self, ui: &Ui, design: i64) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE uis SET answered = 1, state = 'ready', design_id = d.id, fixing = 0, error = NULL
+             FROM designs AS d
+             WHERE uis.id = ? AND NOT uis.answered
+                   AND d.id = ? AND d.user_id = uis.user_id AND d.key = uis.key",
+        )
+        .bind(ui.id)
+        .bind(design)
+        .execute(&self.db)
+        .await
+        .map(drop)
     }
 
     /// Makes a UI that failed from the beginning. One that didn't fail, or is tried again already,
@@ -308,13 +331,11 @@ impl Maker {
 
     /// Shows the fix the user asked for, in `ui` and wherever else the design it's for is shown. One
     /// that's being fixed itself waits for its own.
-    ///
-    /// An answered UI has to be left out, here and in `go_back`, once there's one that takes answers:
-    /// `show` takes none.
     async fn replace(&self, ui: &Ui, wrong: i64, design: i64) -> sqlx::Result<()> {
         sqlx::query(
             "UPDATE uis SET state = 'ready', design_id = ?, fixing = 0, fixes = 0, error = NULL
-             WHERE user_id = ? AND design_id = ? AND state != 'making' AND (id = ? OR NOT fixing)",
+             WHERE user_id = ? AND design_id = ? AND state != 'making' AND (id = ? OR NOT fixing)
+                   AND NOT answered",
         )
         .bind(design)
         .bind(ui.user_id)
@@ -344,7 +365,7 @@ impl Maker {
         };
         let changed = sqlx::query(
             "UPDATE uis SET state = ?, design_id = ?, fixing = 0, error = ?
-             WHERE id = ? AND state = ? AND design_id IS ?",
+             WHERE id = ? AND state = ? AND design_id IS ? AND NOT answered",
         )
         .bind(if before.is_some() { "ready" } else { "failed" })
         .bind(before.or(design))
@@ -377,6 +398,7 @@ impl Maker {
         let request = Request {
             description: ui.description.clone(),
             input: serde_json::from_str(&ui.input).unwrap_or_default(),
+            output: ui.output.as_deref().map(|output| serde_json::from_str(output).unwrap_or_default()),
             level: ui.level,
         };
         let mut messages = vec![message(Role::User, request.message())];
@@ -387,7 +409,8 @@ impl Maker {
         let chosen = self.settings.chosen(ui.level).await.map_err(failed)?;
         let started = Instant::now();
         let progress = |bytes| self.set_progress(ui.id, Some(bytes));
-        let written = self.models.write(ui.level, chosen.as_ref(), messages, progress).await?;
+        let written =
+            self.models.write(ui.level, chosen.as_ref(), request.system(), messages, progress).await?;
         let took = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
         tracing::info!(ui = ui.id, level = ui.level.as_str(), model = written.model, took_ms = took, "made a UI");
         let usage = written.usage;
