@@ -132,7 +132,7 @@ mod tests {
     #[test]
     fn checks_a_view() {
         let view = |changes: serde_json::Value| {
-            let mut view = json!({ "name": "review", "title": "MR", "path": "/task" });
+            let mut view = json!({ "name": "review", "title": "Changes", "path": "/task" });
             view.as_object_mut()
                 .unwrap()
                 .extend(changes.as_object().unwrap().clone());

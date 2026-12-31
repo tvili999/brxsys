@@ -1,6 +1,6 @@
 # The build context is the repo root: send only what the release image needs.
 *
-!merge-requests/provider-api
+!repos/provider-api
 !review-test/backend
 
 **/target

@@ -1,8 +1,8 @@
 # Review test
 
 A review provider with sample data: made-up merge requests at `https://git.example.com/`, to try the
-`merge-requests` package with, and to copy when writing a provider. The contract is in
-[`merge-requests/provider-api`](../merge-requests/provider-api/README.md).
+`repos` package with, and to copy when writing a provider. The contract is in
+[`repos/provider-api`](../repos/provider-api/README.md).
 
 Its page lists the addresses of the samples, with what each is there to show: a usual merge request,
 every kind of file, 300 files with 20,000 changed lines, one without changes, one that gets a new
