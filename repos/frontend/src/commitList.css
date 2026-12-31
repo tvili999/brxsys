@@ -1,0 +1,119 @@
+.commit-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 5;
+  width: min(100%, 760px);
+  max-height: min(70dvh, 520px);
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--bx-line);
+  border-radius: 16px;
+  background: var(--bx-surface);
+  box-shadow: var(--bx-shadow-overlay);
+}
+
+.commit-list {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.commit-list-all {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--bx-line);
+}
+
+.commit-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 2px 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--bx-text);
+  font-size: var(--bx-text-small);
+  text-align: left;
+  cursor: pointer;
+}
+
+.commit-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.commit-row > * {
+  grid-row: 1 / span 2;
+}
+
+.commit-row .lucide {
+  width: 16px;
+  height: 16px;
+  color: var(--bx-text-2);
+}
+
+.commit-row[aria-current] {
+  background: var(--bx-accent-soft);
+}
+
+.commit-row[aria-current] .lucide {
+  color: var(--bx-accent-text);
+}
+
+.commit-row > .commit-row-title {
+  grid-column: 2;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit-row > .commit-row-title:has(+ .commit-row-by) {
+  grid-row: 1;
+}
+
+.commit-row > .commit-row-by {
+  display: flex;
+  grid-row: 2;
+  grid-column: 2;
+  gap: 6px;
+  color: var(--bx-text-2);
+  font-size: 12px;
+}
+
+.commit-row > .line-counts {
+  grid-column: 3;
+}
+
+.commit-row > .commit-row-check {
+  grid-column: 4;
+}
+
+.commit-row-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .commit-row:not([aria-current]):hover {
+    background: var(--bx-surface-2);
+  }
+}
+
+@media (width < 640px) {
+  .commit-row {
+    padding-inline: 10px;
+  }
+
+  .commit-row .commit-row-check {
+    display: none;
+  }
+}

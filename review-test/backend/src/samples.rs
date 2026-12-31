@@ -1,12 +1,15 @@
 //! The sample merge requests. All of them are made up, and so is where they are.
 
 mod automation;
+mod commits;
 mod every_kind;
 mod large;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use brxsys_review_provider_api::{File, Files, Review, State};
+use brxsys_review_provider_api::{Commit, Commits, File, Files, Review, State};
+
+use commits::SampleCommit;
 
 pub const HOST: &str = "git.example.com";
 pub const ADDRESS: &str = "https://git.example.com/";
@@ -21,6 +24,7 @@ pub struct Sample {
     source_branch: &'static str,
     pub behaviour: Behaviour,
     changes: fn() -> Vec<File>,
+    commits: fn() -> Vec<SampleCommit>,
     /// Whether it gets a new version every minute.
     moving: bool,
 }
@@ -61,6 +65,41 @@ impl Sample {
         }
     }
 
+    pub fn commits(&self) -> Commits {
+        let commits = self.named_commits().into_iter().enumerate();
+        Commits {
+            version: self.version(),
+            commits: commits
+                .map(|(position, (id, commit))| commit.describe(id, position))
+                .collect(),
+        }
+    }
+
+    pub fn commit(&self, id: &str) -> Option<Commit> {
+        self.commits().commits.into_iter().find(|it| it.id == id)
+    }
+
+    pub fn commit_files(&self, id: &str) -> Option<Files> {
+        let mut commits = self.named_commits().into_iter();
+        let (id, commit) = commits.find(|(it, _)| it == id)?;
+        Some(Files {
+            version: id,
+            files: commit.files,
+            incomplete: false,
+        })
+    }
+
+    fn named_commits(&self) -> Vec<(String, SampleCommit)> {
+        let commits = (self.commits)();
+        let last = commits.len().saturating_sub(1);
+        let name = |(position, commit)| {
+            let amended_in = (position == last).then(|| self.version());
+            let id = commits::id_of((self.number, position, amended_in));
+            (id, commit)
+        };
+        commits.into_iter().enumerate().map(name).collect()
+    }
+
     fn version(&self) -> String {
         if !self.moving {
             return "1".into();
@@ -78,7 +117,7 @@ pub fn number_in(url: &str) -> Option<u32> {
 }
 
 pub fn all() -> Vec<Sample> {
-    let sample = |number, about, title, changes| Sample {
+    let sample = |number, about, title, changes, commits| Sample {
         number,
         about,
         title,
@@ -86,11 +125,18 @@ pub fn all() -> Vec<Sample> {
         source_branch: "34-run-on-card",
         behaviour: Behaviour::Normal,
         changes,
+        commits,
         moving: false,
     };
     const AUTOMATION: &str = "Run a stage’s automation when a card enters it";
     vec![
-        sample(41, "A usual one", AUTOMATION, automation::files),
+        sample(
+            41,
+            "A usual one",
+            AUTOMATION,
+            automation::files,
+            commits::of_automation,
+        ),
         Sample {
             state: State::Draft,
             source_branch: "feature/<i>every-kind</i>-of-file-and-a-long-branch-name-to-go-with-it",
@@ -99,6 +145,7 @@ pub fn all() -> Vec<Sample> {
                 "Every kind of file, and texts that are easy to show wrong",
                 "Escape <script>alert(\"&amp;\")</script> & <b>friends</b>",
                 every_kind::files,
+                commits::of_every_kind,
             )
         },
         Sample {
@@ -108,6 +155,7 @@ pub fn all() -> Vec<Sample> {
                 "300 files with 20,000 changed lines",
                 "Move every module to the new format",
                 large::files,
+                commits::of_large,
             )
         },
         Sample {
@@ -117,28 +165,55 @@ pub fn all() -> Vec<Sample> {
                 "Needs a connected account",
                 AUTOMATION,
                 automation::files,
+                commits::of_automation,
             )
         },
         Sample {
             state: State::Closed,
-            ..sample(45, "Without changes", "Prepare the next one", Vec::new)
+            ..sample(
+                45,
+                "Without changes",
+                "Prepare the next one",
+                Vec::new,
+                commits::none,
+            )
         },
         Sample {
             behaviour: Behaviour::Slow,
-            ..sample(46, "Answers slowly", AUTOMATION, automation::files)
+            ..sample(
+                46,
+                "Answers slowly",
+                AUTOMATION,
+                automation::files,
+                commits::of_automation,
+            )
         },
         Sample {
             behaviour: Behaviour::Down,
-            ..sample(47, "Its host can't be reached", AUTOMATION, Vec::new)
+            ..sample(
+                47,
+                "Its host can't be reached",
+                AUTOMATION,
+                Vec::new,
+                commits::none,
+            )
         },
         Sample {
             moving: true,
             ..sample(
                 48,
-                "Gets a new version every minute",
+                "Gets a new version every minute, whose last commit is another one",
                 AUTOMATION,
                 automation::files,
+                commits::of_automation,
             )
         },
+        sample(
+            49,
+            "120 commits",
+            "Write a note every hour",
+            commits::files_of_many,
+            commits::many,
+        ),
     ]
 }

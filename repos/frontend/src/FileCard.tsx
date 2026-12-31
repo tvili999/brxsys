@@ -1,7 +1,7 @@
-import { copyText, IconButton } from '@brxsys/ui-kit'
-import { Check, ChevronDown, ChevronRight, Copy, MessageSquare } from '@brxsys/ui-kit/icons'
-import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronRight, MessageSquare } from '@brxsys/ui-kit/icons'
+import { memo, useCallback, useMemo, type ReactNode } from 'react'
 import { ChangePill } from './ChangePill'
+import { CopyButton } from './CopyButton'
 import { elementId, whyNoLines, type Item } from './files'
 import type { FileTalk, Thing } from './grouped'
 import { LineCounts } from './LineCounts'
@@ -51,7 +51,7 @@ export const FileCard = memo(function FileCard(props: FileCardProps) {
         </button>
         <LineCounts added={file.added} removed={file.removed} />
         <ChangePill change={file.change} />
-        <CopyPath path={path} />
+        <CopyButton text={path} label="Copy the path" className="file-copy" />
         {talk && talk.comments > 0 && (
           <button type="button" className="file-talk" onClick={() => onGo(talk.things.find(({ discussion }) => discussion)!)}>
             <MessageSquare aria-hidden />
@@ -101,23 +101,4 @@ function layOut(talk: FileTalk | null): { under: Map<number, ReactNode>; below: 
   }
   const under = new Map([...rows].map(([row, things]) => [row, <Things key={row} things={things} />]))
   return { under, below: below.length > 0 && <Things things={below} /> }
-}
-
-function CopyPath({ path }: { path: string }) {
-  const [copied, setCopied] = useState(false)
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 1500)
-    return () => clearTimeout(timer)
-  }, [copied])
-  return (
-    <IconButton
-      size="sm"
-      variant="ghost"
-      className="file-copy"
-      icon={copied ? <Check /> : <Copy />}
-      label={copied ? 'Copied' : 'Copy the path'}
-      onClick={async () => setCopied(await copyText(path))}
-    />
-  )
 }

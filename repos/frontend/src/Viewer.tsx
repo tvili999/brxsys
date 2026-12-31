@@ -4,8 +4,15 @@ import { Loading, ProblemNotice } from './Notice'
 import { system } from './session'
 import { useReview } from './useReview'
 
+type ViewerProps = {
+  address: string
+  commit: string | null
+  onCommit: (commit: string | null) => void
+  inTask?: boolean
+}
+
 /** The merge request at an address, or why it isn't shown. */
-export function Viewer({ address, inTask = false }: { address: string; inTask?: boolean }) {
+export function Viewer({ address, commit, onCommit, inTask = false }: ViewerProps) {
   const { shown, outdated, updating, retry, connect, update } = useReview(system, address)
   switch (shown.state) {
     case 'loading':
@@ -21,6 +28,8 @@ export function Viewer({ address, inTask = false }: { address: string; inTask?: 
           files={shown.files}
           provider={shown.provider}
           address={address}
+          commit={commit}
+          onCommit={onCommit}
           onConnect={connect}
           titled={!inTask}
           news={outdated ? { coming: updating, show: update } : null}
