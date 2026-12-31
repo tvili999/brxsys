@@ -51,6 +51,8 @@ pub struct Ui {
     user_id: i64,
     description: String,
     input: String,
+    /// The JSON Schema of the answer, when it takes one.
+    output: Option<String>,
     key: String,
     level: Level,
     pub state: String,
@@ -114,13 +116,15 @@ impl Maker {
         let key = request.key();
         let design = self.design_for(user, &key, 0).await?;
         let ui: Ui = sqlx::query_as(
-            "INSERT INTO uis (reference, user_id, description, input, key, level, state, design_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+            "INSERT INTO uis (reference, user_id, description, input, output, key, level, state,
+                              design_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
         )
         .bind(&reference)
         .bind(user)
         .bind(&request.description)
         .bind(request.input.to_string())
+        .bind(request.output.as_ref().map(ToString::to_string))
         .bind(key)
         .bind(request.level)
         .bind(if design.is_some() { "ready" } else { "making" })
@@ -394,6 +398,7 @@ impl Maker {
         let request = Request {
             description: ui.description.clone(),
             input: serde_json::from_str(&ui.input).unwrap_or_default(),
+            output: ui.output.as_deref().map(|output| serde_json::from_str(output).unwrap_or_default()),
             level: ui.level,
         };
         let mut messages = vec![message(Role::User, request.message())];
@@ -404,7 +409,8 @@ impl Maker {
         let chosen = self.settings.chosen(ui.level).await.map_err(failed)?;
         let started = Instant::now();
         let progress = |bytes| self.set_progress(ui.id, Some(bytes));
-        let written = self.models.write(ui.level, chosen.as_ref(), messages, progress).await?;
+        let written =
+            self.models.write(ui.level, chosen.as_ref(), request.system(), messages, progress).await?;
         let took = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
         tracing::info!(ui = ui.id, level = ui.level.as_str(), model = written.model, took_ms = took, "made a UI");
         let usage = written.usage;

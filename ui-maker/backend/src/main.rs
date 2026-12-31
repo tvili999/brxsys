@@ -3,6 +3,7 @@ mod error;
 mod level;
 mod maker;
 mod models;
+mod output;
 mod request;
 mod settings;
 mod shape;

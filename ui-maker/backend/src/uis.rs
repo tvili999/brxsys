@@ -1,4 +1,4 @@
-//! The package's UI `show` for the agent's chat (the UI part of `brxsys-tool-api`), and what its page
+//! The package's UIs `show` and `ask` for the agent's chat (the UI part of `brxsys-tool-api`), and what its page
 //! asks for: how far a UI is and its code, only for the user it was made for.
 
 use axum::{
@@ -15,7 +15,7 @@ use crate::{
     error::ApiError,
     level::Level,
     maker::{Design, Maker, Ui},
-    request::Request,
+    request::{Kind, Request},
     user::{Backend, User},
 };
 
@@ -26,8 +26,8 @@ const MAX_WRONG_CHARS: usize = 2_000;
 pub fn router() -> Router<Maker> {
     Router::new()
         .route(UI_PATH, get(list))
-        .route("/ai/v1/ui/show/check", post(check))
-        .route("/ai/v1/ui/show/prepare", post(prepare))
+        .route("/ai/v1/ui/{name}/check", post(check))
+        .route("/ai/v1/ui/{name}/prepare", post(prepare))
 }
 
 /// The page's API, under `/api`.
@@ -42,43 +42,67 @@ pub fn api() -> Router<Maker> {
 }
 
 async fn list() -> Json<Vec<UiDefinition>> {
-    Json(vec![UiDefinition {
-        name: "show".into(),
-        description: "A UI made to order that shows something, such as a chart, a comparison or \
-                      values to try out: describe it and give its data."
-            .into(),
-        params: json!({
-            "type": "object",
-            "properties": {
-                "description": {
-                    "type": "string",
-                    "description": "What it's for, what's on it and what the user can do. Not the \
-                                    data. At most 4000 characters.",
-                },
-                "input": {
-                    "type": "object",
-                    "description": "The data it shows, at most 15000 bytes as JSON.",
-                },
-                "level": {
-                    "type": "string",
-                    "enum": Level::ALL,
-                    "default": Level::default(),
-                    "description": "How capable a model writes it. `capable` takes longer and costs \
-                                    more: only for a complex UI, such as a visualization with \
-                                    several linked parts, a simulation or a drawing of its own kind.",
-                },
-            },
-            "required": ["description", "input"],
-            "additionalProperties": false,
-        }),
-        path: "/show".into(),
-        display: vec![Display::Block],
-        answers: false,
-    }])
+    Json(Kind::ALL.map(definition).into())
 }
 
-async fn check(Json(check): Json<UiCheck>) -> Result<StatusCode, ApiError> {
-    Request::read(&check.params).map_err(ApiError::BadRequest)?;
+fn definition(kind: Kind) -> UiDefinition {
+    let mut params = json!({
+        "type": "object",
+        "properties": {
+            "description": {
+                "type": "string",
+                "description": "What it's for, what's on it and what the user can do. Not the \
+                                data. At most 4000 characters.",
+            },
+            "input": {
+                "type": "object",
+                "description": "The data it shows, at most 15000 bytes as JSON.",
+            },
+            "level": {
+                "type": "string",
+                "enum": Level::ALL,
+                "default": Level::default(),
+                "description": "How capable a model writes it. `capable` takes longer and costs \
+                                more: only for a complex UI, such as a visualization with \
+                                several linked parts, a simulation or a drawing of its own kind.",
+            },
+        },
+        "required": ["description", "input"],
+        "additionalProperties": false,
+    });
+    let description = match kind {
+        Kind::Show => {
+            "A UI made to order that shows something, such as a chart, a comparison or values to try \
+             out: describe it and give its data."
+        }
+        Kind::Ask => {
+            params["properties"]["output"] = json!({
+                "type": "object",
+                "description": "JSON Schema of the answer: an object with `properties`. The answer \
+                                fits it. Never ask for a secret.",
+            });
+            params["required"] = json!(["description", "input", "output"]);
+            "A UI made to order that the user answers, such as several decisions on one form, or items \
+             to pick and put in order: describe it, give its data and the shape of the answer."
+        }
+    };
+    UiDefinition {
+        name: kind.as_str().into(),
+        description: description.into(),
+        params,
+        path: format!("/{}", kind.as_str()),
+        display: vec![Display::Block],
+        answers: kind == Kind::Ask,
+    }
+}
+
+fn read(name: &str, check: &UiCheck) -> Result<Request, ApiError> {
+    let kind = Kind::parse(name).ok_or(ApiError::NotFound)?;
+    Request::read(kind, &check.params).map_err(ApiError::BadRequest)
+}
+
+async fn check(Path(name): Path<String>, Json(check): Json<UiCheck>) -> Result<StatusCode, ApiError> {
+    read(&name, &check)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -86,9 +110,10 @@ async fn check(Json(check): Json<UiCheck>) -> Result<StatusCode, ApiError> {
 async fn prepare(
     _: Backend,
     State(maker): State<Maker>,
+    Path(name): Path<String>,
     Json(check): Json<UiCheck>,
 ) -> Result<Json<UiPrepared>, ApiError> {
-    let request = Request::read(&check.params).map_err(ApiError::BadRequest)?;
+    let request = read(&name, &check)?;
     let user = check
         .user
         .ok_or_else(|| ApiError::BadRequest("a UI is made for a user".into()))?;

@@ -16,8 +16,6 @@ use tokio::time::timeout;
 
 use crate::{level::Level, settings::Chosen};
 
-/// What a model that writes UIs is told.
-const PROMPT: &str = include_str!("prompt.md");
 /// The biggest a UI may be, in bytes. One that gets there won't end well.
 const MAX_HTML_BYTES: usize = 60_000;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -143,17 +141,18 @@ impl Models {
         }
     }
 
-    /// Has the model of `level`, which is `chosen` if the user chose one, answer `messages` with a UI.
-    /// `on_text` hears how many bytes there are so far. An error is for the user.
+    /// Has the model of `level`, which is `chosen` if the user chose one, answer `messages` with a UI
+    /// as `system` says. `on_text` hears how many bytes there are so far. An error is for the user.
     pub async fn write(
         &self,
         level: Level,
         chosen: Option<&Chosen>,
+        system: String,
         messages: Vec<Message>,
         on_text: impl Fn(usize),
     ) -> Result<Written, String> {
         let choice = self.choose(level, chosen).await?;
-        let (text, usage) = timeout(TOTAL_TIMEOUT, self.answer(&choice, messages, on_text))
+        let (text, usage) = timeout(TOTAL_TIMEOUT, self.answer(&choice, system, messages, on_text))
             .await
             .map_err(|_| "the model took too long")??;
         let html = without_fence(&text);
@@ -210,13 +209,14 @@ impl Models {
     async fn answer(
         &self,
         choice: &Choice,
+        system: String,
         messages: Vec<Message>,
         on_text: impl Fn(usize),
     ) -> Result<(String, Usage), String> {
         let request = MessagesRequest {
             model: choice.model.clone(),
             effort: choice.effort,
-            system: Some(PROMPT.into()),
+            system: Some(system),
             messages,
             tools: Vec::new(),
             session: None,

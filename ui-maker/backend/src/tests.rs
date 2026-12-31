@@ -158,8 +158,9 @@ impl Test {
     }
 
     async fn make_from(&self, user: i64, params: Value) -> String {
+        let kind = if params["output"].is_null() { "show" } else { "ask" };
         let body = json!({ "params": params, "session": "1", "user": user });
-        let (status, made) = self.send("POST", "/ai/v1/ui/show/prepare", AGENT, body).await;
+        let (status, made) = self.send("POST", &format!("/ai/v1/ui/{kind}/prepare"), AGENT, body).await;
         assert_eq!(status, StatusCode::OK, "{made}");
         made["reference"].as_str().unwrap().to_owned()
     }
@@ -334,6 +335,16 @@ async fn checking_makes_nothing() {
     let (status, body) = check(json!({ "description": "x", "input": {}, "level": "opus" })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["error"].as_str().unwrap().contains("\"capable\""), "{body}");
+    let output = json!({ "type": "object", "properties": { "password": { "type": "string" } } });
+    for step in ["check", "prepare"] {
+        let params = json!({ "description": "x", "input": {}, "output": output });
+        let body = json!({ "params": params, "session": "1", "user": 1 });
+        let (status, body) = test.send("POST", &format!("/ai/v1/ui/ask/{step}"), AGENT, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body["error"].as_str().unwrap().contains("vault/request"), "{body}");
+    }
+    let body = json!({ "params": { "description": "x", "input": {} }, "session": "1", "user": 1 });
+    assert_eq!(test.send("POST", "/ai/v1/ui/other/check", AGENT, body).await.0, StatusCode::NOT_FOUND);
     assert_eq!(test.asked().await, 0);
 }
 
@@ -556,6 +567,37 @@ async fn a_ui_that_breaks_while_it_is_fixed_gets_the_fix() {
 }
 
 #[tokio::test]
+async fn one_to_answer_is_made_for_its_answer() {
+    let mut test = Test::new().await;
+    let ask = |kind: &str| {
+        let output = json!({ "type": "object", "properties": { "pick": { "type": kind } } });
+        json!({ "description": "A list", "input": { "n": 1 }, "output": output })
+    };
+    let show = test.make(1, "A list", json!({ "n": 1 })).await;
+    let show = test.made(&show).await;
+    let first = test.make_from(1, ask("integer")).await;
+    let ui = test.made(&first).await;
+    let other = test.make_from(1, ask("string")).await;
+    let other = test.made(&other).await;
+    assert!(ui["design"] != show["design"] && ui["design"] != other["design"]);
+    let again = test.make_from(1, ask("integer")).await;
+    assert_eq!(test.made(&again).await, ui);
+    test.restart().await;
+    test.fixed(&first, "x", &[]).await;
+
+    let asked = test.provider.asked.lock().await;
+    let asks: Vec<bool> = asked
+        .iter()
+        .map(|request| {
+            let told = request.system.as_ref().unwrap().contains("ui.submit(value)");
+            assert_eq!(told, request.messages[0].text().contains("JSON Schema of the answer"));
+            told
+        })
+        .collect();
+    assert_eq!(asks, [false, true, true, true], "a fix is told of the answer too");
+}
+
+#[tokio::test]
 async fn an_answered_ui_stays_as_it_is() {
     let mut test = Test::new().await;
     let answered = test.make(1, "A form", json!({ "n": 1 })).await;
@@ -614,10 +656,12 @@ async fn answering_ends_what_was_being_written() {
 }
 
 #[tokio::test]
-async fn lists_its_ui_and_its_skill() {
+async fn lists_its_uis_and_its_skill() {
     let test = Test::new().await;
     let (_, uis) = test.send("GET", "/ai/v1/ui", AGENT, Value::Null).await;
     assert_eq!((&uis[0]["name"], &uis[0]["path"]), (&json!("show"), &json!("/show")));
+    assert_eq!((&uis[1]["name"], &uis[1]["path"]), (&json!("ask"), &json!("/ask")));
+    assert_eq!((&uis[0]["answers"], &uis[1]["answers"]), (&Value::Null, &json!(true)));
     let (_, skills) = test.send("GET", "/ai/v1/skills", AGENT, Value::Null).await;
     assert_eq!(skills[0]["name"], "making-uis");
     let request = Request::get("/ai/v1/skills/making-uis/SKILL.md").body(Body::empty()).unwrap();
