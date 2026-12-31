@@ -22,6 +22,11 @@ use crate::{
 /// The longest that what the user says is wrong may be, in characters.
 const MAX_WRONG_CHARS: usize = 2_000;
 
+/// Why there's no `ask` in an automation, for its model: what to do instead of waiting.
+const NOBODY_ANSWERS: &str = "nobody is there to answer: an automation or a script started this reply, \
+     not the user. Don't wait for an answer. Go on without it: decide yourself and say what you chose, \
+     or, when only the user can decide, end with what you need from them, as your instructions say";
+
 /// The paths the agent calls. The list isn't secret: anyone may read it.
 pub fn router() -> Router<Maker> {
     Router::new()
@@ -98,6 +103,9 @@ fn definition(kind: Kind) -> UiDefinition {
 
 fn read(name: &str, check: &UiCheck) -> Result<Request, ApiError> {
     let kind = Kind::parse(name).ok_or(ApiError::NotFound)?;
+    if kind == Kind::Ask && check.unattended {
+        return Err(ApiError::Forbidden(NOBODY_ANSWERS));
+    }
     Request::read(kind, &check.params).map_err(ApiError::BadRequest)
 }
 

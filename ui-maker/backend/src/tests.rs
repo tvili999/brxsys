@@ -723,6 +723,24 @@ async fn a_chosen_model_that_is_gone_is_not_replaced() {
 }
 
 #[tokio::test]
+async fn asks_only_where_somebody_answers() {
+    let test = Test::new().await;
+    let output = json!({ "type": "object", "properties": { "a": { "type": "string" } } });
+    let params = json!({ "description": "x", "input": {}, "output": output });
+    let send = async |kind: &str, step: &str, unattended: bool| {
+        let body = json!({ "params": params, "session": "1", "user": 1, "unattended": unattended });
+        test.send("POST", &format!("/ai/v1/ui/{kind}/{step}"), AGENT, body).await
+    };
+    for step in ["check", "prepare"] {
+        let (status, refused) = send("ask", step, true).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(refused["error"].as_str().unwrap().starts_with("nobody is there to answer"), "{refused}");
+        assert!(send("ask", step, false).await.0.is_success());
+        assert!(send("show", step, true).await.0.is_success(), "there may be someone who looks later");
+    }
+}
+
+#[tokio::test]
 async fn the_settings_say_what_is_used() {
     let test = Test::new().await;
     let (_, settings) = test.send("GET", "/api/settings", USER, Value::Null).await;
