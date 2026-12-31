@@ -33,5 +33,6 @@ Never put a secret in either: they're stored with the conversation.
 ```
 
 While it's made, the page shows how far it is, and when it fails, why, with a button to try again. You
-don't hear of either. When the user says that a UI doesn't fit, make another one with a better
-description.
+don't hear of either. When something in a UI doesn't work or looks wrong, the user can have it fixed in its
+place: the three dots above it, then **Something's wrong**. Tell them so when they say a UI is broken. When
+it isn't what they need, make another one with a better description.

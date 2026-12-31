@@ -13,6 +13,16 @@ the reply.
 4. When the UI fails while it starts, or shows nothing, the error goes back to the model, at most twice. After that,
    or when the model fails, the page says why, with **Try again**.
 
+**Something's wrong**, in the three-dot menu above each UI, has a UI written again that runs but isn't right. The model
+gets its code, what the user says is wrong, if anything, and the errors it had while it was open. The agent isn't asked
+and hears nothing of it.
+
+- The UI stays as it is until the fix is there, and also when the fix fails or doesn't run.
+- The fix is for every UI of the user that shows the same code, and so is **Go back to the one before**, which the menu
+  has after a fix. Each fix knows which code it replaced, so going back works at any time, one step after the other.
+- One that's answered stays as it is.
+- Safari doesn't say what an error in the frame was, only that there was one. There it helps to describe the problem.
+
 **A UI is used again** for the same description with data of the same shape: the same keys and kinds of values, whatever
 the values are. The code is kept in the database, so UIs in old chats still show after a restart, or with another model.
 Each user has their own, because the code may have something of the data it was written for in it.
@@ -28,7 +38,7 @@ The generated code isn't trusted: a model wrote it, from data that may come from
   around it, the user's session or any storage, and can't open windows, submit forms or navigate the page.
 - The frame's Content-Security-Policy allows no network. The page's own policy (`frame-src 'none'` in
   `frontend/index.html`) keeps the frame from going to another address.
-- The page takes only its height, that it started, and an error from it, and gives it only the data and the theme.
+- The page takes only its height, that it started, and errors from it, and gives it only the data and the theme.
 
 What stays possible:
 
@@ -40,4 +50,5 @@ What stays possible:
 
 - `backend/src/uis.rs`: what the agent and the page call. `maker.rs`: making the UIs and keeping them. `models.rs`:
   choosing a model and asking it. `prompt.md`: what the model is told. `shape.rs`: the shape of data.
-- `frontend/src/making.ts`: the state of a UI on the page. `frontend/src/frame/`: the sandboxed frame.
+- `frontend/src/making.ts`: the state of a UI on the page. `UiMenu.tsx`: its menu, drawn by the page and not by the
+  generated code, so it's there however broken that is. `frontend/src/frame/`: the sandboxed frame.
