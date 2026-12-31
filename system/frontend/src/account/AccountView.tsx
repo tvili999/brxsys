@@ -4,6 +4,7 @@ import type { Account } from './account'
 import { ConnectAccount } from './ConnectAccount'
 import { ConnectedAccount } from './ConnectedAccount'
 import { DisconnectModal } from './DisconnectModal'
+import { PasswordLoginStillOn } from './PasswordLoginStillOn'
 import type { AccountConnectionViewModel } from './useAccountConnection'
 
 type Props = {
@@ -13,7 +14,7 @@ type Props = {
 }
 
 export function AccountView({ account, connection, returnAddress }: Props) {
-  const { username, provider } = account
+  const { username, provider, passwordLoginOffWaitsFor } = account
   const failure =
     provider &&
     connection.connectFailure &&
@@ -39,6 +40,12 @@ export function AccountView({ account, connection, returnAddress }: Props) {
             title={provider.name}
             description={`Sign in to brxsys with your account at ${provider.name}.`}
           />
+          {passwordLoginOffWaitsFor && (
+            <PasswordLoginStillOn
+              adminUsername={passwordLoginOffWaitsFor}
+              providerName={provider.name}
+            />
+          )}
           {failure && <Banner title={failure.title}>{failure.nextStep}</Banner>}
           {account.connection ? (
             <ConnectedAccount

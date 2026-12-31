@@ -148,7 +148,10 @@ async fn main() {
     let admin_username = required_env("ADMIN_USERNAME");
     let admin_password = required_env("ADMIN_PASSWORD");
     let provider = auth::oidc::Settings::read(|name| env::var(name).ok())
-        .unwrap_or_else(|problem| panic!("{problem}"))
+        .unwrap_or_else(|problem| panic!("{problem}"));
+    let password_login = auth::PasswordLogin::read(|name| env::var(name).ok(), provider.is_some())
+        .unwrap_or_else(|problem| panic!("{problem}"));
+    let provider = provider
         .map(|settings| auth::oidc::Provider::new(settings, auth::oidc::TIME_LIMIT))
         .transpose()
         .expect("failed to set up the client of the identity provider");
@@ -168,7 +171,23 @@ async fn main() {
             .await
             .expect("failed to load JWT secret"),
     );
-    let oidc = auth::oidc::Oidc::new(db.clone(), Arc::clone(&jwt), provider, &admin_username);
+    let oidc = auth::oidc::Oidc::new(
+        db.clone(),
+        Arc::clone(&jwt),
+        provider,
+        password_login,
+        &admin_username,
+    );
+    let waits_for = oidc
+        .password_login_off_waits_for()
+        .await
+        .expect("failed to look up the admin's connected account");
+    if let Some(admin) = waits_for {
+        tracing::warn!(
+            username = %admin,
+            "PASSWORD_LOGIN is off, but password login still works until this user connects their account in Settings > Account"
+        );
+    }
     let files = files::Files::new(db.clone(), Arc::clone(&jwt), &data_dir)
         .await
         .expect("failed to set up the file store");

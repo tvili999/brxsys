@@ -131,6 +131,7 @@ cd system && docker compose up -d
 |---|---|---|
 | `ADMIN_USERNAME` | `admin` | Seeded admin user. |
 | `ADMIN_PASSWORD` | `admin` in dev, required in release | Its password. |
+| `PASSWORD_LOGIN` | `on` | `off` leaves only the [identity provider](#turning-password-login-off) to log in with. |
 | `LISTEN_ADDR` | `0.0.0.0:8080` | |
 | `DATA_DIR` | `/data` | |
 | `DATABASE_PATH` | `$DATA_DIR/db.sqlite` | |
@@ -162,6 +163,19 @@ Members of the group then get a user of their own at their first login. **Every 
 the system**, so the group should only have people you trust with it. The group is checked at every login:
 someone who left it can't log in again, but a login lasts up to 7 days, and API tokens stay valid until
 they're revoked.
+
+#### Turning password login off
+
+With `PASSWORD_LOGIN=off`, people log in only through the provider, so its second factor can't be gone
+around with a password. It needs the `OIDC_…` variables above, and takes effect **once the admin's account
+is connected** (the user in `ADMIN_USERNAME`), without another restart. Until then the password still
+works, and the log and **Settings > Account** say so.
+
+The login page then shows only the provider's button, `POST /api/auth/login` answers 403, and connected
+accounts can't be disconnected. Whoever is logged in stays logged in, and API tokens keep working.
+
+**To get back in when the provider is down**, remove `PASSWORD_LOGIN` on the server or set it to `on`, and
+restart the system. The admin can then sign in with `ADMIN_PASSWORD`.
 
 ### A mock identity provider
 
