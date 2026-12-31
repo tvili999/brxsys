@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Log in - Mock identity provider</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: 16px/1.5 system-ui, sans-serif;
+      }
+      main {
+        margin: 10vh auto 0;
+        max-width: 420px;
+        padding: 0 16px 48px;
+      }
+      h1 {
+        font-size: 20px;
+      }
+      form {
+        display: grid;
+        gap: 8px;
+      }
+      button {
+        cursor: pointer;
+        font: inherit;
+        overflow-wrap: anywhere;
+        padding: 10px 16px;
+        text-align: left;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Who logs in?</h1>
+      <form method="post">{people}</form>
+    </main>
+  </body>
+</html>
