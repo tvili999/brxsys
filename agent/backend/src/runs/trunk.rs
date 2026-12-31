@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use brxsys_provider_api::{Effort, Message as ProviderMessage, MessagesRequest};
+use sqlx::SqlitePool;
 
 use super::{
     Block, Context, Loader, Setup, Who, conversation_name, provider_messages, results_message,
@@ -67,20 +68,23 @@ pub struct Trunk {
 impl At {
     /// Where the session is now, answering with `model`.
     pub async fn of(context: &Context, session: &Session, model: &ModelChoice) -> Result<Self, ApiError> {
-        let run = context.runs.active.lock().unwrap().get(&session.id).map(|run| run.number);
-        if let Some(run) = run {
+        if let Some(run) = context.runs.number(session.id) {
             return Ok(Self::Run(run));
         }
-        let message = sqlx::query_scalar("SELECT MAX(id) FROM messages WHERE session_id = ?")
-            .bind(session.id)
-            .fetch_one(&context.db)
-            .await?;
         Ok(Self::Idle {
-            message,
+            message: Self::last_message(&context.db, session.id).await?,
             provider: model.provider.clone().unwrap_or_default(),
             model: model.model.clone().unwrap_or_default(),
             approvals: session.approvals.clone(),
         })
+    }
+
+    /// The session's last message.
+    pub async fn last_message(db: &SqlitePool, session: i64) -> Result<Option<i64>, ApiError> {
+        Ok(sqlx::query_scalar("SELECT MAX(id) FROM messages WHERE session_id = ?")
+            .bind(session)
+            .fetch_one(db)
+            .await?)
     }
 }
 

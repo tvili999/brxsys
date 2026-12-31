@@ -25,7 +25,7 @@ export type Bar = Span & {
 export type Entry = {
   /** Stays the same while it goes on: a phrase's is by its key, the others' by their event. */
   id: string
-  kind: 'phrase' | 'ignored' | 'turn' | VoicePurpose | 'spoken' | 'pause' | 'action' | 'edit' | 'send'
+  kind: 'phrase' | 'ignored' | 'turn' | VoicePurpose | 'spoken' | 'pause' | 'action' | 'news' | 'edit' | 'send'
   label: string
   at: number
   status: 'running' | 'done' | 'cancelled' | 'failed'
@@ -130,7 +130,8 @@ function callEntry({ started, end }: Call, first: number | null): Entry {
         ? [end.error, end.text].filter(Boolean).join(': ')
         : end.kind === 'call_finished' && end.not_for_me
           ? '[not for me]'
-          : end.text || (end.kind === 'call_finished' && end.tool ? `Calls ${end.tool}` : ''),
+          : end.text ||
+            (end.kind === 'call_finished' ? (end.tool ? `Calls ${end.tool}` : end.message ? 'Passes a message on' : '') : ''),
     bars: [
       {
         lane: started.purpose,
@@ -149,27 +150,41 @@ type ActionEvent<Kind> = Extract<VoiceEvent, { kind: Kind }>
 type Action = {
   started: ActionEvent<'action_started'>
   counting: ActionEvent<'action_counting'> | null
-  end: ActionEvent<'action_cancelled' | 'action_failed' | 'sent'> | null
+  /** The user talked on since. */
+  held?: boolean
+  end: ActionEvent<'action_cancelled' | 'action_failed' | 'sent' | 'message_sent'> | null
 }
 
 const STOPS: Record<VoiceStop, string> = {
   user: 'Cancelled by the user',
   speech: 'Cancelled, as the user talked on',
   edit: 'Cancelled, as the user edited the draft',
+  answer: 'Changed or withdrawn by the next answer',
   left: 'Cancelled, as the panel was closed or reloaded',
   restart: 'Cancelled, as the agent restarted',
 }
 
+const NEWS: Record<ActionEvent<'session_news'>['state'], string> = {
+  done: 'the session finished',
+  asks: 'the session waits for an answer',
+  failed: 'the session’s work failed',
+  approval: 'the session waits for an approval',
+  over: 'the session doesn’t wait any more',
+}
+
 /** How an action goes, or went. */
-function actionText({ counting, end }: Action): string {
+function actionText({ counting, held, end }: Action): string {
   switch (end?.kind) {
     case 'sent':
       return 'Sent the draft'
+    case 'message_sent':
+      return end.queued ? `In the session’s queue: ${end.text}` : `Sent: ${end.text}`
     case 'action_cancelled':
       return STOPS[end.by]
     case 'action_failed':
       return `Nothing sent: ${end.error}`
     default:
+      if (held) return 'Waits for the next answer, as the user talked on'
       return counting ? `Sends in ${seconds(counting.ms)}, unless it’s cancelled` : 'Waits for the draft'
   }
 }
@@ -177,7 +192,7 @@ function actionText({ counting, end }: Action): string {
 function actionEntry(action: Action): Entry {
   const { started, counting, end } = action
   const from = Date.parse(started.at)
-  const status = !end ? 'running' : end.kind === 'sent' ? 'done' : end.kind === 'action_failed' ? 'failed' : 'cancelled'
+  const status = !end ? 'running' : end.kind === 'sent' || end.kind === 'message_sent' ? 'done' : end.kind === 'action_failed' ? 'failed' : 'cancelled'
   // A restart is only noted once the agent is up again.
   const cutOff = end?.kind === 'action_cancelled' && end.by === 'restart'
   const counted = counting && Date.parse(counting.at)
@@ -257,7 +272,7 @@ function pauseEntry(event: ActionEvent<'speaking_paused'>): Entry {
 
 /** Which phrases a turn has: the ones said since the last. */
 function turnText(from: number, to: number): string {
-  if (from > to) return 'Asks the model again'
+  if (from > to) return 'Asks the model again, or for the news'
   if (from === to) return `Phrase ${to} goes to the model`
   return `Phrases ${from} ${to - from === 1 ? 'and' : 'to'} ${to} go to the model`
 }
@@ -343,11 +358,24 @@ export function entriesOf(events: readonly VoiceEvent[]): Entry[] {
         speaking = null
         break
       case 'action_counting':
-        goOn(event.action, { counting: event })
+        goOn(event.action, { counting: event, held: false })
         break
+      case 'action_held':
+        goOn(event.action, { held: true })
+        break
+      case 'message_sent':
       case 'action_cancelled':
       case 'action_failed':
         goOn(event.action, { end: event })
+        break
+      case 'session_news':
+        entries.push({
+          ...base,
+          kind: 'news',
+          label: 'News',
+          timing: NEWS[event.state],
+          text: [event.error, event.text].filter(Boolean).join(': '),
+        })
         break
       case 'edited':
       case 'sent': {

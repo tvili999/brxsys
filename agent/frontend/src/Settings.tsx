@@ -64,7 +64,7 @@ const VOICE_MODEL_DESCRIPTION =
   "The model that answers in the voice panel and writes the draft, for everyone. A mid-size one such as Sonnet suits it best: small ones forget more, and aren't always faster. With none chosen, it's the small model of the session's provider, at its lowest effort."
 
 const TALK_DESCRIPTION =
-  'Who answers you in the voice panel, for you, on every device. A separate model is told the last messages of the session. The session itself knows all it has read and done, but what you say stays out of it until you send the draft, and it changes nothing meanwhile.'
+  'Who answers you in the voice panel, for you, on every device. A separate model is told the last messages of the session. The session itself knows all it has read and done, and what you ask for goes to it by itself, after a few seconds in which you can stop it. You can talk on while it works, and hear when it’s done.'
 
 const SPEECH_DESCRIPTION =
   "What turns speech into text in the voice panel, for everyone. The browser usually sends the audio to its vendor, such as Google, Microsoft or Apple. A provider's model gets it instead when you choose one here, and nothing else does while that isn't there."
@@ -652,7 +652,7 @@ function TalkForm() {
     <form className="settings-form" noValidate onSubmit={(event) => void submit(event)}>
       <Field
         label="Talk with"
-        hint={withSession ? 'It answers with the session’s model. The voice model only writes the draft then.' : undefined}
+        hint={withSession ? 'It answers with the session’s model, and there’s no draft. The voice model isn’t used then.' : undefined}
       >
         <Select
           aria-label="Talk with"

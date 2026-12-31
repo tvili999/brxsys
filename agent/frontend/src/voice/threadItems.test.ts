@@ -62,3 +62,24 @@ it('has what was said to somebody else, until the user says it wasn’t', () => 
   const again: VoiceEvent = { ...none, id: 10, call: 9, not_for_me: [8] }
   expect(threadOf([...events, restored, again]).at(-1)).toEqual({ id: 8, kind: 'ignored', call: 9, text: 'dinner is ready' })
 })
+
+it('has the messages for the session with what became of them, but none that an answer changed', () => {
+  const passed = (id: number, text: string): VoiceEvent => ({
+    id, at, kind: 'action_started', call: id - 1, name: 'send_message', through: 1, text,
+  })
+  const events: VoiceEvent[] = [
+    heard(1, 'Fix it.'), passed(3, 'Fix it.'), { id: 4, at, kind: 'action_cancelled', action: 3, by: 'answer' },
+    passed(6, 'Fix both.'), { id: 7, at, kind: 'message_sent', action: 6, text: 'Fix both.', through: 1, queued: false },
+    passed(9, 'And this.'), { id: 10, at, kind: 'message_sent', action: 9, text: 'And this.', through: 1, queued: true },
+    passed(12, 'Not that.'), { id: 13, at, kind: 'action_cancelled', action: 12, by: 'user' },
+    passed(15, 'Nor that.'), { id: 16, at, kind: 'action_failed', action: 15, error: 'full' },
+    passed(18, 'Now this.'),
+  ]
+  expect(threadOf(events).slice(1)).toEqual([
+    { id: 6, kind: 'message', text: 'Fix both.', passed: 'sent' },
+    { id: 9, kind: 'message', text: 'And this.', passed: 'queued' },
+    { id: 12, kind: 'message', text: 'Not that.', passed: 'stopped' },
+    { id: 15, kind: 'message', text: 'Nor that.', passed: 'failed', error: 'full' },
+    { id: 18, kind: 'message', text: 'Now this.', passed: 'waiting' },
+  ])
+})

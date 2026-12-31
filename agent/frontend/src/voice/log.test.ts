@@ -145,6 +145,23 @@ describe('entries', () => {
     expect(entry.bars[0].to).toBe(T + 900)
   })
 
+  it('tells what became of a message for the session, and the session’s news', () => {
+    const events: VoiceEvent[] = [
+      { id: 1, at: at(0), kind: 'action_started', call: 0, name: 'send_message', through: 1, text: 'Fix it.' },
+      { id: 2, at: at(10), kind: 'action_counting', action: 1, ms: 3_000 },
+      { id: 3, at: at(1_000), kind: 'action_held', action: 1 },
+    ]
+    expect(entriesOf(events)[0]).toMatchObject({ status: 'running', text: 'Waits for the next answer, as the user talked on' })
+    const [message, news] = entriesOf([
+      ...events,
+      { id: 4, at: at(4_000), kind: 'action_counting', action: 1, ms: 3_000 },
+      { id: 5, at: at(7_000), kind: 'message_sent', action: 1, text: 'Fix it.', through: 1, queued: true },
+      { id: 6, at: at(9_000), kind: 'session_news', state: 'failed', text: 'I tried.', error: 'overloaded' },
+    ])
+    expect(message).toMatchObject({ status: 'done', text: 'In the session’s queue: Fix it.' })
+    expect(news).toMatchObject({ label: 'News', timing: 'the session’s work failed', text: 'overloaded: I tried.' })
+  })
+
   it('adds what isn’t stored yet, and a phrase only once', () => {
     const stored = entriesOf([heard(1, 0, 'a')])
     const hearing = hearInterim(null, 'c', T + 2_000)

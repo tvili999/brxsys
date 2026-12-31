@@ -1,4 +1,14 @@
-import { api, ApiError, isTransient, type ChosenRecognizer, type ModelChoice, type Queued, type VoiceEvent } from '../api'
+import {
+  api,
+  ApiError,
+  isTransient,
+  type ChosenRecognizer,
+  type ModelChoice,
+  type Queued,
+  type TalkWith,
+  type VoiceEvent,
+  type VoicePurpose,
+} from '../api'
 import { hearInterim, hearPhrase, hearSpeech, newKey, timingOf, type Hearing } from './hearing'
 import { Interrupter } from './interrupter'
 import type { Heard } from './own'
@@ -13,10 +23,15 @@ import {
   type RecognizerEvents,
 } from './recognition'
 import { Speaker } from './speaker'
-import { addEvent, addText, EMPTY, isDue, type VoiceState } from './state'
+import { addEvent, addText, EMPTY, hasNews, isDue, type VoiceState } from './state'
 
 /** How long nothing more is said (or typed in the draft) before the turn is over, in ms. */
 const TURN_MS = 1_000
+/** The same before it tells the session's news by itself, also after its last answer: the user may want to
+ * say something to that. */
+const NEWS_MS = 2_000
+/** The same for a message that's held as the user talks on another page, which may be gone. */
+const HELD_ELSEWHERE_MS = 20_000
 /** How long after the last keystroke an edit of the draft is saved, in ms. */
 const EDIT_SAVE_MS = 500
 /** How long before its first text a phrase began, about, where the recognizer doesn't tell, in ms. */
@@ -39,11 +54,23 @@ const IGNORED_MS = 2_500
 /** How many of those are kept for the debug view. */
 const MAX_IGNORED = 500
 
+/** The events of somebody talking. */
+const SAID: ReadonlySet<VoiceEvent['kind']> = new Set([
+  'heard',
+  'call_finished',
+  'call_cancelled',
+  'action_held',
+  'speaking_started',
+  'speaking_ended',
+])
+
 const since = (at: number) => Math.max(0, Math.round(Date.now() - at))
 
 /** What the panel shows. */
 export type VoiceView = {
   state: VoiceState
+  /** Whom the user talks with, null until it's known. There's a draft only with the separate model. */
+  talkWith: TalkWith | null
   /** Everything stored before the panel opened has come. */
   ready: boolean
   /** The backend can't be reached: what's said is kept here and sent once it can. */
@@ -128,6 +155,7 @@ export class VoiceConversation {
   private stream = new AbortController()
   private view: VoiceView = {
     state: EMPTY,
+    talkWith: null,
     ready: false,
     offline: false,
     listening: false,
@@ -172,6 +200,12 @@ export class VoiceConversation {
   private readonly waiting = new Set<() => void>()
   /** When the user last spoke or typed, as `performance.now()`. */
   private lastActivity = 0
+  /** When something was last said by either, here or on another page. */
+  private lastSaid = 0
+  /** The user talked on here while a message was counted down. */
+  private heldHere = false
+  /** The last event from before the panel was opened: older news aren't told by themselves. */
+  private openedAt: number | null = null
   private turnTimer: number | undefined
   /** The backend was told that the turn is over, and nothing happened since. */
   private turnAsked = false
@@ -200,6 +234,7 @@ export class VoiceConversation {
     onBetween: () => this.interrupter.between(),
     onQuiet: () => {
       if (!this.view.speaking) return
+      this.lastSaid = performance.now()
       this.set({ speaking: false })
       if (this.closed) return
       this.recognizer?.hearEveryone(this.view.everyone)
@@ -277,6 +312,7 @@ export class VoiceConversation {
 
   open() {
     this.closed = false
+    this.openedAt = null
     this.stream = new AbortController()
     void this.follow(this.stream.signal)
     window.addEventListener('pagehide', this.onPageHide)
@@ -339,7 +375,9 @@ export class VoiceConversation {
     const { heard, calls } = this.view.state
     const { reply } = calls
     const phrase = heard.find(({ id }) => id === reply?.through)
-    if (!this.view.speak || this.closed || !reply || !phrase || !this.said.has(phrase.key)) return
+    // News come to every page, but where the user talks on another, that one reads them.
+    const isNews = reply?.news !== undefined && this.openedAt !== null && reply.through <= this.openedAt
+    if (!this.view.speak || this.closed || !reply || !(isNews || (phrase && this.said.has(phrase.key)))) return
     this.speaker.begin(reply.id, this.language)
     this.speaker.write(reply.id, reply.text, false)
   }
@@ -410,7 +448,7 @@ export class VoiceConversation {
     this.stopAction('left')
     await this.recognizer?.stop()
     this.saveEdit()
-    if (this.view.unsent.length > 0 || (isDue(this.view.state) && !this.turnAsked)) this.endTurn()
+    if (this.view.unsent.length > 0 || (isDue(this.view.state, this.purposes()) && !this.turnAsked)) this.endTurn()
     await this.queue
     stream.abort()
     // Opened again meanwhile, it needs them.
@@ -429,7 +467,7 @@ export class VoiceConversation {
     this.editTimer = window.setTimeout(this.saveEdit, EDIT_SAVE_MS)
   }
 
-  /** Doesn't send the draft, though the user said to. */
+  /** Doesn't send the draft, though the user said to, or the message for the session. */
   cancelAction() {
     this.stopAction('user')
   }
@@ -608,7 +646,8 @@ export class VoiceConversation {
     this.lastActivity = at
     this.turnAsked = false
     const { calls, action } = this.view.state
-    const running = action !== null || Object.keys(calls).length > 0
+    if (action?.message) this.heldHere = true
+    const running = (action !== null && !action.held) || Object.keys(calls).length > 0
     if (this.cancelling || !(running || this.turning)) return
     this.cancelling = true
     this.enqueue(
@@ -619,15 +658,27 @@ export class VoiceConversation {
     )
   }
 
-  /** Ends the turn once it's been quiet for long enough, if there's something to answer. */
+  /** What's to be called for what the user said. */
+  private purposes(): VoicePurpose[] {
+    return this.view.talkWith === 'session' ? ['reply'] : ['reply', 'draft']
+  }
+
+  /** Ends the turn once it's been quiet for long enough, if there's something to answer, to tell, or a
+   * message that was held for what turned out a noise. */
   private schedule() {
     window.clearTimeout(this.turnTimer)
     const { state, interim, pending, unsent, edit, sending } = this.view
     if (this.closed || this.turnAsked || interim || pending || sending) return
-    if (unsent.length === 0 && !isDue(state)) return
     if (edit !== null && edit !== this.savedEdit) return
-    const quiet = performance.now() - this.lastActivity
-    this.turnTimer = window.setTimeout(() => this.endTurn(), Math.max(0, TURN_MS - quiet))
+    const after = (at: number, ms: number) => {
+      this.turnTimer = window.setTimeout(() => this.endTurn(), Math.max(0, ms - (performance.now() - at)))
+    }
+    if (unsent.length > 0 || isDue(state, this.purposes())) return after(this.lastActivity, TURN_MS)
+    if (state.action?.held) {
+      return this.heldHere ? after(this.lastActivity, TURN_MS) : after(this.lastSaid, HELD_ELSEWHERE_MS)
+    }
+    if (this.view.talkWith !== 'session' || this.openedAt === null || this.view.speaking) return
+    if (hasNews(state, this.openedAt)) after(Math.max(this.lastActivity, this.lastSaid), NEWS_MS)
   }
 
   private endTurn() {
@@ -718,7 +769,13 @@ export class VoiceConversation {
           if (signal !== this.stream.signal) return
           wait = RETRY_MIN_MS
           if (event.type === 'ready') {
-            this.set({ ready: true, offline: false, skew: Date.parse(event.now) - Date.now() })
+            this.openedAt ??= this.view.state.last
+            this.set({
+              ready: true,
+              offline: false,
+              skew: Date.parse(event.now) - Date.now(),
+              talkWith: event.talk_with,
+            })
           }
           else if (event.type === 'text') this.onText(event.call, event.text, event.whole)
           else this.onEvent(event)
@@ -749,6 +806,13 @@ export class VoiceConversation {
     if (event.id > (this.view.events.at(-1)?.id ?? 0)) changes.events = [...this.view.events, event]
     if (event.kind === 'heard') changes.unsent = this.view.unsent.filter(({ key }) => key !== event.key)
     if (event.kind === 'call_cancelled' || event.kind === 'for_me') this.turnAsked = false
+    // To be told once it's quiet, or decided about.
+    if (event.kind === 'session_news' || event.kind === 'action_held') this.turnAsked = false
+    // It may have been changed in the settings.
+    if (event.kind === 'call_started' && event.branch) changes.talkWith = 'session'
+    if (event.kind === 'call_started' && event.purpose === 'draft') changes.talkWith = 'model'
+    if (SAID.has(event.kind)) this.lastSaid = performance.now()
+    if (event.kind === 'action_started') this.heldHere = false
     // What it cut off is still to be answered, or drafted.
     if (event.kind === 'call_finished' && event.not_for_me) this.turnAsked = false
     if (event.kind === 'sent') Object.assign(changes, { edit: null, sending: false })
@@ -762,6 +826,7 @@ export class VoiceConversation {
     this.readAlong(event)
     // Sent just now by what the user said: no answer tells the page, as it does for Send.
     if (event.kind === 'sent' && event.action !== undefined && this.view.ready && !sending) this.onSent(null)
+    if (event.kind === 'message_sent' && this.view.ready) this.onSent(null)
   }
 
   /** What an event means for the answer that's read. */
@@ -794,8 +859,11 @@ export class VoiceConversation {
       case 'for_me':
         this.speaker.cut('click')
         break
-      // They have to be heard at once, to stop it by talking.
+      // They have to be heard at once, to stop it by talking. A message is told of by the answer, which
+      // goes on.
       case 'action_started':
+        if (event.name === 'send_draft') this.speaker.cut('sent')
+        break
       case 'sent':
         this.speaker.cut('sent')
     }

@@ -330,7 +330,10 @@ export type VoiceChoice = { provider: string; voice: string }
 export type VoiceCut = 'speech' | 'click' | 'sent' | 'off' | 'headphones' | 'left' | 'cancelled' | 'next' | 'failed'
 
 /** What stopped the voice model's action. */
-export type VoiceStop = 'user' | 'speech' | 'edit' | 'left' | 'restart'
+export type VoiceStop = 'user' | 'speech' | 'edit' | 'answer' | 'left' | 'restart'
+
+/** Whom the user talks with in the voice panel: a separate model, or the session itself, in a branch of it. */
+export type TalkWith = 'model' | 'session'
 
 /** A topic on the voice model's agenda, for a done one with what was decided. */
 export type VoiceTopic = { state: 'now' | 'next' | 'done'; text: string }
@@ -350,6 +353,8 @@ export type VoiceEvent = { id: number; at: string } & (
       effort: Effort | null
       /** It answers in a branch of the session (see `VoicePreferences.talk_with`). */
       branch?: true
+      /** It tells the news of the session up to this event. */
+      news?: number
     }
   | { kind: 'first_text'; call: number; purpose: VoicePurpose }
   | {
@@ -365,6 +370,8 @@ export type VoiceEvent = { id: number; at: string } & (
       not_for_me?: number[]
       /** In a branch of the session: the tools it called, `refused` for those that don't just read. */
       looked_up?: { name: string; refused: boolean }[]
+      /** In a branch: what it passes on to the session; empty when it withdraws what it did last. */
+      message?: string
       served_by: ServedBy
       usage: Usage | null
     }
@@ -375,9 +382,16 @@ export type VoiceEvent = { id: number; at: string } & (
   /** The call asked to send the draft; `action` is this event in those that follow. It waits for the
    * draft, then counts down, and ends cancelled, failed or sent. */
   | { kind: 'action_started'; call: number; name: 'send_draft'; through: number }
+  /** The same for a message for the session, in a branch: it counts down at once, and is held while the user
+   * talks on. */
+  | { kind: 'action_started'; call: number; name: 'send_message'; through: number; text: string }
   | { kind: 'action_counting'; action: number; ms: number }
+  | { kind: 'action_held'; action: number }
+  | { kind: 'message_sent'; action: number; text: string; through: number; queued: boolean }
   | { kind: 'action_cancelled'; action: number; by: VoiceStop }
   | { kind: 'action_failed'; action: number; error: string }
+  /** What the session did, with its last message. `over`: it doesn't wait for an approval any more. */
+  | { kind: 'session_news'; state: 'done' | 'asks' | 'failed' | 'approval' | 'over'; text?: string; error?: string }
   /** The draft, as the user or a send left it, and the last phrase that's in it. A send leaves the
    * topics of the `agenda` open. */
   | { kind: 'edited'; text: string; through: number }
@@ -423,7 +437,7 @@ export type VoiceRequest = {
 export type VoiceStreamEvent =
   | ({ type: 'event' } & VoiceEvent)
   | { type: 'text'; call: number; text: string; whole: boolean }
-  | { type: 'ready'; now: string }
+  | { type: 'ready'; now: string; talk_with: TalkWith }
 
 /** What the user chose in the voice panel, on all their devices. */
 export type VoicePreferences = {
@@ -437,7 +451,7 @@ export type VoicePreferences = {
   own_voice: boolean
   /** Whom they talk with: a separate model, or the session itself, in a branch of it that answers at
    * `session_effort`. */
-  talk_with: 'model' | 'session'
+  talk_with: TalkWith
   session_effort: Effort
 }
 

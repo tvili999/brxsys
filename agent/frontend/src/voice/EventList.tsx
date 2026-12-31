@@ -14,6 +14,7 @@ const TONES: Record<Entry['kind'], Tone> = {
   pause: 'neutral',
   draft: 'accent',
   action: 'green',
+  news: 'blue',
   edit: 'green',
   send: 'green',
 }
