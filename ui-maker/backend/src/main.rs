@@ -1,3 +1,5 @@
+mod models;
+mod request;
 mod shape;
 mod spa;
 
