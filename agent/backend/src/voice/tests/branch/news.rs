@@ -15,6 +15,18 @@ fn states(events: &[Event]) -> Vec<&str> {
     news.map(|event| event.data.0["state"].as_str().unwrap()).collect()
 }
 
+/// The events once the last news are of this state: a run tells its own only after it ended.
+async fn told_of(agent: &Agent, id: i64, state: &str) -> Vec<Event> {
+    for _ in 0..500 {
+        let events = stored(agent, id).await;
+        if states(&events).last() == Some(&state) {
+            return events;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("session {id} told no news of {state}");
+}
+
 /// The panel asks for an answer though the user said nothing.
 async fn pause(agent: &Agent, id: i64) -> Event {
     end_turn(agent, id).await;
@@ -28,22 +40,16 @@ async fn tells_that_the_work_is_done() {
     let id = session(&agent, "teak").await;
     let _page = watch(&agent, id);
     ask(&agent, id, "say On it.¶===¶read teak.md").await;
-    let first = asked("say On it.¶===¶read teak.md", true);
+    let first = asked(&agent, "say On it.¶===¶read teak.md", true);
     acted(&agent, id).await;
     agent.ended(id).await;
-    for _ in 0..500 {
-        if !states(&stored(&agent, id).await).is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let events = stored(&agent, id).await;
+    let events = told_of(&agent, id, "done").await;
     assert_eq!(states(&events), ["done"]);
     let news = last(&events, "session_news");
     assert!(news["text"].as_str().unwrap().starts_with("got ["), "only the last reply: {news}");
 
     pause(&agent, id).await;
-    let told = asked("News of the session", true);
+    let told = asked(&agent, "News of the session", true);
     assert_ne!(name(&told), name(&first));
     assert!(json!(told.messages).to_string().contains("let me look"), "what the session did");
     let words = told.messages.last().unwrap().text();
@@ -65,8 +71,9 @@ async fn passes_nothing_on_by_itself() {
     assert_eq!((answer.text(), &answer.data.0["message"]), ("Fine.", &Value::Null));
     assert!(!kinds(&stored(&agent, id).await).contains(&"action_started"));
     // Nor is there a failure when it says nothing.
-    tell(&agent, id, News::Done, "hm").await;
-    assert_eq!(pause(&agent, id).await.kind, "call_finished");
+    tell(&agent, id, News::Done, "say ¶").await;
+    let answer = pause(&agent, id).await;
+    assert_eq!((&*answer.kind, answer.text()), ("call_finished", ""));
 }
 
 /// News that come while an answer is written, or that it was cut off with, are told by the next.
@@ -82,7 +89,7 @@ async fn tells_what_came_meanwhile() {
     // The user talks before it's told.
     end_turn(&agent, id).await;
     ask(&agent, id, "say hello maple").await;
-    let words = asked("say hello maple", true).messages.last().unwrap().text();
+    let words = asked(&agent, "say hello maple", true).messages.last().unwrap().text();
     let (_, news) = words.split_once("You: slept\n[It goes on:]").unwrap_or_else(|| panic!("{words}"));
     assert!(news.contains("[News of the session: its work failed: the maple fell."), "{words}");
     assert!(news.contains("Tell them the news of the session too"), "{words}");
@@ -110,12 +117,12 @@ async fn tells_of_an_approval() {
     agent.send(id, "approve").await;
     approve().await;
     pause(&agent, id).await;
-    let words = asked("waits for the user to approve", true).messages.last().unwrap().text();
+    let words = asked(&agent, "waits for the user to approve", true).messages.last().unwrap().text();
     assert!(words.contains("on the screen: shared_list"), "{words}");
     agent.state.runs.stop(id);
     agent.ended(id).await;
     // Stopped, there's nothing to tell.
-    let count = stored(&agent, id).await.len();
+    let count = told_of(&agent, id, "over").await.len();
     end_turn(&agent, id).await;
     assert_eq!(kinds(&stored(&agent, id).await[count..]), Vec::<&str>::new());
 
@@ -123,13 +130,7 @@ async fn tells_of_an_approval() {
     approve().await;
     agent.state.runs.stop(id);
     agent.ended(id).await;
-    for _ in 0..500 {
-        if states(&stored(&agent, id).await).last() == Some(&"over") {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let count = stored(&agent, id).await.len();
+    let count = told_of(&agent, id, "over").await.len();
     end_turn(&agent, id).await;
     assert_eq!(stored(&agent, id).await.len(), count, "it was never told, and is over");
 }
@@ -163,7 +164,7 @@ async fn tells_no_old_news() {
     drop(open().await);
     tell(&agent, id, News::Done, "say one").await;
     let page = open().await;
-    assert!(pause(&agent, id).await.text().starts_with("one"));
+    assert_eq!(pause(&agent, id).await.text(), "one");
     tell(&agent, id, News::Done, "say two").await;
     drop(page);
     tokio::time::sleep(AWAY * 2).await;
@@ -191,6 +192,6 @@ async fn an_approval_that_is_over_isnt_told() {
     assert_eq!(states(&stored(&agent, id).await), ["approval", "over"]);
     let _page = watch(&agent, id);
     ask(&agent, id, "say hello poplar").await;
-    let words = asked("say hello poplar", true).messages.last().unwrap().text();
+    let words = asked(&agent, "say hello poplar", true).messages.last().unwrap().text();
     assert!(!words.contains("News of the session"), "{words}");
 }

@@ -3,10 +3,7 @@
 mod news;
 
 use super::*;
-use crate::{
-    automations::tests::ASKED,
-    voice::{branch::effort, passing::split_message},
-};
+use crate::voice::{branch::effort, passing::split_message};
 
 /// An agent whose user talks with the session itself.
 async fn agent() -> Agent {
@@ -36,8 +33,8 @@ async fn reply(agent: &Agent, id: i64) -> Event {
 }
 
 /// What the provider was asked last, of the requests with these words, in a branch or not.
-fn asked(words: &str, in_branch: bool) -> MessagesRequest {
-    let asked = ASKED.lock().unwrap();
+fn asked(agent: &Agent, words: &str, in_branch: bool) -> MessagesRequest {
+    let asked = agent.asked.lock().unwrap();
     let is_it = |request: &&MessagesRequest| {
         name(request).contains("-voice-") == in_branch
             && request.messages.iter().any(|message| message.text().contains(words))
@@ -57,11 +54,11 @@ async fn answers_with_what_the_session_knows() {
     let id = session(&agent, "oak").await;
     agent.send(id, "read oak.md").await;
     agent.ended(id).await;
-    let own = asked("read oak.md", false);
+    let own = asked(&agent, "read oak.md", false);
 
     let answer = ask(&agent, id, "say it's 4711").await;
     assert_eq!(answer.text(), "it's 4711");
-    let first = asked("say it's 4711", true);
+    let first = asked(&agent, "say it's 4711", true);
     assert_eq!((&first.system, &first.tools), (&own.system, &own.tools));
     assert_eq!(first.model, own.model);
     assert_eq!(first.branch_of, own.session);
@@ -88,7 +85,7 @@ async fn answers_with_what_the_session_knows() {
 
     // The branch goes on.
     ask(&agent, id, "say the second").await;
-    let second = asked("say the second", true);
+    let second = asked(&agent, "say the second", true);
     assert_eq!(name(&second), name(&first));
     assert!(second.messages.starts_with(&first.messages));
     let said: Vec<_> = second.messages[first.messages.len()..].iter().map(|m| m.text()).collect();
@@ -97,10 +94,10 @@ async fn answers_with_what_the_session_knows() {
     // The session goes on without it, and then there's a new branch, from there.
     agent.send(id, "say typed by the oak").await;
     agent.ended(id).await;
-    let typed = json!(asked("say typed by the oak", false).messages).to_string();
+    let typed = json!(asked(&agent, "say typed by the oak", false).messages).to_string();
     assert!(!typed.contains("spoken") && !typed.contains("the second"), "{typed}");
     ask(&agent, id, "say the third").await;
-    let third = asked("say the third", true);
+    let third = asked(&agent, "say the third", true);
     assert_ne!(name(&third), name(&first));
     let words = third.messages.last().unwrap().text();
     let before = "until now:]\nUser: say it's 4711\nYou: it's 4711\nUser: say the second\nYou: the \
@@ -123,7 +120,7 @@ async fn talks_while_the_session_works() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     ask(&agent, id, "say it's an elm").await;
-    let first = asked("say it's an elm", true);
+    let first = asked(&agent, "say it's an elm", true);
     let last = first.messages.last().unwrap();
     let (_, result, is_error) = last.tool_results().next().unwrap();
     assert!(json!(result).to_string().contains("still busy with it") && !is_error);
@@ -131,7 +128,7 @@ async fn talks_while_the_session_works() {
     assert!(last.text().contains("Its latest tool call: tooly_slow"), "{}", last.text());
 
     ask(&agent, id, "say it's still an elm").await;
-    let second = asked("say it's still an elm", true);
+    let second = asked(&agent, "say it's still an elm", true);
     assert_eq!(name(&second), name(&first));
     assert!(second.messages.last().unwrap().text().contains("The session now: It's working on"));
     assert!(agent.state.runs.is_running(id));
@@ -141,7 +138,7 @@ async fn talks_while_the_session_works() {
     agent.state.runs.stop(id);
     agent.ended(id).await;
     ask(&agent, id, "say the elm stopped").await;
-    let third = asked("say the elm stopped", true);
+    let third = asked(&agent, "say the elm stopped", true);
     assert_ne!(name(&third), name(&first));
     assert!(third.messages.last().unwrap().text().contains("It's idle"));
 }
@@ -167,8 +164,8 @@ async fn changes_nothing() {
     assert!(answer.text().contains("The fir is green."), "{}", answer.text());
     // It stays in the branch.
     ask(&agent, id, "say what the fir is").await;
-    let next = asked("say what the fir is", true);
-    assert_eq!(name(&next), name(&asked("read fir.md", true)));
+    let next = asked(&agent, "say what the fir is", true);
+    assert_eq!(name(&next), name(&asked(&agent, "read fir.md", true)));
     let results = next.messages.iter().flat_map(|m| m.tool_results());
     assert!(results.last().is_some_and(|(_, r, _)| json!(r).to_string().contains("green")));
     assert_eq!(next.branch_of, None, "the session has no conversation to branch from");
@@ -198,7 +195,7 @@ async fn passes_on_while_talking() {
     let answer = ask(&agent, id, "say On it. And the birch?¶===¶slow tool").await;
     assert_eq!(answer.text(), "On it. And the birch?");
     assert_eq!(answer.data.0["message"], "slow tool");
-    let first = asked("On it. And the birch?", true);
+    let first = asked(&agent, "On it. And the birch?", true);
     let events = acted(&agent, id).await;
     let started = last(&events, "action_started");
     assert_eq!((&started["name"], &started["text"]), (&json!(SEND_MESSAGE), &json!("slow tool")));
@@ -207,7 +204,7 @@ async fn passes_on_while_talking() {
     assert_eq!(passed(&agent, id).await, (vec!["slow tool".to_owned()], vec![]));
 
     ask(&agent, id, "say about the birch").await;
-    let second = asked("say about the birch", true);
+    let second = asked(&agent, "say about the birch", true);
     assert_eq!(name(&second), name(&first));
     let words = second.messages.last().unwrap().text();
     assert!(words.contains("The session now: It's working on"), "{words}");
@@ -220,7 +217,7 @@ async fn passes_on_while_talking() {
     let queued = vec!["say done with the ash".to_owned()];
     assert_eq!(passed(&agent, id).await, (vec!["slow tool".to_owned()], queued));
     ask(&agent, id, "say and the elder").await;
-    let third = asked("say and the elder", true);
+    let third = asked(&agent, "say and the elder", true);
     assert_eq!(name(&third), name(&first));
     assert!(third.messages.last().unwrap().text().contains("[Your message waits until"));
     drop(page);
@@ -247,7 +244,7 @@ async fn the_next_answer_decides_about_a_message() {
         assert!(agent.messages(id).await.is_empty(), "held: {next}");
         end_turn(&agent, id).await;
         let events = acted(&agent, id).await;
-        let kept = asked(next, true).messages.last().unwrap().text();
+        let kept = asked(&agent, next, true).messages.last().unwrap().text();
         assert!(kept.contains("isn't sent yet: \"say one\""), "{kept}");
         let ends = events.iter().rfind(|event| event.kind == "message_sent" || event.ends_action());
         assert_eq!(ends.unwrap().kind, ended, "{next}");
@@ -311,7 +308,7 @@ async fn a_message_can_be_stopped() {
         tokio::time::sleep(COUNTDOWN * 2).await;
         assert!(agent.messages(id).await.is_empty(), "{by}");
         ask(&agent, id, "say what now").await;
-        let told = asked("say what now", true).messages.last().unwrap().text();
+        let told = asked(&agent, "say what now", true).messages.last().unwrap().text();
         let why = if by == "user" { "[The user stopped your message" } else { "as the voice panel was closed" };
         assert!(told.contains(why), "{told}");
     }
@@ -332,7 +329,7 @@ async fn a_stopped_message_doesnt_come_back() {
     assert_eq!(kinds(&events)[events.len() - 2..], ["call_cancelled", "action_cancelled"]);
     end_turn(&agent, id).await;
     reply(&agent, id).await;
-    let told = asked("sleep 300", true).messages.last().unwrap().text();
+    let told = asked(&agent, "sleep 300", true).messages.last().unwrap().text();
     assert!(!told.contains("isn't sent yet") && told.contains("[The user stopped your message"), "{told}");
 }
 
@@ -404,11 +401,11 @@ async fn branches_again_when_words_dont_count() {
     let agent = agent().await;
     let id = session(&agent, "yew").await;
     ask(&agent, id, "say the yew").await;
-    let first = asked("say the yew", true);
+    let first = asked(&agent, "say the yew", true);
     let ignored = ask(&agent, id, "the yew, honey").await;
     assert_eq!(ignored.not_for_me().len(), 1);
     ask(&agent, id, "say on with the yew").await;
-    let next = asked("say on with the yew", true);
+    let next = asked(&agent, "say on with the yew", true);
     assert_ne!(name(&next), name(&first));
     assert!(next.messages.iter().all(|m| !m.text().contains("honey")));
     assert_eq!(next.messages.len(), 3);
@@ -424,7 +421,7 @@ async fn branches_again_when_words_dont_count() {
     settled(&agent, id).await;
     read_aloud(&agent, id, "a long", "speech").await;
     ask(&agent, id, "say stop the yew").await;
-    let last = asked("say stop the yew", true).messages.last().unwrap().text();
+    let last = asked(&agent, "say stop the yew", true).messages.last().unwrap().text();
     assert!(last.contains("[They cut you off after \"…a long\"]\nsay stop"), "{last}");
 }
 
