@@ -1,13 +1,13 @@
 import { Button } from '@brxsys/ui-kit'
 
-/** That something goes on, and how far it is. Only `text` is read out: `detail` changes all the time. */
-export function Progress({ text, detail }: { text: string; detail?: string }) {
+/** That something goes on, and how many bytes are written. Only `text` is read out: those change all the time. */
+export function Progress({ text, written = 0 }: { text: string; written?: number }) {
   return (
     <div className="ui-progress" role="status">
       <span className="bx-spinner" aria-hidden="true" />
       <span>
         {text}
-        {detail && <span aria-hidden="true"> {detail}</span>}
+        {written > 0 && <span aria-hidden="true"> {(written / 1_000).toFixed(1)} KB written</span>}
       </span>
     </div>
   )

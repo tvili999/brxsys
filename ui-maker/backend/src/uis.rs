@@ -13,10 +13,13 @@ use serde_json::json;
 
 use crate::{
     error::ApiError,
-    maker::{Maker, Ui},
+    maker::{Design, Maker, Ui},
     request::Request,
     user::{Backend, User},
 };
+
+/// The longest that what the user says is wrong may be, in characters.
+const MAX_WRONG_CHARS: usize = 2_000;
 
 /// The paths the agent calls. The list isn't secret: anyone may read it.
 pub fn router() -> Router<Maker> {
@@ -32,6 +35,8 @@ pub fn api() -> Router<Maker> {
         .route("/uis/{reference}", get(view))
         .route("/uis/{reference}/broken", post(broken))
         .route("/uis/{reference}/retry", post(retry))
+        .route("/uis/{reference}/fix", post(fix))
+        .route("/uis/{reference}/back", post(back))
 }
 
 async fn list() -> Json<Vec<UiDefinition>> {
@@ -95,9 +100,20 @@ enum View {
         /// Which code it is, to say which one broke.
         design: i64,
         html: String,
+        /// The user can go back to the one before.
+        can_go_back: bool,
+        /// How many bytes there are of the fix the user asked for, while it's written.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fixing: Option<usize>,
+        /// Why the last fix failed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     Failed {
         error: String,
+        /// The code that failed, if there's any: the user can have it fixed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        design: Option<i64>,
     },
 }
 
@@ -113,15 +129,26 @@ async fn view(
 ) -> Result<Json<View>, ApiError> {
     let ui = owned(&maker, user, &reference).await?;
     Ok(Json(match (ui.state.as_str(), ui.design_id) {
-        ("ready", Some(design)) => View::Ready {
-            design,
-            html: maker.html(design).await?,
-        },
+        ("ready", Some(design)) => {
+            let Design { html, before_id } = maker.design(design).await?;
+            View::Ready {
+                design,
+                html,
+                can_go_back: before_id.is_some(),
+                fixing: ui.fixing.then(|| maker.written(&ui)),
+                error: ui.error,
+            }
+        }
         ("making", _) => View::Making {
             written: maker.written(&ui),
             fixing: ui.fixes > 0,
         },
-        _ => View::Failed {
+        _ if ui.fixing => View::Making {
+            written: maker.written(&ui),
+            fixing: true,
+        },
+        (_, design) => View::Failed {
+            design,
             error: ui.error.unwrap_or_default(),
         },
     }))
@@ -151,5 +178,48 @@ async fn retry(
 ) -> Result<StatusCode, ApiError> {
     let ui = owned(&maker, user, &reference).await?;
     maker.retry(&ui).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+#[derive(Deserialize)]
+struct Complaint {
+    design: i64,
+    /// What the user says is wrong; may be empty.
+    wrong: String,
+    /// The errors the UI had while it was open.
+    errors: Vec<String>,
+}
+
+async fn fix(
+    user: User,
+    State(maker): State<Maker>,
+    Path(reference): Path<String>,
+    Json(complaint): Json<Complaint>,
+) -> Result<StatusCode, ApiError> {
+    let Complaint { design, wrong, errors } = complaint;
+    if wrong.chars().count() > MAX_WRONG_CHARS {
+        return Err(ApiError::BadRequest(format!(
+            "at most {MAX_WRONG_CHARS} characters are allowed"
+        )));
+    }
+    let ui = owned(&maker, user, &reference).await?;
+    maker.fix(&ui, design, &wrong, &errors).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+#[derive(Deserialize)]
+struct Back {
+    /// The code to go back from.
+    design: i64,
+}
+
+async fn back(
+    user: User,
+    State(maker): State<Maker>,
+    Path(reference): Path<String>,
+    Json(back): Json<Back>,
+) -> Result<StatusCode, ApiError> {
+    let ui = owned(&maker, user, &reference).await?;
+    maker.go_back(&ui, back.design).await?;
     Ok(StatusCode::ACCEPTED)
 }

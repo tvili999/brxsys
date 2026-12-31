@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Api, View } from './api'
-import { createMaking } from './making'
+import { createMaking, fixable } from './making'
 
-const ready = (design: number): View => ({ state: 'ready', design, html: `<p>${design}</p>` })
+const ready = (design: number, more: { can_go_back?: boolean; fixing?: number; error?: string } = {}): View => ({
+  state: 'ready',
+  design,
+  html: `<p>${design}</p>`,
+  can_go_back: false,
+  ...more,
+})
 const making: View = { state: 'making', written: 1_200, fixing: false }
 
 /** Answers with `views` one after the other, then with the last of them. An error is thrown. */
@@ -16,6 +22,8 @@ function fakeApi(...views: (View | null | Error)[]) {
     }),
     broken: vi.fn<Api['broken']>(async () => {}),
     retry: vi.fn<Api['retry']>(async () => {}),
+    fix: vi.fn<Api['fix']>(async () => {}),
+    back: vi.fn<Api['back']>(async () => {}),
     styles: vi.fn<Api['styles']>(async () => 'css'),
   }
 }
@@ -35,7 +43,15 @@ describe('a UI being made', () => {
     await pass()
     expect(ui.getState()).toEqual({ kind: 'making', written: 1_200, fixing: false })
     await pass(500)
-    expect(ui.getState()).toEqual({ kind: 'ready', design: 1, html: '<p>1</p>', styles: 'css' })
+    expect(ui.getState()).toEqual({
+      kind: 'ready',
+      design: 1,
+      html: '<p>1</p>',
+      styles: 'css',
+      canGoBack: false,
+      busy: null,
+      message: null,
+    })
     expect(heard).toHaveBeenCalledTimes(2)
     await pass(10_000)
     expect(api.view).toHaveBeenCalledTimes(2)
@@ -99,6 +115,85 @@ describe('a UI being made', () => {
       await pass()
       expect(ui.getState()).toMatchObject({ kind: 'failed', canRetry: false })
     }
+  })
+
+  it('has it fixed with what the user says and the errors it had, and shows it meanwhile', async () => {
+    const api = fakeApi(ready(1), ready(1, { fixing: 300 }), ready(2, { can_go_back: true }), ready(1))
+    const ui = createMaking(api, 'r')
+    ui.follow()
+    await pass()
+    ui.heardError(7, 'of another design')
+    for (let n = 1; n <= 12; n++) ui.heardError(1, `error ${n}`)
+    ui.heardError(1, 'error 12')
+    ui.fix('the button')
+    ui.fix('twice')
+    expect(fixable(ui.getState())).toBeUndefined()
+    await pass()
+    const errors = Array.from({ length: 10 }, (_, at) => `error ${at + 3}`)
+    expect(api.fix.mock.calls).toEqual([['r', { design: 1, wrong: 'the button', errors }]])
+    expect(ui.getState()).toMatchObject({ design: 1, html: '<p>1</p>', busy: { doing: 'fixing', written: 300 } })
+    await pass(500)
+    expect(ui.getState()).toMatchObject({ design: 2, busy: null, message: null, canGoBack: true })
+
+    ui.goBack()
+    ui.goBack()
+    expect(ui.getState()).toMatchObject({ design: 2, busy: { doing: 'going back' } })
+    await pass()
+    expect(api.back.mock.calls).toEqual([['r', 2]])
+    expect(ui.getState()).toMatchObject({ design: 1, busy: null, canGoBack: false })
+    ui.goBack()
+    ui.fix('')
+    await pass()
+    expect(api.back).toHaveBeenCalledTimes(1)
+    expect(api.fix.mock.lastCall).toEqual(['r', { design: 1, wrong: '', errors }])
+  })
+
+  it('says why a fix failed, but not when it’s opened again', async () => {
+    const failed = ready(1, { error: 'overloaded' })
+    const api = fakeApi(failed)
+    const ui = createMaking(api, 'r')
+    ui.follow()
+    await pass()
+    expect(ui.getState()).toMatchObject({ design: 1, message: null })
+    ui.fix('x')
+    await pass()
+    expect(ui.getState()).toMatchObject({ design: 1, busy: null, message: 'The UI couldn’t be fixed: overloaded' })
+
+    const opened = createMaking(fakeApi(ready(1, { fixing: 0 }), failed), 'r')
+    opened.follow()
+    await pass(500)
+    expect(opened.getState()).toMatchObject({ message: 'The UI couldn’t be fixed: overloaded' })
+  })
+
+  it('keeps the UI when a fix or going back can’t be asked for', async () => {
+    const api = fakeApi(ready(2, { can_go_back: true }))
+    const down = async () => {
+      throw new Error('error 502')
+    }
+    api.fix.mockImplementation(down)
+    api.back.mockImplementation(down)
+    const ui = createMaking(api, 'r')
+    ui.follow()
+    await pass()
+    ui.fix('x')
+    await pass(20_000)
+    expect(ui.getState()).toMatchObject({ design: 2, busy: null, message: 'The UI couldn’t be fixed: error 502' })
+    ui.goBack()
+    await pass(20_000)
+    expect(ui.getState()).toMatchObject({ design: 2, busy: null, message: 'The UI couldn’t go back: error 502' })
+  })
+
+  it('has one fixed that never worked, when there’s code of it', async () => {
+    const api = fakeApi({ state: 'failed', error: 'x', design: 3 }, { ...making, fixing: true }, ready(4))
+    const ui = createMaking(api, 'r')
+    ui.follow()
+    await pass()
+    ui.fix('')
+    expect(ui.getState()).toEqual({ kind: 'making', written: 0, fixing: true })
+    await pass(500)
+    expect(api.fix).toHaveBeenCalledTimes(1)
+    expect(ui.getState()).toMatchObject({ kind: 'ready', design: 4 })
+    expect(fixable({ kind: 'failed', message: 'x', canRetry: true })).toBeUndefined()
   })
 
   it('stops when the page goes, and starts again', async () => {
