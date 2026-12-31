@@ -24,15 +24,15 @@ use tokio::{io::AsyncWriteExt, task::AbortHandle};
 
 use crate::catalog::{Download, Spec};
 
-/// Where the releases' files are.
-pub const RELEASES: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models";
+/// Where the releases are, each with its files under its tag.
+pub const RELEASES: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
 
 /// Free space a download leaves on the disk, which everything else shares.
 const SPARE_SPACE: u64 = 200 * 1024 * 1024;
 
 pub struct Store {
     dir: PathBuf,
-    /// Where the files are.
+    /// Where the releases are.
     base_url: String,
     client: reqwest::Client,
     specs: &'static [Spec],
@@ -122,6 +122,11 @@ impl Store {
         self.specs.iter().find(|spec| spec.id == id)
     }
 
+    /// What listening to one voice needs, once it's here.
+    pub fn voice(&self) -> Option<&'static Spec> {
+        self.specs.iter().find(|spec| !spec.is_recognizer() && self.is_ready(spec))
+    }
+
     pub fn status(&self, spec: &Spec) -> Status {
         match &self.states.lock().unwrap()[spec.id] {
             State::Absent(error) => Status::Absent {
@@ -152,8 +157,8 @@ impl Store {
         let is_whole = |name: &str, size: u64| {
             std::fs::metadata(self.file(spec, name)).is_ok_and(|meta| meta.len() == size)
         };
-        spec.files.all().iter().all(|file| is_whole(file.name, file.size))
-            && is_whole(spec.detector.name, spec.detector.size)
+        spec.files().iter().all(|file| is_whole(file.name, file.size))
+            && is_whole(spec.single.name, spec.single.size)
     }
 
     /// Starts downloading in the background, unless the model is here or on its way.
@@ -250,7 +255,7 @@ impl Store {
                 .join(format!("{}.{attempt}", spec.id)),
         )
         .map_err(|err| write_error(&err))?;
-        for file in [&spec.detector, &spec.archive] {
+        for file in [&spec.single, &spec.archive] {
             self.fetch_file(file, &partial.dir.join(file.name), done)
                 .await?;
         }
@@ -272,7 +277,7 @@ impl Store {
         target: &Path,
         done: &AtomicU64,
     ) -> Result<(), String> {
-        let url = format!("{}/{}", self.base_url, file.name);
+        let url = format!("{}/{}/{}", self.base_url, file.release, file.name);
         let mut response = self
             .client
             .get(&url)
@@ -372,7 +377,7 @@ fn unpack(spec: &Spec, dir: &Path, cancelled: Arc<AtomicBool>) -> io::Result<()>
         cancelled,
     };
     let mut archive = tar::Archive::new(BzDecoder::new(io::BufReader::new(archive)));
-    let mut missing: Vec<_> = spec.files.all().into();
+    let mut missing = spec.files();
     for entry in archive.entries()? {
         let mut entry = entry?;
         // They're all in one folder.

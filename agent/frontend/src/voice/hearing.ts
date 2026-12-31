@@ -21,7 +21,7 @@ const MAX_INTERIMS = 100
 const MAX_INTERIM_CHARS = 15_000
 
 /** (`crypto.randomUUID` needs HTTPS.) */
-const newKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+export const newKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
 const nothing = (): Hearing => ({ key: newKey(), speechStart: null, speechEnd: null, interims: [], leftOut: 0 })
 

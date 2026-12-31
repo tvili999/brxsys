@@ -169,6 +169,11 @@
   );
 }
 
+.voice-bar--ignored {
+  background: var(--bx-surface-3);
+  color: var(--bx-text-2);
+}
+
 .voice-bar--text {
   background: var(--bx-blue-soft);
   color: var(--bx-blue);

@@ -4,6 +4,7 @@ mod engine;
 mod error;
 mod listen;
 mod models;
+mod one_voice;
 mod spa;
 mod store;
 mod system;
@@ -25,8 +26,13 @@ pub struct AppState {
     pub store: Arc<store::Store>,
     pub worker: Arc<worker::Worker>,
     pub detector: Arc<LoadDetector>,
+    pub one_voice: Arc<LoadOneVoice>,
     /// How many more can be listened to.
     pub places: Arc<Semaphore>,
+    /// How many of those for one voice only, which takes much more of the machine.
+    pub voice_places: Arc<Semaphore>,
+    /// How long a caller waits for a place before it's told that there's none.
+    pub patience: Duration,
     /// How long a caller may send no audio.
     pub silent: Duration,
 }
@@ -34,12 +40,20 @@ pub struct AppState {
 /// Makes a voice activity detector for one speaker. An error is a message for people.
 type LoadDetector = dyn Fn(&'static catalog::Spec) -> Result<Box<dyn cutter::Detector>, String> + Send + Sync;
 
+/// Makes what listens to one voice: with the recognizer's detector, the model for it, and the voice's
+/// sample. An error is a message for people.
+type LoadOneVoice = dyn Fn(&'static catalog::Spec, &'static catalog::Spec, &[i16]) -> Result<one_voice::Parts, String>
+    + Send
+    + Sync;
+
 /// How long a model stays loaded after its last phrase, also while somebody is silent.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 /// The most threads a model runs on, unless `STT_THREADS` says otherwise.
 const THREADS: usize = 4;
 /// How many can be listened to at once.
 const LISTENERS: usize = 4;
+const ONE_VOICE_LISTENERS: usize = 2;
+const PATIENCE: Duration = Duration::from_secs(5);
 
 #[derive(Serialize)]
 struct Health {
@@ -92,6 +106,18 @@ fn detector(store: Arc<store::Store>) -> Arc<LoadDetector> {
     })
 }
 
+fn one_voice(store: Arc<store::Store>) -> Arc<LoadOneVoice> {
+    Arc::new(move |recognizer, spec, voice| {
+        let samples: Vec<f32> = voice.iter().map(|&sample| cutter::from_16_bit(sample)).collect();
+        Ok(one_voice::Parts {
+            anybody: Box::new(engine::Silero::load(&store, recognizer)?),
+            cleaned: Box::new(engine::Silero::load(&store, recognizer)?),
+            isolator: Box::new(engine::VoxLock::load(&store, spec, voice)?),
+            matcher: Box::new(engine::Speaker::load(&store, spec, &samples)?),
+        })
+    })
+}
+
 fn threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     env::var("STT_THREADS")
@@ -140,7 +166,10 @@ async fn main() {
     let state = AppState {
         worker: worker::Worker::start(IDLE, loader(Arc::clone(&store), threads)),
         detector: detector(Arc::clone(&store)),
+        one_voice: one_voice(Arc::clone(&store)),
         places: Arc::new(Semaphore::new(LISTENERS)),
+        voice_places: Arc::new(Semaphore::new(ONE_VOICE_LISTENERS)),
+        patience: PATIENCE,
         silent: Duration::from_secs(SILENT_SECONDS),
         store,
     };

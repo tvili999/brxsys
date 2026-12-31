@@ -90,7 +90,7 @@ export default function App() {
           </ul>
         )}
       </Card>
-      {models && <MicrophoneTest models={models.filter(({ status }) => status === 'ready')} />}
+      {models && <MicrophoneTest models={models.filter(({ recognizes, status }) => recognizes && status === 'ready')} />}
     </div>
   )
 }

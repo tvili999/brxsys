@@ -23,6 +23,8 @@ struct ModelView {
     id: &'static str,
     name: &'static str,
     hint: &'static str,
+    /// Whether it recognizes speech; the others only help one that does.
+    recognizes: bool,
     /// In bytes, like the others.
     download_size: u64,
     memory: u64,
@@ -48,6 +50,7 @@ async fn list(_user: User, State(state): State<AppState>) -> Json<Vec<ModelView>
             id: spec.id,
             name: spec.name,
             hint: spec.hint,
+            recognizes: spec.is_recognizer(),
             download_size: spec.download_size(),
             memory: spec.memory,
             status,

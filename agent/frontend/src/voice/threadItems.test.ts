@@ -44,3 +44,21 @@ it('puts an answer where it began, and leaves out one that only sends the draft'
     { id: 3, kind: 'said', text: 'two' },
   ])
 })
+
+it('has what was said to somebody else, until the user says it wasn’t', () => {
+  const none: VoiceEvent = {
+    id: 6, at, kind: 'call_finished', call: 5, purpose: 'reply', text: '', served_by, usage: null, not_for_me: [3, 4],
+  }
+  const events = [heard(1, 'One'), answered(2.5, 2, 'Hm.'), heard(3, 'dinner is'), heard(4, 'ready'), none, heard(7, 'two')]
+  expect(threadOf(events)).toEqual([
+    { id: 1, kind: 'said', text: 'One' },
+    { id: 2, kind: 'answer', text: 'Hm.' },
+    { id: 3, kind: 'ignored', call: 5, text: 'dinner is ready' },
+    { id: 7, kind: 'said', text: 'two' },
+  ])
+  const restored: VoiceEvent = { id: 8, at, kind: 'for_me', call: 5, key: 'k8', text: 'dinner is ready' }
+  expect(threadOf([...events, restored]).slice(2)).toEqual([{ id: 7, kind: 'said', text: 'two dinner is ready' }])
+  // Again not for it.
+  const again: VoiceEvent = { ...none, id: 10, call: 9, not_for_me: [8] }
+  expect(threadOf([...events, restored, again]).at(-1)).toEqual({ id: 8, kind: 'ignored', call: 9, text: 'dinner is ready' })
+})

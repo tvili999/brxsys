@@ -15,6 +15,9 @@ export class ProviderRecognizer implements Recognizer {
   private language: Language = 'en'
   private wanted = false
   private current: Listening | null = null
+  private everyone = false
+  /** Whether the connection that's there now is for everyone. */
+  private hearsEveryone = false
   /** How many stretches of speech started whose last phrase didn't come yet. */
   private unfinished = 0
   private stopped: (() => void)[] = []
@@ -38,6 +41,15 @@ export class ProviderRecognizer implements Recognizer {
   /** It always gets the sound with the page's own cancelled. */
   speakOver = () => {}
 
+  hearEveryone = (everyone: boolean) => {
+    if (everyone === this.everyone) return
+    this.everyone = everyone
+    // It goes on so once what was said until now is recognized.
+    if (this.wanted) this.current?.stop()
+  }
+
+  expect = (ms: number) => this.current?.expect(ms)
+
   stop = () => {
     this.wanted = false
     if (!this.current) return Promise.resolve()
@@ -53,8 +65,9 @@ export class ProviderRecognizer implements Recognizer {
   }
 
   private run() {
+    this.hearsEveryone = this.everyone
     this.current = listen({
-      url: 'api/voice/listen',
+      url: this.everyone ? 'api/voice/listen?everyone=true' : 'api/voice/listen',
       token: session.token,
       start: this.anyLanguage ? { model: this.model } : { model: this.model, language: this.language },
       onEvent: this.onEvent,
@@ -66,7 +79,11 @@ export class ProviderRecognizer implements Recognizer {
   private onEvent = (event: SpeechEvent) => {
     switch (event.type) {
       case 'ready':
+        // One that's about to be replaced, as others are to be heard, says nothing about the next.
+        if (this.hearsEveryone === this.everyone) this.events.onOneVoice(event.one_voice ?? false)
         return this.events.onListening(true)
+      case 'ignored':
+        return this.events.onIgnored({ start: event.start, end: event.end, score: event.score ?? null })
       case 'speech_started':
         this.setUnfinished(this.unfinished + 1)
         return this.events.onSpeech(true, event.at)
@@ -99,7 +116,9 @@ export class ProviderRecognizer implements Recognizer {
     this.events.onInterim('')
     this.setUnfinished(0)
     this.events.onListening(false)
-    if (problem && this.wanted) {
+    // The user recorded their voice anew, or deleted it: it goes on with what there is now.
+    const goesOn = problem?.kind === 'provider' && problem.code === 'voice_changed'
+    if (problem && !goesOn && this.wanted) {
       this.wanted = false
       this.events.onProblem(problem.kind, problem.kind === 'provider' ? problem.message : undefined)
     }

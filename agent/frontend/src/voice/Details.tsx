@@ -75,7 +75,7 @@ function CallDetails({
 
   const finished = end?.kind === 'call_finished' ? end : null
   const effort = request?.effort ?? started.effort
-  const answer = end ? end.text : text
+  const answer = finished?.not_for_me ? '[not for me]' : end ? end.text : text
   return (
     <>
       <dl className="voice-facts">

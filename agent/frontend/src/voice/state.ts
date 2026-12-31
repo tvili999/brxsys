@@ -3,14 +3,19 @@ import type { VoiceEvent, VoicePurpose, VoiceTopic } from '../api'
 /** A call that runs: its text so far, and the last phrase it read (by its event). */
 type Running = { id: number; text: string; through: number }
 
+/** The draft, the event that set it (null when there's none), and the last phrase it has. */
+type Draft = { id: number | null; text: string; through: number; byHand?: boolean }
+
 /** What the voice panel shows of a conversation since the last draft was sent, made from its events
  * alone (see the backend's `voice.rs`). */
 export type VoiceState = {
   /** The last event it has. */
   last: number
   heard: { id: number; key: string; text: string }[]
-  /** The draft, the event that set it (null when there's none), and the last phrase it has. */
-  draft: { id: number | null; text: string; through: number }
+  draft: Draft
+  /** The ones before it, the newest last: one that was written from words that weren't for the panel is
+   * undone. */
+  drafts: readonly Draft[]
   reply: { text: string; through: number }
   /** What there is to talk about, as the last answer left it. */
   agenda: VoiceTopic[]
@@ -28,6 +33,7 @@ export const EMPTY: VoiceState = {
   last: 0,
   heard: [],
   draft: { id: null, text: '', through: 0 },
+  drafts: [],
   reply: { text: '', through: 0 },
   agenda: [],
   calls: {},
@@ -52,6 +58,12 @@ export function addEvent(state: VoiceState, event: VoiceEvent): VoiceState {
         heard: [...state.heard, { id: event.id, key: event.key, text: event.text }],
         unsentError: null,
       }
+    case 'for_me':
+      return {
+        ...next,
+        heard: [...state.heard, { id: event.id, key: event.key, text: event.text }],
+        unsentError: null,
+      }
     case 'call_started':
       return {
         ...next,
@@ -61,11 +73,17 @@ export function addEvent(state: VoiceState, event: VoiceEvent): VoiceState {
       }
     case 'call_finished': {
       const { purpose, text } = event
+      if (event.not_for_me?.length) return leaveOut({ ...next, calls: without(state.calls, purpose) }, event.not_for_me)
       const through = state.calls[purpose]?.through ?? 0
       const calls = without(state.calls, purpose)
       return purpose === 'draft'
         ? // One that found nothing to write leaves the draft.
-          { ...next, calls, draft: { id: event.id, text: text || state.draft.text, through } }
+          {
+            ...next,
+            calls,
+            draft: { id: event.id, text: text || state.draft.text, through },
+            drafts: [...state.drafts, state.draft],
+          }
         : {
             ...next,
             calls,
@@ -95,7 +113,8 @@ export function addEvent(state: VoiceState, event: VoiceEvent): VoiceState {
     case 'edited':
       return {
         ...next,
-        draft: { id: event.id, text: event.text, through: event.through },
+        draft: { id: event.id, text: event.text, through: event.through, byHand: true },
+        drafts: [...state.drafts, state.draft],
         unsentError: null,
       }
     case 'sent':
@@ -113,6 +132,18 @@ export function addEvent(state: VoiceState, event: VoiceEvent): VoiceState {
   }
 }
 
+/** The phrases weren't said to the panel: nor is there a draft that was written from them. */
+function leaveOut(state: VoiceState, phrases: readonly number[]): VoiceState {
+  const first = Math.min(...phrases)
+  const drafts = [...state.drafts, state.draft].filter(({ through, byHand }) => byHand || through < first)
+  return {
+    ...state,
+    heard: state.heard.filter(({ id }) => !phrases.includes(id)),
+    draft: drafts.at(-1) ?? { id: null, text: '', through: 0 },
+    drafts: drafts.slice(0, -1),
+  }
+}
+
 /** More of a call's text, or all of it so far. */
 export function addText(state: VoiceState, call: number, text: string, whole: boolean): VoiceState {
   const purpose = (['reply', 'draft'] as const).find((purpose) => state.calls[purpose]?.id === call)
@@ -126,10 +157,10 @@ export function addText(state: VoiceState, call: number, text: string, whole: bo
 
 /** Whether something was said that wasn't answered, or isn't in the draft, and no call is on it. One
  * that failed isn't tried again by itself. */
-export function isDue(state: VoiceState): boolean {
+export function isDue(state: VoiceState, purposes: readonly VoicePurpose[] = ['reply', 'draft']): boolean {
   const last = state.heard.at(-1)?.id
   if (last === undefined) return false
-  return (['reply', 'draft'] as const).some(
+  return purposes.some(
     (purpose) =>
       state[purpose].through < last && !state.calls[purpose] && !(state.errors[purpose] && state.errors[purpose].through >= last),
   )
