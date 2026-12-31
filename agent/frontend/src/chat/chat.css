@@ -1854,6 +1854,95 @@ body,
   color: var(--bx-text-2);
 }
 
+/* Folded work, where it was: a line that opens to the note, and the work after it. */
+.chat-fold {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 8px;
+  min-width: 0;
+  color: var(--bx-text-3);
+  font-size: 12px;
+}
+
+.chat-fold-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat-fold-toggle::before,
+.chat-fold-toggle::after {
+  content: '';
+  flex: 1;
+  margin: 0 6px;
+  border-top: 1px dashed var(--bx-line);
+}
+
+.chat-fold-toggle:hover {
+  color: var(--bx-text-2);
+}
+
+.chat-fold-toggle svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  transition: transform 150ms ease-out;
+}
+
+.chat-fold--open .chat-fold-toggle svg {
+  transform: rotate(180deg);
+}
+
+.chat-fold-details {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--bx-line);
+  border-radius: 10px;
+}
+
+.chat-fold-label,
+.chat-fold-error {
+  margin: 0;
+}
+
+.chat-fold-error {
+  color: var(--bx-rose-text);
+}
+
+.chat-fold-note {
+  min-width: 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  overflow-wrap: anywhere;
+}
+
+.chat-fold-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.chat-fold-actions span {
+  flex: 1 1 200px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-fold-toggle svg {
+    transition: none;
+  }
+}
+
 /* A subagent a reply started, in place of its start call: a card that says how it goes. Yellow
    while it waits for approval, like a call that does. */
 .chat-subagent {

@@ -39,6 +39,8 @@ export type Live = {
   /** The latest state of each subagent that told the run how it goes, by session id; kept after
    * it, for the ones that ended by then. */
   subagents: Record<number, SubagentState>
+  /** The run folded the work before its message, as the fold of this number. */
+  folded: number | null
   /** The newest message the last run knew of; a newer one makes its error out of date. */
   newest: number
   /** Its stream broke off (or went silent), and it's being followed again. */
@@ -59,6 +61,7 @@ export const IDLE: Live = {
   current: null,
   results: NO_RESULTS,
   subagents: NO_SUBAGENTS,
+  folded: null,
   newest: 0,
   reconnecting: false,
 }
@@ -498,6 +501,8 @@ export function useSessionRun(
               const kept = known && known.status === state.status ? { ...state, heard_at: known.heard_at } : state
               return { ...run, subagents: { ...run.subagents, [state.id]: kept } }
             })
+          } else if (event.type === 'folded') {
+            updateRun(session, (run) => ({ ...run, folded: event.number }))
           } else if (event.type === 'usage') {
             heard.current.onUsage?.(session, { used: event.used, window: event.window })
           } else if (event.type === 'error') {

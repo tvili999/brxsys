@@ -50,6 +50,8 @@ pub struct Who {
     pub parent: Option<i64>,
     /// Whether it works in branches: it may start side jobs.
     pub branches: bool,
+    /// Whether it has folded work, which it can read back.
+    pub folds: bool,
     pub approvals: Approvals,
 }
 
@@ -63,12 +65,14 @@ impl Who {
                 parent: None,
                 // Else it couldn't have started it.
                 branches: true,
+                folds: session.has_folds,
                 approvals,
             },
             parent => Self {
                 session: session.id,
                 parent,
                 branches: session.work_in_branches,
+                folds: session.has_folds,
                 approvals,
             },
         }

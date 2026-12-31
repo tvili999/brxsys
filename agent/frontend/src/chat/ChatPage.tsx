@@ -18,6 +18,7 @@ import {
   ConnectionLost,
   type Approvals,
   type ContentBlock,
+  type ContextSize,
   type FileBlock,
   type Folder,
   type ModelChoice,
@@ -48,6 +49,7 @@ import { SubagentPanel } from './SubagentPanel'
 import { isOver, liveState, type SubagentsInfo } from './subagentState'
 import { formatExpiry, useNow } from './time'
 import { NO_RESULTS, useSessionRun } from './useSessionRun'
+import { useFolds } from './useFolds'
 import { useUis } from './useUis'
 import './chat.css'
 
@@ -390,6 +392,8 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
   const activeSession = sessions?.find((session) => session.id === active)
   /** Sessions whose run the user stopped here, until it ends: its end plays no sound. */
   const stopping = useRef(new Set<number>())
+  const showContext = (session: number, context: ContextSize) =>
+    setSessions((current) => current && current.map((s) => (s.id === session ? { ...s, context } : s)))
   const {
     messages,
     error: loadMessagesError,
@@ -409,8 +413,7 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
     {
       onUserMessage: () => setPending(null),
       // Shown at once; the list says the same once it's asked again.
-      onUsage: (session, context) =>
-        setSessions((current) => current && current.map((s) => (s.id === session ? { ...s, context } : s))),
+      onUsage: showContext,
       onEnd: (session, end) => {
         setPending((current) => (current?.session === session ? null : current))
         const stoppedHere = stopping.current.delete(session)
@@ -505,6 +508,13 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
     void refreshQueue(id)
     void refreshSessions()
   })
+
+  // The folded parts of the session's work.
+  const folds = useFolds(
+    active,
+    { updatedAt: activeSession?.updated_at, running: activeBusy, folded: activeRun?.folded ?? null },
+    showContext,
+  )
 
   // The session's model, or what it falls back to among the providers there are now.
   const choice =
@@ -968,6 +978,7 @@ export function ChatPage({ embed = false }: { embed?: boolean }) {
               context={activeSession?.context ?? null}
               subagents={subagentsInfo}
               uis={uis}
+              folds={folds}
               parent={parentOfActive && { title: parentOfActive.title, onOpen: () => select(parentOfActive.id) }}
               providers={providers}
               readOnly={activeSession?.parent_id != null}
@@ -1056,7 +1067,7 @@ const APPROVALS = (['normal', 'relaxed'] as const).map((value) => ({
 }))
 
 const BRANCHES_DESCRIPTION =
-  'Long side jobs run in a branch of this session, and only their result comes back. After a change, the next answer may take longer.'
+  'Long side jobs run in a branch of this session, and only their result comes back. Finished work is folded to a note once you move on to something else. After a change, the next answer may take longer.'
 const ON_OFF = [
   { value: 'off' as const, label: 'Off' },
   { value: 'on' as const, label: 'On' },

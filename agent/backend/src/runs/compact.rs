@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::{Context, Request, Run};
 use crate::{
-    attachments, images,
+    attachments, folds, images,
     providers::Providers,
     sessions::{ContextChange, Message},
 };
@@ -206,8 +206,8 @@ fn calls_tools(message: &Message) -> bool {
         .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_use"))
 }
 
-/// Whether someone wrote it: text or attached files, and no tool results.
-fn is_written(message: &Message) -> bool {
+/// Whether someone wrote it: text or attached files, no tool results, and not a note of folded work.
+pub(super) fn is_written(message: &Message) -> bool {
     let blocks = message
         .content
         .as_array()
@@ -216,7 +216,9 @@ fn is_written(message: &Message) -> bool {
     blocks
         .iter()
         .any(|block| block["type"] == "text" || attachments::is_file(block))
-        && !blocks.iter().any(|block| block["type"] == "tool_result")
+        && !blocks
+            .iter()
+            .any(|block| block["type"] == "tool_result" || block.get(folds::MARKER).is_some())
 }
 
 /// What someone wrote in a message: its text, and the lines of the files attached to it.
@@ -377,7 +379,7 @@ fn transcript(messages: &[Message]) -> String {
                     if text.is_empty() {
                         continue;
                     }
-                    if block.get(MARKER).is_some() {
+                    if block.get(MARKER).is_some() || block.get(folds::MARKER).is_some() {
                         text.to_owned()
                     } else if assistant {
                         format!("Agent: {text}")
@@ -441,7 +443,7 @@ fn clip_middle(text: &str, max: usize) -> String {
 }
 
 /// The start of the text, at most `max` characters, saying how much was left out.
-fn clip(text: &str, max: usize) -> String {
+pub(super) fn clip(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((end, _)) => {
             let left = text[end..].chars().count();

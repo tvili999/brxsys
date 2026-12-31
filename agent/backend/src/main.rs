@@ -7,6 +7,7 @@ mod drafts;
 mod error;
 mod files;
 mod folders;
+mod folds;
 mod images;
 mod package_skills;
 mod own_voice;
@@ -113,6 +114,7 @@ fn app(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
         .merge(folders::router())
+        .merge(folds::page::router())
         .merge(sessions::router())
         .merge(queue::router())
         .merge(drafts::router())
