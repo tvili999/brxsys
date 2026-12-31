@@ -150,7 +150,7 @@ impl Test {
         for _ in 0..500 {
             let (status, ui) = self.as_user("1", "GET", reference, Value::Null).await;
             assert_eq!(status, StatusCode::OK);
-            if ui["state"] != "making" {
+            if ui["state"] != "making" && ui["fixing"].is_null() {
                 return ui;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -162,6 +162,22 @@ impl Test {
         let body = json!({ "design": design, "error": error });
         let path = format!("{reference}/broken");
         assert_eq!(self.as_user("1", "POST", &path, body).await.0, StatusCode::ACCEPTED);
+    }
+
+    /// User 1 says that something is wrong with a UI; returns it once that's dealt with.
+    async fn fixed(&self, reference: &str, wrong: &str, errors: &[&str]) -> Value {
+        let design = &self.made(reference).await["design"];
+        let body = json!({ "design": design, "wrong": wrong, "errors": errors });
+        let path = format!("{reference}/fix");
+        assert_eq!(self.as_user("1", "POST", &path, body).await.0, StatusCode::ACCEPTED);
+        self.made(reference).await
+    }
+
+    async fn go_back(&self, reference: &str, design: &Value) -> Value {
+        let path = format!("{reference}/back");
+        let (status, _) = self.as_user("1", "POST", &path, json!({ "design": design })).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        self.made(reference).await
     }
 }
 
@@ -226,8 +242,8 @@ async fn only_its_user_sees_a_ui_and_only_the_agent_makes_one() {
     let test = Test::new().await;
     let reference = test.make(1, "A chart", json!({ "n": 1 })).await;
     let ui = test.made(&reference).await;
-    let report = json!({ "design": ui["design"], "error": "x" });
-    for (method, path) in [("GET", ""), ("POST", "/broken"), ("POST", "/retry")] {
+    let report = json!({ "design": ui["design"], "error": "x", "wrong": "x", "errors": [] });
+    for (method, path) in [("GET", ""), ("POST", "/broken"), ("POST", "/retry"), ("POST", "/fix"), ("POST", "/back")] {
         let path = format!("{reference}{path}");
         let (status, _) = test.as_user("2", method, &path, report.clone()).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
@@ -348,6 +364,143 @@ async fn a_broken_ui_is_written_again_twice() {
     test.as_user("1", "POST", &format!("{breaks}/retry"), Value::Null).await;
     assert_eq!(test.made(&breaks).await["html"], "<p>design 4</p>");
     assert_eq!(test.provider.asked.lock().await[3].messages.len(), 1, "from the beginning");
+}
+
+#[tokio::test]
+async fn the_user_has_a_ui_fixed_everywhere_and_goes_back() {
+    let mut test = Test::new().await;
+    let here = test.make(1, "A chart", json!({ "n": 1 })).await;
+    let first = test.made(&here).await;
+    let there = test.make(1, "A chart", json!({ "n": 2 })).await;
+    let other = test.make(1, "Another", json!({ "n": 1 })).await;
+    let untouched = test.made(&other).await;
+
+    let fixed = test.fixed(&here, " It's in Spanish ", &["x is undefined", "y"]).await;
+    assert_eq!(fixed["html"], "<p>design 3</p>");
+    assert_eq!((&first["can_go_back"], &fixed["can_go_back"]), (&json!(false), &json!(true)));
+    {
+        let asked = test.provider.asked.lock().await;
+        assert_eq!(asked[2].messages[1].text(), "<p>design 1</p>");
+        let said = asked[2].messages[2].text();
+        assert!(said.contains("wrong with it:\nIt's in Spanish\n"), "{said}");
+        assert!(said.contains("while it was open:\n- x is undefined\n- y\n"), "{said}");
+    }
+    assert_eq!(test.made(&there).await, fixed);
+    assert_eq!(test.made(&other).await, untouched);
+    let new = test.make(1, "A chart", json!({ "n": 3 })).await;
+    assert_eq!(test.made(&new).await, fixed);
+
+    let again = test.fixed(&here, "", &[]).await;
+    assert_eq!(again["html"], "<p>design 4</p>");
+    {
+        let asked = test.provider.asked.lock().await;
+        let said = asked[3].messages[2].text();
+        assert!(said.contains("but not what") && !said.contains("Errors"), "{said}");
+    }
+
+    // One step at a time, also after a restart, and twice for the same one counts once.
+    test.restart().await;
+    assert_eq!(test.go_back(&here, &again["design"]).await, fixed);
+    assert_eq!(test.go_back(&here, &again["design"]).await, fixed);
+    assert_eq!(test.go_back(&here, &fixed["design"]).await, first);
+    assert_eq!(test.go_back(&here, &first["design"]).await, first);
+    assert_eq!(test.made(&there).await, first);
+    let new = test.make(1, "A chart", json!({ "n": 4 })).await;
+    assert_eq!(test.made(&new).await, first, "what the user went back from isn't used again");
+    assert_eq!(test.asked().await, 4);
+}
+
+#[tokio::test]
+async fn a_failed_fix_leaves_the_ui_that_was_there() {
+    let mut test = Test::new().await;
+    let reference = test.make(1, "A chart", json!({ "n": 1 })).await;
+    let ui = test.made(&reference).await;
+    let left = |error: &str| {
+        let mut ui = ui.clone();
+        ui["error"] = error.into();
+        ui
+    };
+
+    test.fail(Some("fails")).await;
+    assert_eq!(test.fixed(&reference, "x", &[]).await, left("overloaded"));
+
+    // The fix is there, but doesn't run, and neither do its corrections.
+    test.fail(None).await;
+    for _ in 0..2 {
+        let fix = test.fixed(&reference, "x", &[]).await;
+        test.report(&reference, &fix["design"], "one").await;
+        let second = test.made(&reference).await;
+        assert_ne!(second["html"], ui["html"], "a correction isn't what the user complained about");
+        test.report(&reference, &second["design"], "two").await;
+        let third = test.made(&reference).await;
+        assert_eq!(third["can_go_back"], true);
+        test.report(&reference, &third["design"], "three").await;
+        let error = "it still doesn't work after 2 corrections: three";
+        assert_eq!(test.made(&reference).await, left(error));
+    }
+
+    // The provider fails while the fix is corrected.
+    let fix = test.fixed(&reference, "x", &[]).await;
+    test.fail(Some("fails")).await;
+    test.report(&reference, &fix["design"], "one").await;
+    assert_eq!(test.made(&reference).await, left("overloaded"));
+
+    // The package stops while the fix is corrected.
+    test.fail(None).await;
+    let fix = test.fixed(&reference, "x", &[]).await;
+    test.fail(Some("hangs")).await;
+    test.report(&reference, &fix["design"], "one").await;
+    test.restart().await;
+    assert_eq!(test.made(&reference).await, left("the package was restarted in the middle"));
+
+    // It shows the UI while it's fixed, and the package stopping in the middle leaves it too.
+    test.fail(Some("hangs")).await;
+    let asked = test.asked().await;
+    let body = json!({ "design": ui["design"], "wrong": "", "errors": [] });
+    for _ in 0..2 {
+        test.as_user("1", "POST", &format!("{reference}/fix"), body.clone()).await;
+    }
+    for _ in 0..500 {
+        if test.asked().await > asked {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (_, view) = test.as_user("1", "GET", &reference, Value::Null).await;
+    assert_eq!((&view["html"], view["fixing"].is_number()), (&ui["html"], true), "{view}");
+    test.restart().await;
+    assert_eq!(test.made(&reference).await, left("the package was restarted in the middle"));
+    assert_eq!(test.asked().await, asked + 1, "asked for twice, it's written once");
+
+    let long = json!({ "design": ui["design"], "wrong": "x".repeat(2_001), "errors": [] });
+    let (status, _) = test.as_user("1", "POST", &format!("{reference}/fix"), long).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn one_that_never_worked_can_be_fixed_too() {
+    let test = Test::new().await;
+    let reference = test.make(1, "A chart", json!({ "n": 1 })).await;
+    for error in ["one", "two", "three"] {
+        let design = &test.made(&reference).await["design"];
+        test.report(&reference, design, error).await;
+    }
+    let failed = test.made(&reference).await;
+    assert_eq!((&failed["state"], &failed["design"]), (&json!("failed"), &json!(3)));
+    let fixed = test.fixed(&reference, "try a table", &[]).await;
+    assert_eq!((&fixed["html"], &fixed["can_go_back"]), (&json!("<p>design 4</p>"), &json!(false)));
+}
+
+#[tokio::test]
+async fn a_ui_that_breaks_while_it_is_fixed_gets_the_fix() {
+    let test = Test::new().await;
+    let reference = test.make(1, "A chart", json!({ "n": 1 })).await;
+    let ui = test.made(&reference).await;
+    let body = json!({ "design": ui["design"], "wrong": "", "errors": [] });
+    test.as_user("1", "POST", &format!("{reference}/fix"), body).await;
+    test.report(&reference, &ui["design"], "from another tab").await;
+    assert_eq!(test.made(&reference).await["html"], "<p>design 2</p>");
+    assert_eq!(test.asked().await, 2);
 }
 
 #[tokio::test]
