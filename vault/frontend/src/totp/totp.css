@@ -1,0 +1,90 @@
+.totp {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.totp-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.totp-code {
+  font-size: 20px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.totp-code--replacing,
+.totp-code--missing {
+  color: var(--bx-text-3);
+}
+
+.totp-countdown {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 48px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.totp-countdown svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke-width: 2.5;
+}
+
+.totp-ring-track {
+  stroke: var(--bx-line);
+}
+
+.totp-ring {
+  stroke: var(--bx-accent);
+}
+
+.totp-key {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.totp-error {
+  min-width: 0;
+  color: var(--bx-rose);
+  font-size: var(--bx-text-small);
+  overflow-wrap: anywhere;
+}
+
+.totp .bx-icon-button {
+  flex-shrink: 0;
+}
+
+.totp .bx-icon-button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (width < 640px) {
+  .totp {
+    align-items: flex-start;
+  }
+
+  .totp .bx-icon-button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .totp .bx-button {
+    height: 40px;
+  }
+}

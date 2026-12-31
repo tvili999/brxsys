@@ -5,6 +5,7 @@ import { api, ApiError, errorMessage, type Entry, type TemporaryEntry } from './
 import { FieldValue } from './EntryDetails'
 import { IGNORED, LITERAL } from './inputs'
 import { formatExpiresIn } from './time'
+import { cannotBeSaved, whyNot } from './unsupported'
 
 /** The entries that delete themselves, each with its values, to keep or to delete now. */
 export function Temporary({
@@ -60,6 +61,7 @@ function TemporaryItem({
   const [name, setName] = useState('')
   const [keepError, setKeepError] = useState<string | null>(null)
   const title = entry.description || 'No description'
+  const isLocked = cannotBeSaved(entry)
   const formId = `keep-${entry.id}`
 
   const close = () => {
@@ -108,6 +110,7 @@ function TemporaryItem({
           <span className="temporary-expiry" title={new Date(entry.expires_at).toLocaleString()}>
             Expires {formatExpiresIn(entry.expires_at, now)}
           </span>
+          {isLocked && <span className="temporary-locked">{whyNot('kept')}</span>}
         </div>
         <div className="entry-actions">
           <Button size="sm" variant="soft-danger" icon={<Trash2 />} onClick={() => setDialog('delete')}>
@@ -116,6 +119,7 @@ function TemporaryItem({
           <Button
             size="sm"
             icon={<Save />}
+            disabled={isLocked}
             onClick={() => {
               setName('')
               setKeepError(null)
