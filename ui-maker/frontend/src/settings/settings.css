@@ -1,0 +1,47 @@
+/* Unlike a UI in the chat, this page has the background of any other. */
+body:has(.settings) {
+  background: var(--bx-bg);
+}
+
+/* Inside the system's settings column, which already sets the margins. A little room is kept for
+   the cards' shadows, which the iframe would cut off at its edges. */
+.settings {
+  display: grid;
+  gap: 16px;
+  padding: 2px 2px 16px;
+}
+
+.settings-intro,
+.settings-note {
+  margin: 0;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.settings-intro {
+  max-width: 640px;
+}
+
+/* Errors can quote long names: they wrap instead of widening the page. */
+.settings .bx-banner-text {
+  overflow-wrap: anywhere;
+}
+
+.settings-level {
+  display: grid;
+  gap: 18px;
+}
+
+.settings-fields {
+  display: grid;
+  gap: 18px;
+  max-width: 360px;
+}
+
+.settings-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 40px;
+  padding-top: 18px;
+  border-top: 1px solid var(--bx-line);
+}

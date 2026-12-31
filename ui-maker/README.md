@@ -28,9 +28,15 @@ the values are. The code is kept in the database, so UIs in old chats still show
 Each user has their own, because the code may have something of the data it was written for in it.
 
 **The model** depends on the `level` the agent asks for: `fast`, which is the default, or `capable` for a complex UI. The
-agent doesn't name a model, so it doesn't have to know them. `fast` is Claude Sonnet 5.5 and `capable` Claude Opus 5.6,
-both at low effort. When several providers have it, the one that was installed first is used. Without it, `fast` uses a
-provider's small model and `capable` one that isn't small, or else the first one there is.
+agent doesn't name a model, so it doesn't have to know them.
+
+- **The settings** (Settings → Packages → ui-maker → Models) give each level a model and an effort, for everyone. A
+  change applies to the next UI. They also show how much each level's model wrote in the last 30 days.
+- **By default** `fast` is Claude Sonnet 5.5 and `capable` Claude Opus 5.6, both at low effort. When several providers have
+  it, the one that was installed first is used. Without it, `fast` uses a provider's small model and `capable` one that
+  isn't small, or else the first one there is. The settings say so.
+- **A chosen model that isn't there isn't replaced:** the UI says what's wrong, and so do the settings.
+- What a model wrote before it failed isn't counted: providers don't say how much it was.
 
 ## Why the code can't do harm
 
@@ -51,6 +57,6 @@ What stays possible:
 ## Where things are
 
 - `backend/src/uis.rs`: what the agent and the page call. `maker.rs`: making the UIs and keeping them. `models.rs`:
-  choosing a model and asking it. `prompt.md`: what the model is told. `shape.rs`: the shape of data.
+  choosing a model and asking it. `settings.rs`: which model each level uses, and how much it was used. `prompt.md`: what the model is told. `shape.rs`: the shape of data.
 - `frontend/src/making.ts`: the state of a UI on the page. `UiMenu.tsx`: its menu, drawn by the page and not by the
-  generated code, so it's there however broken that is. `frontend/src/frame/`: the sandboxed frame.
+  generated code, so it's there however broken that is. `frontend/src/settings/`: the settings page. `frontend/src/frame/`: the sandboxed frame.

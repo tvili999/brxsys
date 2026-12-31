@@ -8,6 +8,7 @@ mod settings;
 mod shape;
 mod skills;
 mod spa;
+mod system;
 mod uis;
 mod user;
 
@@ -84,6 +85,7 @@ async fn main() {
         .await
         .expect("failed to bind listener");
     tracing::info!(%addr, ?static_dir, "listening");
+    tokio::spawn(system::register_pages());
     axum::serve(listener, app(maker, static_dir))
         .with_graceful_shutdown(shutdown_signal())
         .await
