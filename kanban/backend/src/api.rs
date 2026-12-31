@@ -43,18 +43,24 @@ mod tests {
         body::{Body, to_bytes},
         http::{Method, Request, StatusCode},
     };
-    use futures_util::StreamExt;
+    use futures_util::{StreamExt, future::join_all};
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
-    use std::sync::Arc;
+    use std::{sync::Arc, time::Duration};
 
     use crate::{
-        AppState, agent::Agent, automations::Automations, events::Events, scripts::Scripts,
+        AppState,
+        agent::Agent,
+        automations::Automations,
+        events::{Change, Events},
+        scripts::Scripts,
+        user::User,
     };
 
     struct Api {
         app: axum::Router,
+        state: AppState,
         dir: tempfile::TempDir,
     }
 
@@ -74,7 +80,8 @@ mod tests {
                 )),
             };
             Self {
-                app: super::router(state),
+                app: super::router(state.clone()),
+                state,
                 dir,
             }
         }
@@ -1292,5 +1299,98 @@ mod tests {
         assert_eq!(left.as_array().unwrap().len(), 2);
         assert_eq!(left[0]["nodes"][1]["kind"], "move");
         assert!(left[0]["nodes"][1]["target_column_id"].is_null());
+    }
+
+    /// Every change reads before it writes, so each has to see what the ones before it wrote.
+    #[tokio::test]
+    async fn changes_at_the_same_moment_all_succeed() {
+        const COUNT: usize = 50;
+        let api = Api::new().await;
+        let (b, cols) = board(&api, "Dev", None).await;
+        let first = task(&api, b, "first", json!({})).await;
+        let mut moved = Vec::new();
+        let mut waiting = Vec::new();
+        for n in 0..COUNT {
+            moved.push(task(&api, b, &format!("move {n}"), json!({})).await);
+            waiting.push(task(&api, b, &format!("wait {n}"), json!({})).await);
+        }
+        let before = event_kinds(&api).await;
+
+        let mut calls = Vec::new();
+        for n in 0..COUNT {
+            calls.push((
+                "/tasks".to_owned(),
+                json!({ "board_id": b, "title": format!("new {n}") }),
+            ));
+            calls.push((
+                format!("/tasks/{}/move", moved[n]),
+                json!({ "column_id": cols[1], "index": 0 }),
+            ));
+            calls.push((
+                format!("/tasks/{}/dependencies", waiting[n]),
+                json!({ "depends_on": first }),
+            ));
+        }
+        let answers = join_all(
+            calls
+                .iter()
+                .map(|(path, body)| api.call(Method::POST, path, body.clone())),
+        )
+        .await;
+        let failed: Vec<_> = answers.iter().filter(|(s, _)| !s.is_success()).collect();
+        assert!(failed.is_empty(), "{} failed: {failed:?}", failed.len());
+
+        let after = event_kinds(&api).await;
+        for kind in ["task.created", "task.moved", "task.dependency_added"] {
+            let count = |kinds: &[String]| kinds.iter().filter(|k| *k == kind).count();
+            assert_eq!(count(&after) - count(&before), COUNT, "{kind}");
+        }
+        // No two tasks of a column got the same place.
+        let view = api
+            .ok(Method::GET, &format!("/boards/{b}"), Value::Null)
+            .await;
+        for (column, tasks) in [(cols[0], 1 + 2 * COUNT), (cols[1], COUNT)] {
+            let mut places: Vec<i64> = view["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|t| t["column_id"] == column)
+                .map(|t| t["position"].as_i64().unwrap())
+                .collect();
+            places.sort_unstable();
+            assert_eq!(places, (0..tasks as i64).collect::<Vec<_>>());
+        }
+    }
+
+    async fn event_kinds(api: &Api) -> Vec<String> {
+        let events = api.ok(Method::GET, "/events?limit=500", Value::Null).await;
+        let events = events.as_array().unwrap();
+        events
+            .iter()
+            .map(|e| e["kind"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// Changes waiting for their turn leave the database's connections to the reads.
+    #[tokio::test]
+    async fn reads_go_on_while_changes_wait() {
+        let api = Api::new().await;
+        let (b, _) = board(&api, "Dev", None).await;
+        let user = User::new(Some(1), "alice");
+        let change = Change::begin(&api.state, &user).await.unwrap();
+
+        let creates = join_all((0..20).map(|_| task(&api, b, "new", json!({}))));
+        let reads = async {
+            // The creates are polled first, so they're all waiting by now.
+            for _ in 0..20 {
+                let read = api.ok(Method::GET, "/tree", Value::Null);
+                tokio::time::timeout(Duration::from_secs(2), read)
+                    .await
+                    .expect("a read waited for the changes");
+            }
+            drop(change);
+        };
+        let (created, ()) = tokio::join!(biased; creates, reads);
+        assert_eq!(created.len(), 20);
     }
 }
