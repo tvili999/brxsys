@@ -36,6 +36,8 @@ use crate::{
 
 /// What the tools' names start with, as a package's name would.
 pub const NAME: &str = "ui";
+/// The tool that makes one.
+pub const CREATE: &str = "create";
 /// The most a UI's parameters may be, as JSON: they're in the conversation, and the page loads
 /// every UI's.
 const MAX_PARAMS_BYTES: usize = 20_000;
@@ -48,7 +50,7 @@ const MAX_LISTED_CHARS: usize = 300;
 
 pub fn definitions() -> Vec<ToolDefinition> {
     vec![ToolDefinition {
-        name: "create".into(),
+        name: CREATE.into(),
         description: "Make a UI of a package to show the user in your reply, e.g. a form. A \
                       package's skill says which UIs it has, and when and how to use them. \
                       Returns a reference, brx-ui:<id>, and how to put it in your reply. The \
@@ -90,7 +92,7 @@ fn no_params() -> Value {
 /// Runs one of the tools, by its name without the prefix. Whatever goes wrong is its error.
 pub async fn call(tools: &Tools, caller: &Caller<'_>, name: &str, input: Value) -> ToolOutput {
     let result = match name {
-        "create" => match serde_json::from_value(input) {
+        CREATE => match serde_json::from_value(input) {
             Ok(input) => create(tools, caller, input).await,
             Err(err) => Err(format!("invalid input: {err}")),
         },
@@ -108,6 +110,7 @@ async fn create(tools: &Tools, caller: &Caller<'_>, input: CreateInput) -> Resul
         params: input.params,
         session: caller.session.to_string(),
         user: Some(caller.user),
+        unattended: caller.unattended,
     };
     check_with_package(tools, &package, &ui.name, &check).await?;
     let reference = prepare(tools, &package, &ui.name, &check).await?;
@@ -683,7 +686,44 @@ mod tests {
             toolset.definitions().iter().any(|tool| tool.name == "ui_create")
         };
         assert!(has(tools.discover(Kit::Session { branches: false, folds: false }).await));
-        assert!(!has(tools.discover(Kit::Subagent).await));
+        let subagents = tools.discover(Kit::Subagent).await;
+        assert!(!has(subagents));
+    }
+
+    /// Its model may call it all the same, as skills tell of it.
+    #[tokio::test]
+    async fn a_subagent_is_told_why() {
+        let agent = Agent::new().await;
+        let parent = session(&agent, "end").await;
+        let input = r#"ui {"ui": "showy/form", "params": {"question": "Q?"}}"#;
+        let id = crate::agents::tests::start(&agent, parent, input).await.unwrap();
+        agent.ended(id).await;
+        let (text, failed) = result(&agent, id).await;
+        assert!(failed && text.contains("a subagent can't show UIs"), "{text}");
+        assert!(uis(&agent, id).await.is_empty());
+    }
+
+    /// The package hears whether the user is there: they are when they wrote the message, also in a
+    /// session that a package started.
+    #[tokio::test]
+    async fn says_when_nobody_is_there() {
+        let agent = Agent::new().await;
+        let ui = r#"ui {"ui": "showy/value", "params": {"name": "there?"}}"#;
+        let id = session(&agent, ui).await;
+        assert_eq!(result(&agent, id).await, ("showy/value: nobody is there".into(), true));
+        assert_eq!(agent.status(id).await["last_end"], "end_turn", "it goes on without");
+
+        // From the page.
+        let path = format!("/sessions/{id}/messages");
+        let message = json!({ "text": ui, "provider": "fake", "model": "fake-1" });
+        assert_eq!(agent.call("POST", &path, Some(1), Some(message)).await.0, StatusCode::OK);
+        agent.ended(id).await;
+        assert_eq!(uis(&agent, id).await.len(), 1);
+
+        // From a package again.
+        assert_eq!(agent.send(id, ui).await, StatusCode::ACCEPTED);
+        agent.ended(id).await;
+        assert_eq!(result(&agent, id).await, ("showy/value: nobody is there".into(), true));
     }
 
     /// The session waits until the user answers, once; the answer is their message, which the model

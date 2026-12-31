@@ -166,7 +166,7 @@ async fn start(
     let text = &body.text;
     let sent = if body.reply {
         let events =
-            sessions::start_turn(&state, user, session.id, text, Vec::new(), model.clone(), Sender::User)
+            sessions::start_turn(&state, user, session.id, text, Vec::new(), model.clone(), Sender::Starter)
                 .await;
         // The run goes on without anyone following it; its events are just let go.
         events.map(|events| drop(tokio::spawn(events.for_each(|_| async {}))))
@@ -632,6 +632,11 @@ pub(crate) mod tests {
                 "/pkg/showy/ai/v1/ui/value/check",
                 post(|Json(check): Json<Value>| async move {
                     match check["params"]["name"].as_str() {
+                        Some("there?") if check["unattended"] == true => (
+                            StatusCode::FORBIDDEN,
+                            Json(json!({ "error": "nobody is there" })),
+                        )
+                            .into_response(),
                         Some("gone") => (
                             StatusCode::BAD_REQUEST,
                             Json(json!({ "error": "no value gone" })),

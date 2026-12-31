@@ -859,6 +859,9 @@ pub fn check_message(text: &str, files: usize) -> Result<(), ApiError> {
 #[derive(Clone, Copy)]
 pub enum Sender<'a> {
     User,
+    /// Whoever starts a session for the user with its first message, such as an automation. The page
+    /// shows it as the user's.
+    Starter,
     /// A package, by its name, on the user's behalf.
     Package(&'a str),
     /// The user, by answering the UI with this id and name (see `uis.rs`).
@@ -916,7 +919,7 @@ pub async fn start_turn(
     if !text.is_empty() {
         let mut block = json!({ "type": "text", "text": text });
         match sender {
-            Sender::User | Sender::Parent(_) => {}
+            Sender::User | Sender::Starter | Sender::Parent(_) => {}
             Sender::Package(package) => block[WATCHDOG] = json!(package),
             Sender::Ui { id, name } => block[UI_ANSWER] = json!({ "id": id, "ui": name }),
         }
@@ -926,6 +929,7 @@ pub async fn start_turn(
     if approvals_in_effect(&earlier) != approvals {
         content.insert(0, approvals_note(&approvals));
     }
+    let from_user = matches!(sender, Sender::User | Sender::Ui { .. });
     let mut setup = None;
     if let Sender::Parent(job) = sender {
         // The results of the parent's calls have to come first.
@@ -954,6 +958,7 @@ pub async fn start_turn(
         who: Who::of(&session),
         setup,
         user: user.0,
+        unattended: !from_user || session.parent_id.is_some(),
         provider,
         model: model_id,
         effort,
@@ -1190,6 +1195,7 @@ pub async fn start_compact(
         who: Who::of(&session),
         setup: None,
         user: user.0,
+        unattended: false,
         provider,
         model: model_id,
         effort,

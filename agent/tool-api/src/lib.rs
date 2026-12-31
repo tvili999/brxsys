@@ -139,6 +139,11 @@ pub struct UiCheck {
     /// The system's id of the user the conversation is with, who will see it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<i64>,
+    /// Nobody is there to answer: a package started the reply this UI is for, as an automation
+    /// does, and not the user. A package refuses a UI that's no use without an answer. Left out when
+    /// the user is there, and by an agent that doesn't say.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unattended: bool,
 }
 
 /// What a package says when one of its UIs is made.
@@ -402,6 +407,14 @@ mod tests {
         }))
         .unwrap();
         assert_eq!((ui.display, ui.answers), (vec![Display::Unknown], false));
+
+        // An agent that doesn't say so has the user there, and one that has them there needn't say it.
+        let wire = json!({ "params": {}, "session": "1", "user": 1 });
+        let mut check: UiCheck = serde_json::from_value(wire.clone()).unwrap();
+        assert!(!check.unattended);
+        assert_eq!(serde_json::to_value(&check).unwrap(), wire);
+        check.unattended = true;
+        assert_eq!(serde_json::to_value(&check).unwrap()["unattended"], true);
     }
 
     #[test]

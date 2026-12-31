@@ -45,6 +45,10 @@ const APPROVAL_DESCRIPTION: &str = "Only when your instructions say this call ne
 approval: why, in a short sentence they read before deciding. The call waits for their answer. \
 Leave it out otherwise.";
 
+/// What a subagent that wants to show a UI is told.
+const NO_UIS: &str = "a subagent can't show UIs: no user sees its replies, and nobody would answer. \
+Go on without: decide yourself, and say in your last message what you chose and what's still open.";
+
 /// The tools that only read, by the agent's own source and by package: the only ones that run in a
 /// spoken conversation with a session (see `voice/branch.rs`). A command in a shell isn't one, as it
 /// can change anything.
@@ -78,6 +82,8 @@ pub struct Caller<'a> {
     pub session: i64,
     /// Whose session it is.
     pub user: i64,
+    /// Nobody is there to answer what the run asks (see [`runs::Request::unattended`]).
+    pub unattended: bool,
     /// The session's provider, model and effort, for tools that ask a model themselves.
     pub provider: &'a str,
     pub model: &'a str,
@@ -317,7 +323,7 @@ impl Tools {
         caller: &Caller<'_>,
     ) -> ToolOutput {
         let Some(entry) = toolset.tools.iter().find(|entry| entry.name == name) else {
-            return ToolOutput::error(format!("there's no tool called {name}"));
+            return ToolOutput::error(toolset.missing(name));
         };
         let input = entry.package_input(input);
         let package = match &entry.source {
@@ -560,6 +566,15 @@ impl Toolset {
         reads.iter().any(|(source, names)| {
             *source == from && names.contains(&entry.definition.name.as_str())
         })
+    }
+
+    /// Why there's no tool of that name. A subagent's model knows of the one for UIs from skills.
+    fn missing(&self, name: &str) -> String {
+        let shows_uis = |entry: &Entry| matches!(entry.source, Source::Own(Own::Uis));
+        if name == exposed_name(uis::NAME, uis::CREATE) && !self.tools.iter().any(shows_uis) {
+            return NO_UIS.into();
+        }
+        format!("there's no tool called {name}")
     }
 
     /// Whether subagents don't have the tool (see [`Kit::Subagent`]).

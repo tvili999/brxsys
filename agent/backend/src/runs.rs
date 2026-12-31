@@ -465,6 +465,8 @@ pub struct Request {
     pub setup: Option<Arc<Setup>>,
     /// Whose session it is; tools get it.
     pub user: i64,
+    /// Nobody is there to answer what the reply asks: the message it answers isn't the user's own.
+    pub unattended: bool,
     pub provider: String,
     pub model: String,
     pub effort: Option<Effort>,
@@ -1105,6 +1107,7 @@ impl Run {
                     let caller = tools::Caller {
                         session,
                         user: request.user,
+                        unattended: request.unattended,
                         provider: &request.provider,
                         model: &request.model,
                         effort: request.effort,
