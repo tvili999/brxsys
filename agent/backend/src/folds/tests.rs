@@ -84,7 +84,7 @@ fn keeps_requests_answers_and_the_note() {
 
 #[test]
 fn counts_the_work() {
-    let long = "x".repeat(4_000);
+    let long = "x".repeat(2_500);
     let messages = [text(1, "user", &long), call(2, &long), result(3, &long)];
     let (all, work) = (tokens(&messages), work_tokens(&messages));
     assert!((3_000..3_020).contains(&all), "{all}");

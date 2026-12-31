@@ -21,17 +21,19 @@ use crate::{
 
 /// The field that marks a text block as the note of folded work, with its number.
 pub const MARKER: &str = "folded";
-/// Characters per token, about right for English and code.
-const CHARS_PER_TOKEN: usize = 4;
-/// About what an image takes, in tokens.
-const IMAGE_TOKENS: usize = 1_500;
+/// How many tokens are in how many characters: measured on what tools give, which is most of any work.
+/// Code, logs and line numbers take far more tokens than prose of the same length.
+const TOKENS: usize = 2;
+const IN_CHARS: usize = 5;
+/// About what an image takes, as characters: 1,500 tokens.
+const IMAGE_CHARS: usize = 1_500 * IN_CHARS / TOKENS;
 
 /// Starts the note, with its number for `{number}`.
 const HEADER: &str = "[Note {number}, of folded work. The user's messages and your answers from it are \
 above, word for word. Your reasoning, the tool calls and their results are gone from this conversation, \
-and this note is what you wrote down of them. What it doesn't say, you don't know any more: look it up \
-again rather than guess, where it was or with work_read (note {number}), and read a file again before \
-you change it.]";
+and this note is what you wrote down of them. What it doesn't say, you don't know any more, not even a \
+unit or a currency: look it up again rather than guess, where it was or with work_read (note {number}), \
+and read a file again before you change it.]";
 
 #[derive(Serialize, FromRow, Clone, Debug)]
 pub struct Fold {
@@ -151,7 +153,7 @@ pub fn words(message: &Message) -> String {
 
 /// About how many tokens the messages take.
 pub fn tokens(messages: &[Message]) -> usize {
-    messages.iter().flat_map(blocks).map(size).sum::<usize>() / CHARS_PER_TOKEN
+    in_tokens(messages.iter().flat_map(blocks).map(size).sum())
 }
 
 /// About how many tokens of them are the work itself: reasoning, tool calls and their results.
@@ -159,7 +161,11 @@ pub fn work_tokens(messages: &[Message]) -> usize {
     let is_work = |block: &&Value| {
         matches!(block["type"].as_str(), Some("thinking" | "tool_use" | "tool_result"))
     };
-    messages.iter().flat_map(blocks).filter(is_work).map(size).sum::<usize>() / CHARS_PER_TOKEN
+    in_tokens(messages.iter().flat_map(blocks).filter(is_work).map(size).sum())
+}
+
+fn in_tokens(chars: usize) -> usize {
+    chars * TOKENS / IN_CHARS
 }
 
 /// How long a block is, in characters.
@@ -170,9 +176,9 @@ fn size(block: &Value) -> usize {
         Some("thinking") => chars("thinking"),
         Some("tool_use") => chars("name") + block["input"].to_string().chars().count(),
         Some("tool_result") => block["content"].as_array().into_iter().flatten().map(size).sum(),
-        Some("image") => IMAGE_TOKENS * CHARS_PER_TOKEN,
+        Some("image") => IMAGE_CHARS,
         Some("file") => {
-            let image = if attachments::is_image(block) { IMAGE_TOKENS * CHARS_PER_TOKEN } else { 0 };
+            let image = if attachments::is_image(block) { IMAGE_CHARS } else { 0 };
             image + attachments::line(block).unwrap_or_default().chars().count()
         }
         _ => 0,
