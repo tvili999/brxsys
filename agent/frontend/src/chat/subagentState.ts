@@ -69,7 +69,7 @@ export function statusTone(status: SubagentStatus): Tone {
 }
 
 /** What the parent's run last told of a subagent, while it's still true: once the run is over, only
- * an end is (one still running then may have gone on). */
+ * an end is. One still running then goes on, and the session list tells how. */
 export function liveState(
   live: Record<number, SubagentState>,
   running: boolean,

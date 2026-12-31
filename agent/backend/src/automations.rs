@@ -40,6 +40,7 @@ pub fn router() -> Router<AppState> {
         .route("/automations/sessions", post(start))
         .route("/automations/sessions/{id}", get(status).delete(delete))
         .route("/automations/sessions/{id}/stop", post(stop))
+        .route("/automations/sessions/{id}/subagents/stop", post(stop_subagents))
         .route("/automations/sessions/{id}/messages", post(send))
 }
 
@@ -381,7 +382,7 @@ async fn send(
     Ok((StatusCode::ACCEPTED, Json(sent)))
 }
 
-/// Stops the session's run, if it has one.
+/// Stops the session's run, if it has one, and its subagents.
 async fn stop(
     caller: Caller,
     State(state): State<AppState>,
@@ -391,6 +392,23 @@ async fn stop(
     let user = caller.acting_as(of.user)?;
     sessions::transcript(&state.db, user, id).await?;
     state.runs.stop(id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Stops the session's subagents, for a package whose work for the session is over while its run may
+/// still be saying so: the run goes on, but can't start any more. Answers once they've ended; 409 when
+/// one doesn't in time.
+async fn stop_subagents(
+    caller: Caller,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Query(of): Query<Of>,
+) -> Result<StatusCode, ApiError> {
+    let user = caller.acting_as(of.user)?;
+    sessions::ensure_owned(&state.db, user, id).await?;
+    if !state.runs.end_subagents(id).await {
+        return Err(ApiError::Conflict("a subagent didn't stop in time; try again".into()));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

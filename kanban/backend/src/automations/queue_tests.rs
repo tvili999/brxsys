@@ -23,18 +23,20 @@ use tower::ServiceExt;
 use crate::{AppState, agent::Agent, automations::Automations, events::Events, scripts::Scripts};
 
 /// What the fake agent saw: the sessions started, in order, whether each was started saved,
-/// those that stopped without reporting, and those deleted.
+/// those that stopped without reporting, those deleted, and those whose subagents were stopped, with
+/// how many sessions had started by then.
 #[derive(Default)]
 struct Seen {
     started: Vec<String>,
     saved: Vec<bool>,
     idle: HashSet<i64>,
     deleted: Vec<i64>,
+    subagents_stopped: Vec<(i64, usize)>,
 }
 
 /// An agent package that starts sessions and does nothing in them. Its address.
 async fn fake_agent(seen: Arc<Mutex<Seen>>) -> String {
-    let (started, deleted) = (seen.clone(), seen.clone());
+    let (started, deleted, subagents) = (seen.clone(), seen.clone(), seen.clone());
     let app = Router::new()
         .route(
             "/api/automations/sessions",
@@ -60,6 +62,15 @@ async fn fake_agent(seen: Arc<Mutex<Seen>>) -> String {
         .route(
             "/api/automations/sessions/{id}/stop",
             post(|| async { axum::Json(json!({})) }),
+        )
+        .route(
+            "/api/automations/sessions/{id}/subagents/stop",
+            post(move |Path(id): Path<i64>| async move {
+                let mut seen = subagents.lock().unwrap();
+                let started = seen.started.len();
+                seen.subagents_stopped.push((id, started));
+                StatusCode::NO_CONTENT
+            }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -921,6 +932,26 @@ async fn step_sessions_are_saved_and_deleted_with_their_task() {
         .await;
     k.automate().await;
     assert_eq!(k.seen.lock().unwrap().deleted, [session_a, session_c]);
+}
+
+/// A step's subagents would go on after its answer, beside the next step.
+#[tokio::test]
+async fn a_steps_subagents_stop_before_the_next_step_starts() {
+    let k = Kanban::new().await;
+    let (b, c) = k.board("B").await;
+    k.pipeline(c.todo, &["Build"], Some(c.doing)).await;
+    k.pipeline(c.doing, &["Check"], None).await;
+    k.put(b, c.todo, "A").await;
+    let (_, _, build) = k.step("Build", "A").await;
+    assert!(k.seen.lock().unwrap().subagents_stopped.is_empty());
+    k.done("Build", "A").await;
+    k.assert_running(&["Check A"]).await;
+    // Only the first step's session had started when they were stopped.
+    assert_eq!(k.seen.lock().unwrap().subagents_stopped, [(build, 1)]);
+    // One that failed too.
+    let (_, _, check) = k.step("Check", "A").await;
+    k.report("Check", "A", "failure").await;
+    assert_eq!(k.seen.lock().unwrap().subagents_stopped, [(build, 1), (check, 2)]);
 }
 
 // Running a column's pipeline again by hand.
