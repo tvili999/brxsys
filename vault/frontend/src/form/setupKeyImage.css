@@ -1,0 +1,29 @@
+.setup-key-image {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  border-radius: 6px;
+}
+
+.setup-key-image--over {
+  outline: 1.5px dashed var(--bx-accent);
+  outline-offset: 2px;
+  background: var(--bx-accent-soft);
+}
+
+.setup-key-image-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+@media (width < 640px) {
+  .setup-key-image .bx-button {
+    height: 40px;
+  }
+
+  .setup-key-image-hint {
+    display: none;
+  }
+}

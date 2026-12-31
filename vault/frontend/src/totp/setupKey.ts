@@ -1,10 +1,24 @@
 export type SetupKeyProblem = 'not-a-key' | 'counter-based' | 'google-export' | 'steam' | 'unsupported-code'
 
+const MESSAGES: Record<SetupKeyProblem, string> = {
+  'not-a-key': 'This isn’t a valid setup key: it has only the letters A to Z and the digits 2 to 7',
+  'counter-based': 'Counter-based codes aren’t supported, only time-based ones',
+  'google-export': 'Exports of Google Authenticator aren’t supported: use the setup key the service gave',
+  steam: 'Steam’s codes aren’t supported',
+  'unsupported-code': 'This link asks for codes of a length, period or algorithm that isn’t supported',
+}
+
 const ALGORITHMS = ['SHA1', 'SHA256', 'SHA512']
 const DIGITS = { default: 6, min: 6, max: 8 }
 const PERIOD_SECONDS = { default: 30, min: 5, max: 300 }
 const BASE32 = /^[A-Z2-7]+$/
 const LENGTHS_NO_BYTES_ENCODE_TO = [1, 3, 6]
+
+export function setupKeyError(entered: string): string | null {
+  if (entered.trim() === '') return 'Enter a setup key or an otpauth:// link'
+  const problem = setupKeyProblem(entered)
+  return problem && MESSAGES[problem]
+}
 
 export function setupKeyProblem(entered: string): SetupKeyProblem | null {
   const text = entered.trim()
