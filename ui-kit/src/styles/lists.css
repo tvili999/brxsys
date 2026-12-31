@@ -174,14 +174,14 @@
   text-align: right;
 }
 
-/* A checkbox's 40px hit area is wider than the wrapper's padding: in the edge columns it grows inwards. */
+/* The 40px hit area of a checkbox or radio button is wider than the wrapper's padding: in the edge columns it grows inwards. */
 @media (pointer: coarse) {
-  .bx-table :is(th, td):first-child .bx-checkbox::before {
+  .bx-table :is(th, td):first-child :is(.bx-checkbox, .bx-radio)::before {
     left: -4px;
     transform: translateY(-50%);
   }
 
-  .bx-table :is(th, td):last-child .bx-checkbox::before {
+  .bx-table :is(th, td):last-child :is(.bx-checkbox, .bx-radio)::before {
     right: -4px;
     left: auto;
     transform: translateY(-50%);

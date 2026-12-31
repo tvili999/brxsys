@@ -27,7 +27,7 @@ For Docker builds the project needs the repo root as its context. See `system/.d
 - `src/components/`:
   - buttons: `Button`, `IconButton`, `LinkButton`;
   - status: `Pill`, `Chip`, `NavItem`, `Avatar`, `IconCircle`, `Brand`;
-  - forms: `Field`, `Input`, `CopyField`, `Select`, `Toggle`, `Checkbox`;
+  - forms: `Field`, `Input`, `CopyField`, `Select`, `Toggle`, `Checkbox`, `Radio`, `Slider`;
   - layout: `Container`, `PageHeader`, `Card`, `Stat`, `Meter`;
   - lists: `List`, `DescriptionList`, `Table`, `Steps`;
   - feedback: `Modal`, `Banner`, `EmptyState`, `CodeBlock`, toasts via `ToastProvider` / `useToast`;
