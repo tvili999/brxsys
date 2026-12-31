@@ -37,12 +37,13 @@ export function watchStart({ onStarted, onHeight, onBroken, onError }: Listeners
 
   return {
     hear(data: unknown) {
-      const message = (data ?? {}) as { type?: unknown; empty?: unknown; height?: unknown; error?: unknown }
+      const message = (data ?? {}) as { type?: unknown; empty?: unknown; ignored?: unknown; height?: unknown; error?: unknown }
       if (message.type === 'error' && phase === 'running') onError(String(message.error).slice(0, MAX_ERROR_CHARS))
       else if (message.type === 'error') broken(String(message.error))
       else if (message.type === 'size') resize(message.height)
       else if (message.type === 'started' && phase === 'starting') {
         if (message.empty) return broken('it shows nothing')
+        if (message.ignored) return broken('it doesn’t show the answer')
         phase = 'settling'
         clearTimeout(timer)
         timer = setTimeout(() => (phase = 'running'), SETTLE_MS)
