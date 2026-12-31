@@ -6,6 +6,7 @@ mod diff;
 mod merging;
 mod pages;
 mod projects;
+mod reviews;
 mod samples;
 mod system;
 mod user;

@@ -15,7 +15,7 @@ Merging and rebasing them is kept in memory for each user, and the page has a bu
 
 It has a few projects too: one with the merge requests above, one without a group and with a name
 that's easy to show wrong, one that answers slowly, and one that was renamed. An address that isn't one of
-theirs is a project that isn't there.
+theirs is a project that isn't there. The merge requests are listed five at a time, to see how more are loaded.
 
 `docker-compose.yml` tunnels it into a running system as `dev_review-test`. `scripts/build-brx.sh
 review-test` builds the package.

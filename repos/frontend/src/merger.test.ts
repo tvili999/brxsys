@@ -38,7 +38,7 @@ function open() {
         return behaviour ? behaviour(done) : Response.json(done())
       },
     },
-    provider: { pkg: 'git', name: 'Git', addresses: [], projects: true, discussions: true, commits: true, merging: true },
+    provider: { pkg: 'git', name: 'Git', addresses: [], projects: true, reviews: true, discussions: true, commits: true, merging: true },
     address: 'https://git.example.com/1',
   }
   const clock: Clock = {

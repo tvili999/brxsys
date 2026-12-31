@@ -151,6 +151,11 @@ export class Home {
     return hostOf(address, this.state.providers)
   }
 
+  meet(address: string, project: Project) {
+    const favorite = this.state.favorites?.find((other) => other.address === address)
+    if (favorite) this.follow(favorite, project)
+  }
+
   toggle(project: Named) {
     const favorite = this.state.favorites?.find(({ address }) => address === project.address)
     if (favorite) this.remove(favorite)
@@ -239,8 +244,7 @@ export class Home {
       hostTroubles: without(this.state.hostTroubles, host),
       projectTroubles: without(this.state.projectTroubles, address, project.address),
     })
-    const favorite = this.state.favorites?.find((other) => other.address === address)
-    if (favorite) this.follow(favorite, project)
+    this.meet(address, project)
     this.keepNumbers()
   }
 

@@ -1,6 +1,6 @@
 import { afterBackEntries, Button, EmptyState } from '@brxsys/ui-kit'
 import { ArrowDownToLine } from '@brxsys/ui-kit/icons'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { ApartCard } from './ApartCard'
 import { BottomBar } from './BottomBar'
@@ -39,6 +39,7 @@ type ChangesViewProps = {
   onConnect: (provider: Known, page: string) => void
   /** Whether to say the title, which a task has above. */
   titled: boolean
+  beside?: ReactNode
   /** Told on top, and where a phone hides that. */
   news: News | null
   lookAgain: () => void
@@ -46,7 +47,7 @@ type ChangesViewProps = {
 }
 
 /** A merge request: what it is on top, its files and comments on the left, and the changes. */
-export function ChangesView({ review, files, provider, address, commit, onCommit, onConnect, titled, news, lookAgain, showNewer }: ChangesViewProps) {
+export function ChangesView({ review, files, provider, address, commit, onCommit, onConnect, titled, beside, news, lookAgain, showNewer }: ChangesViewProps) {
   const providerName = provider.name || provider.pkg
   const { layout, small, phone, choose } = useLayout()
   const at = useMemo(() => ({ system, provider, address }), [provider, address])
@@ -133,6 +134,7 @@ export function ChangesView({ review, files, provider, address, commit, onCommit
           merging={merging}
           small={small}
           titled={titled}
+          beside={beside}
           layout={small ? null : layout}
           onLayout={choose}
         />

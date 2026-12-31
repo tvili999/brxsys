@@ -25,3 +25,8 @@ export function readProjects(data: unknown): ProjectList {
   const byAddress = new Map(from.projects.map(readProject).map((project) => [project.address, project]))
   return { projects: [...byAddress.values()], more: from.more === true }
 }
+
+export function nameOf(address: string): string {
+  const path = plainAddress(address)?.split('/')
+  return path?.at(-1) || address
+}

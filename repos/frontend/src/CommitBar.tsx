@@ -1,9 +1,10 @@
 import { Button, IconButton } from '@brxsys/ui-kit'
 import { ArrowLeft, ArrowRight, ChevronsUpDown, GitCommitHorizontal, GitPullRequest, RefreshCw } from '@brxsys/ui-kit/icons'
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { CommitList } from './CommitList'
 import { shortId, type Step } from './commits'
 import { Connect } from './SentNote'
+import { useCloseOutside } from './useCloseOutside'
 import type { CommitsView } from './useCommits'
 
 export function CommitBar({ view, popover }: { view: CommitsView; popover: boolean }) {
@@ -95,21 +96,4 @@ export function CommitNotes({ view: { shown, problem, loadAgain } }: { view: Com
       )}
     </div>
   )
-}
-
-function useCloseOutside(root: RefObject<HTMLElement | null>, isOpen: boolean, close: () => void) {
-  useEffect(() => {
-    if (!isOpen) return
-    const closeWhenOutside = (event: Event) => {
-      if (event.target instanceof Node && !root.current?.contains(event.target)) close()
-    }
-    document.addEventListener('pointerdown', closeWhenOutside)
-    document.addEventListener('focusin', closeWhenOutside)
-    window.addEventListener('blur', close)
-    return () => {
-      document.removeEventListener('pointerdown', closeWhenOutside)
-      document.removeEventListener('focusin', closeWhenOutside)
-      window.removeEventListener('blur', close)
-    }
-  }, [root, isOpen, close])
 }

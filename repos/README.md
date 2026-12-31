@@ -7,8 +7,8 @@ its label, and the contract of those is in [`provider-api`](provider-api/README.
 
 - **In a task of the kanban**, as the tab "Changes" of tasks that have `mr` metadata: the merge request's
   whole address, e.g. `https://gitlab.example.com/group/project/-/merge_requests/41`.
-- **On its own page**, by typing the address. The page's address has it after the `#`, with
-  the picked commit, so both can be linked.
+- **On its own page**, from its project's list or by typing the address. The page's address has it after
+  the `#`, with the picked commit, so both can be linked.
 
 The page itself opens with the user's favorite projects from all their git hosts: how many merge
 requests are open in each, and when something last happened there.
@@ -27,6 +27,21 @@ The numbers are from the providers, two projects at once for each host. The brow
 and shows them until the new ones arrive. While a host can't be reached, its projects stay, and it's
 asked again every 30 seconds. Projects are found in the providers whose `projects` is true.
 
+## A project's merge requests
+
+A project has a page of its own, also when it's no favorite: `#project=<its whole address>`, with `state`
+and `search` when they aren't the first ones. A merge request opened there has the project in its address
+too (`#project=…&review=…`), so the way back is known after a reload.
+
+- The host filters, searches and sorts. The next ones are asked for when the end of the list comes near.
+- The list is asked for again every 30 seconds while it's visible. What's being read stays where it is.
+- Going back from a merge request finds the list as it was, at the same place. The page keeps it as
+  long as it stays with that project.
+- The tasks of the merge requests come from the packages with the label `brxsys.task-lookup`
+  ([`kanban/task-lookup-api`](../kanban/task-lookup-api/README.md)), in one call for all that are new.
+  The list never waits for them: without an answer, the rows have no task.
+- It's there for providers whose `reviews` is true.
+
 ## Where things are in `frontend/src`
 
 | | |
@@ -37,6 +52,9 @@ asked again every 30 seconds. Projects are found in the providers whose `project
 | `diff.ts`, `tree.ts`, `files.ts` | Reading diffs, building the tree, and what's shown of each file |
 | `commits.ts`, `message.ts`, `commitLog.ts` | Reading the commits, their messages as Markdown, and asking for their files and line counts |
 | `pageHash.ts` | What the page's address says after the `#` |
+| `openProject.ts`, `reviewList.ts`, `reviews.ts` | The project that's open, with its merge requests: the pages of the list, asking again, and reading them |
+| `tasks.ts` | The tasks of merge requests |
+| `keptRows.ts` | The rows in sight stay where they are when the list changes |
 | `discussions.ts`, `places.ts`, `grouped.ts` | Reading the discussions, and finding where each is: at its lines, or listed as outdated |
 | `kept.ts`, `drafts.ts`, `arrived.ts`, `talk.ts` | Writing: what's kept in the browser, whether a comment arrived, and sending it once |
 | `merging.ts`, `merger.ts` | Reading whether it can be merged, with the words for why not, and merging and rebasing it once |

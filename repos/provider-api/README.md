@@ -53,6 +53,7 @@ All are under `/review/v1/`, and take and answer JSON.
 | `PUT rebase?url=<address>` with `{ "version": "…" }` | How it stands once the rebase has started, or is done |
 | `GET projects?host=<address>&search=<text>` | The user's projects at one of the provider's `addresses` |
 | `GET project?url=<address>` | One project, with its number of open reviews |
+| `GET reviews?url=<address>&state=<state>&search=<text>&page=<page>` | A page of a project's reviews |
 
 `url` is an address as people copy it, so it can go on after the review's own: `…/41/diffs?view=inline#note_7`
 is the review of `…/41`. Unknown fields are ignored on both sides.
@@ -60,7 +61,7 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
 ### The provider
 
 ```json
-{ "name": "GitLab", "addresses": ["https://gitlab.example.com/"], "projects": true, "discussions": true, "commits": true, "merging": true }
+{ "name": "GitLab", "addresses": ["https://gitlab.example.com/"], "projects": true, "reviews": true, "discussions": true, "commits": true, "merging": true }
 ```
 
 - `name` is shown as in "Open in GitLab".
@@ -68,6 +69,7 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
   (`https://example.com/gitlab/`). When several providers have a fitting one, the longest wins, then
   the package that comes first by name. The scheme and the port must be the same.
 - `projects` is left out by a provider that can't list the user's projects. Its projects can't be favorites then.
+- `reviews` is left out by one that can't list a project's reviews. The project's page says so then.
 - `discussions` is left out by a provider that only shows changes. It's never asked for them then.
 - `commits` is left out by one that can't show the changes of a single commit. The viewer only has all
   the changes together then.
@@ -339,6 +341,37 @@ One of them, by its address:
   drafts too. Leave out what isn't known.
 - A project that isn't there, or that the user can't see, is a `404`.
 
+### A project's reviews
+
+```json
+{
+  "reviews": [
+    {
+      "title": "Run a stage's automation when a card enters it",
+      "number": "!41",
+      "state": "open",
+      "author": "Anna Example",
+      "source_branch": "34-run-on-card",
+      "target_branch": "main",
+      "url": "https://gitlab.example.com/group/project/-/merge_requests/41",
+      "updated_at": "2026-05-04T09:30:00.000Z",
+      "comments": 7
+    }
+  ],
+  "next": "2"
+}
+```
+
+- `url` is the project's address, also a former one, as with `project`.
+- `state` is `open`, `merged` or `closed`. The drafts are among the open ones, with `draft` as their own `state`.
+- The one that changed last comes first. `updated_at` says when that was, in RFC 3339.
+- `search` is what the user typed, and is left out without anything. The service does the search, in whatever it
+  looks through.
+- `next` is there when there are more. It's opaque to the page, which sends it back as `page` to get them. About 50
+  at a time are enough, and never more than 100.
+- `url` of each review is the same as when it's asked for by itself. The page finds the review's tasks by it.
+- `comments` counts what people wrote. Leave it out when it isn't known.
+
 ### Errors
 
 Any status that isn't a success, with a sentence that the viewer shows:
@@ -421,4 +454,7 @@ The viewer takes the message only from the iframe it shows, on the system's orig
 | Its `url` | The instance's address and `path_with_namespace` | `html_url` |
 | Its `active_at` | `last_activity_at` | `pushed_at` |
 | Its `open_reviews` | `X-Total` of `GET …/merge_requests?state=opened&per_page=1` | `total_count` of `GET /search/issues?q=repo:… is:pr is:open`. `open_issues_count` counts the issues too. |
+| A project's reviews | `GET …/merge_requests` with `state`, `search`, `order_by=updated_at` and `page` | `search` in GraphQL, with `repo:… is:pr sort:updated-desc` and `is:open`, `is:merged` or `is:closed is:unmerged`. `GET …/pulls` has no search, and can't list only the merged ones. |
+| `next` | `X-Next-Page` | `pageInfo.endCursor` |
+| Its `comments` | `user_notes_count` | `totalCommentsCount` |
 | A former address | Redirects to the project by its id | Redirects to the repository by its id |

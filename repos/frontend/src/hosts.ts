@@ -1,5 +1,5 @@
 import { webAddress } from './contract'
-import { chooseProvider, fitOf, type Known } from './open'
+import { askableAddress, chooseProvider, fitOf, type Known } from './open'
 
 export type Host = { address: string; provider: Known }
 
@@ -9,7 +9,7 @@ export function hostName(address: string): string {
 }
 
 export function hostOf(project: string, providers: Known[]): Host | null {
-  const address = webAddress(project)
+  const address = askableAddress(project)
   const provider = address && chooseProvider(address, providers)
   if (!provider?.projects) return null
   const [closest] = [...provider.addresses].sort((a, b) => fitOf(address!, b) - fitOf(address!, a))

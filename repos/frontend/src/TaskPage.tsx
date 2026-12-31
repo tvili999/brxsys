@@ -28,5 +28,5 @@ export function TaskPage({ view }: { view: TaskView }) {
 
 function TaskReview({ address }: { address: string }) {
   const [commit, setCommit] = useState<string | null>(null)
-  return <Viewer address={address} commit={commit} onCommit={setCommit} inTask />
+  return <Viewer address={address} commit={commit} onCommit={setCommit} fix="Correct “mr” in the task’s metadata." titled={false} />
 }
