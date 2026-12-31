@@ -38,6 +38,16 @@ agent doesn't name a model, so it doesn't have to know them.
 - **A chosen model that isn't there isn't replaced:** the UI says what's wrong, and so do the settings.
 - What a model wrote before it failed isn't counted: providers don't say how much it was.
 
+## When the agent uses one
+
+The skill `making-uis` is pinned, so it's in every session's prompt, and the agent makes a UI when one fits, without
+being asked for it.
+
+**Nobody answers in an automation**, so `ask` is refused there, with an error that tells the model to go on without. The
+agent says so in `unattended` ([`agent/tool-api`](../agent/tool-api/src/lib.rs)): a package wrote the message that it
+replies to, not the user. Once the user writes in that session themselves, they can be asked. Subagents can't show
+UIs at all.
+
 ## How a UI is answered
 
 `output` is a JSON Schema. `output.rs` refuses the rules of JSON Schema that `misfit.js` doesn't check, so that none is

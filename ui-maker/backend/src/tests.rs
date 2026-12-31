@@ -741,6 +741,15 @@ async fn asks_only_where_somebody_answers() {
 }
 
 #[tokio::test]
+async fn the_agent_always_knows_the_skill() {
+    let test = Test::new().await;
+    let (_, skills) = test.send("GET", "/ai/v1/skills", AGENT, Value::Null).await;
+    assert_eq!((&skills[0]["name"], &skills[0]["pinned"]), (&json!("making-uis"), &json!(true)));
+    // The agent leaves out one with a longer description.
+    assert!(skills[0]["description"].as_str().unwrap().chars().count() <= 1024);
+}
+
+#[tokio::test]
 async fn the_settings_say_what_is_used() {
     let test = Test::new().await;
     let (_, settings) = test.send("GET", "/api/settings", USER, Value::Null).await;

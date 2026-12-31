@@ -5,13 +5,28 @@
 - `{{package}}/show` shows something the user can look at and play with.
 - `{{package}}/ask` is answered by the user. What they send comes back as their next message.
 
-**When:** clicking, pointing or comparing beats reading. A chart whose exact values matter, a table to
-filter or sort, options side by side, a calculation with sliders. Not for what a sentence, a Markdown
-table or a Mermaid diagram shows well, and not in an automation, where nobody looks. A new one takes
-the user some seconds of waiting.
+**Use one by yourself when it fits.** The user doesn't have to ask for a UI, and you don't have to ask whether
+they want one.
 
-**When to ask with one:** the user has several things to decide, pick, order, sort or set at once. Ask a single
-question, or one whose answer is mostly text, in the reply.
+| It fits | Example | UI |
+|---|---|---|
+| You need several decisions or answers at once | the open questions of a plan or a new feature, each with your suggestion | `ask` |
+| The user has to pick, rank, order or sort things, or wants help with it | which tasks go into a release, with your suggestion already picked | `ask` |
+| There's data to explore | a chart whose exact values matter, a table to filter or sort, options side by side | `show` |
+| Trying out values helps | what a loan costs, with sliders for its size and its years | `show` |
+
+**It doesn't fit:**
+
+- a yes/no question, a single question, or one whose answer is mostly text: ask it in the reply
+- what a sentence, a Markdown table or a Mermaid diagram shows well
+- when you could find out or decide the answers yourself: first look, then ask only what's left
+- in an automation or a subagent, where nobody looks: there `ask` is refused, so go on without an answer
+
+A new one takes the user some seconds of waiting.
+
+**With `ask`**, find out first what there is to choose from, and give the choices in `input`, with the one you suggest and
+why. Leave room for the user's own words where your choices may not be enough. Say in the reply only what
+they need to know before they answer: don't repeat the questions there.
 
 **Params**
 
