@@ -29,12 +29,12 @@ struct Shipped {
 
 const SKILLS: &[Shipped] = &[Shipped {
     name: "secrets",
-    description: "Getting credentials (logins, passwords, tokens, API keys, SSH keys) from the \
-                  vault in a VM or a script with BRX_URL and BRX_API_KEY, storing a generated one \
-                  for a while, asking the user for one with a form and showing them one in a reply, \
-                  both without its value going through you, and keeping them out of the chat and \
-                  of output. Read it before using, generating or showing a credential, or asking \
-                  the user for one.",
+    description: "Getting credentials (logins, passwords, tokens, API keys, SSH keys, one-time \
+                  codes of a second factor) from the vault in a VM or a script with BRX_URL and \
+                  BRX_API_KEY, storing a generated one for a while, asking the user for one with a \
+                  form and showing them one in a reply, both without its value going through you, \
+                  and keeping them out of the chat and of output. Read it before using, generating \
+                  or showing a credential, or asking the user for one.",
     pinned: true,
     body: include_str!("skills/secrets/SKILL.md"),
     files: &[],

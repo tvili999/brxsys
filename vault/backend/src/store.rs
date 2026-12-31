@@ -75,14 +75,6 @@ impl Body {
         field.ensure_readable()?;
         Ok(field)
     }
-
-    pub fn with_codes_unsupported(self) -> Self {
-        let fields = self.fields.into_iter();
-        Self {
-            fields: fields.map(Field::with_code_unsupported).collect(),
-            ..self
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -110,13 +102,6 @@ impl Field {
             value: None,
             file: None,
             totp: None,
-        }
-    }
-
-    pub fn with_code_unsupported(self) -> Self {
-        match self.kind {
-            Kind::Totp => Self::unknown(self.id, self.name),
-            _ => self,
         }
     }
 

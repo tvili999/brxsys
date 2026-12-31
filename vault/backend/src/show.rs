@@ -429,7 +429,8 @@ mod tests {
             "/api/entries/{}/fields/{}/setup-key",
             otp.id, otp.body.fields[0].id
         );
-        for path in fields.chain([setup_key]) {
+        let by_name = ["/api/v1/entries/otp", "/api/v1/entries/otp/otp"].map(String::from);
+        for path in fields.chain([setup_key]).chain(by_name) {
             let request = Request::get(path)
                 .header("x-brxsys-user", "1")
                 .header("x-brxsys-source-pkg", "vault");

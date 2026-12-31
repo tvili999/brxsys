@@ -339,10 +339,6 @@ impl FieldInput {
         }
     }
 
-    pub fn is_one_time_code(&self) -> bool {
-        self.kind == Kind::Totp
-    }
-
     /// A new secret field.
     pub fn secret(name: String, value: String) -> Self {
         Self::new(name, Kind::Secret, Some(value), None)

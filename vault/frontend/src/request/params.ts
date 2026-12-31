@@ -11,7 +11,7 @@ export type Params = {
 
 export type AskedField = {
   name: string
-  type: 'text' | 'secret' | 'long_text' | 'file' | 'choice'
+  type: 'text' | 'secret' | 'long_text' | 'file' | 'choice' | 'totp'
   label?: string
   help?: string
   required?: boolean

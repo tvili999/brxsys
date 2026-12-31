@@ -1,7 +1,7 @@
 # Secrets
 
-The vault keeps the credentials for logging into things: logins, passwords, tokens, API keys and
-SSH keys. Anything in an environment (e.g. a VM) can read its shared entries with
+The vault keeps the credentials for logging into things: logins, passwords, tokens, API keys, SSH
+keys and the second factor's one-time codes. Anything in an environment (e.g. a VM) can read its shared entries with
 `BRX_URL` and `BRX_API_KEY`, which every shell in it has. Environments can't read a user's personal
 entries, and can't change any; all they can add is a temporary one (below).
 
@@ -42,6 +42,27 @@ be read: this version of the vault doesn't support it, and a whole entry comes w
 The list and a whole entry also give `folder`, the path of the folder it's in (e.g.
 `"Work/Staging"`) or null: it only helps to find an entry, which is read by its name alone.
 
+## One-time codes (a second factor)
+
+A field of the kind `totp` gives the current code of a login's second factor, like an authenticator
+app. What you read is always the code, never the setup key it's made from: nothing gives you that
+one. Read the code right before you use it, as it's valid for 30 seconds or so:
+
+```sh
+otp="$api/entries/gitlab-bot/otp"
+# For how many seconds the current code is still valid.
+left() { curl -sf -H "$auth" -D - -o /dev/null "$otp" | tr -d '\r' | awk 'tolower($1) == "x-code-expires-in:" { print $2 }'; }
+
+# With only a few seconds left, wait for the next one.
+s=$(left); [ "$s" -gt 5 ] || sleep "$s"
+code=$(curl -sf -H "$auth" "$otp")
+```
+
+- Most services accept each code only once. After a code was used or refused, wait for the next one
+  (`sleep "$(left)"`) before you log in again.
+- When the next one is refused too, stop and say which entry it is: more tries can lock the account.
+- `jq -r .fields.otp` of the whole entry gives the code too.
+
 ## Storing a generated secret for a while
 
 A temporary entry deletes itself, after 24 hours by default. Pipe the secret in, so it's never in
@@ -62,6 +83,17 @@ password=$(curl -sf -H "$auth" "$api/entries/$name/password")
   e.g. `{"description": "...", "expires_in": 3600, "fields": [{"name": "username", "kind": "text",
   "value": "bot"}, {"name": "password", "kind": "secret", "value": "..."}]}`. A file field has
   `"kind": "file"` and `"file": {"name": "...", "content": "<base64>"}`.
+- The second factor of an account, when you turn it on somewhere: a field of the kind `totp`, whose
+  `value` is the setup key or the `otpauth://` link the service gives. Store it right away, from a
+  pipe like any secret, and read the code the service asks for from the entry:
+  ```sh
+  <what gives the setup key> | jq -Rs '{description: "Second factor of gitlab-bot", expires_in: 604800,
+    fields: [{name: "otp", kind: "totp", value: .}]}' \
+    | curl -sf -H "$auth" --data-binary @- "$api/temporary" | jq -r .name
+  ```
+  Without the key nobody gets into the account any more, and this entry deletes itself. So show it to
+  the user as a block (below) in the same reply, and ask them to keep it. Once they did, it's read by
+  the name they gave it.
 - Whoever has the name can read the entry, and no list has it: note it down while you need it, and
   don't put it in files others see, commits or logs.
 - To delete it early, or to keep it for good under a name of its own, the user has buttons where you
@@ -85,8 +117,11 @@ and never through you.
    }}
    ```
    - A field's `type` is `text` (not hidden, e.g. a user name), `secret`, `long_text` (a secret of
-     several lines, e.g. an SSH key), `file` (at most 1 MB) or `choice` (with `options`). `label`,
-     `help`, `"required": false` and, for text and choice, `default` are optional.
+     several lines, e.g. an SSH key), `file` (at most 1 MB), `choice` (with `options`) or `totp`.
+     `label`, `help`, `"required": false` and, for text and choice, `default` are optional.
+   - `totp` asks for the setup key of a second factor, or its `otpauth://` link, and the entry then
+     gives its one-time codes. Ask for it with the password when the login needs both. Most services
+     show the key only while the second factor is set up, so say in `help` where to find it.
    - What they submit is kept for 24 hours, unless they save it permanently, under a name they
      choose. For something needed again and again, suggest that with `"keep": "permanent"` and a
      `name`, e.g. `gitlab-bot`.
@@ -123,6 +158,8 @@ and copy it in your reply, and its value never goes through you. Never write the
      for this one, unless the entry has only one.
    - Alone on its line, as a block: the description and all the fields (or just `field`). For a
      temporary entry also when it expires, with buttons to keep it or delete it.
+
+A one-time code is shown live in both, with how long it's valid, and never its setup key.
 
 It works for the user's personal entries too, if they tell you the name. A temporary one is gone
 from your reply when it expires, so say so when the user will need it for longer: they can keep it.
