@@ -565,6 +565,63 @@ async fn tells_what_happened_from_the_start() {
     }
 }
 
+/// The panel gets what was said in pages, also from before a draft was sent.
+#[tokio::test]
+async fn pages_what_was_said() {
+    let agent = Agent::new().await;
+    let id = session(&agent, "voice").await;
+    let timing = json!({ "waited": 20, "speech_start": null, "speech_end": null, "interims": [] });
+    let body = json!({ "key": "k", "text": "say one", "language": "en", "timing": timing });
+    assert_eq!(post(&agent, id, "heard", Some(body)).await.0, StatusCode::NO_CONTENT);
+    end_turn(&agent, id).await;
+    settled(&agent, id).await;
+    assert_eq!(post(&agent, id, "send", choice()).await.0, StatusCode::OK);
+    // Cut off once it said something, and before it did.
+    say(&agent, id, "hang").await;
+    end_turn(&agent, id).await;
+    writing(&agent, id).await;
+    say(&agent, id, "say two").await;
+    let voice = agent.state.runs.voices.of(id);
+    for text in ["", "half an answer"] {
+        let data = json!({ "purpose": "reply", "text": text });
+        let entry = Entry::of_call("call_cancelled", 1, data);
+        voice.record(&agent.state.db, &mut *voice.running.lock().await, entry).await.unwrap();
+    }
+
+    let page = async |user, before: i64| {
+        let path = format!("/sessions/{id}/voice/thread?before={before}");
+        agent.call("GET", &path, Some(user), None).await
+    };
+    let all: Vec<Event> = stored(&agent, id)
+        .await
+        .into_iter()
+        .filter(|event| match event.kind.as_str() {
+            "heard" | "sent" => true,
+            "call_finished" | "call_cancelled" => event.is_for(Purpose::Reply) && !event.text().is_empty(),
+            _ => false,
+        })
+        .collect();
+    let (mut read, mut before) = (Vec::new(), i64::MAX);
+    loop {
+        let (code, page) = page(1, before).await;
+        assert_eq!(code, StatusCode::OK, "{page}");
+        let events = page["events"].as_array().unwrap().clone();
+        assert!(events.len() <= THREAD_PAGE && events.iter().all(|event| event.get("timing").is_none()));
+        before = events[0]["id"].as_i64().unwrap();
+        read.splice(0..0, events);
+        if page["has_more"] == false {
+            break;
+        }
+    }
+    let ids = |events: &[Event]| events.iter().map(|event| json!(event.id)).collect::<Vec<_>>();
+    assert_eq!(read.iter().map(|event| event["id"].clone()).collect::<Vec<_>>(), ids(&all));
+    assert_eq!(read[0]["text"], "say one");
+    assert_eq!(read.last().unwrap()["text"], "half an answer");
+    assert!(read.len() > THREAD_PAGE);
+    assert_eq!(page(1, before).await.1, json!({ "events": [], "has_more": false }));
+    assert_eq!(page(2, before).await.0, StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn refuses_others_and_bad_calls() {
     let agent = Agent::new().await;

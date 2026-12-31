@@ -1,13 +1,41 @@
-import { Banner, Button, IconButton, cx } from '@brxsys/ui-kit'
-import { ArrowLeft, Bug, Check, ChevronDown, ChevronRight, Mic, MicOff, Send, Volume2, VolumeX, X } from '@brxsys/ui-kit/icons'
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Banner, Button, IconButton, Modal, cx } from '@brxsys/ui-kit'
+import {
+  Bug,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Ellipsis,
+  FileText,
+  Mic,
+  MicOff,
+  Send,
+  Volume2,
+  VolumeX,
+  X,
+} from '@brxsys/ui-kit/icons'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type RefObject,
+} from 'react'
 import { api, type ModelChoice, type Provider, type VoicePurpose, type VoiceTopic } from '../api'
 import { VoiceConversation, type Sent } from './conversation'
 import { Debug } from './Debug'
+import { Grip } from './Grip'
+import { useKeyboard } from './keyboard'
 import { knowsAll } from './provider'
 import type { Language, Problem } from './recognition'
 import { LANGUAGE_NAMES } from './sentences'
+import { CSS_HEIGHTS, useLayout, useSheet } from './sheet'
 import { agendaLabel, splitReply } from './state'
+import { Thread } from './Thread'
+import { threadOf } from './threadItems'
 import './voice.css'
 
 const LANGUAGES: readonly { code: Language; short: string; name: string }[] = [
@@ -55,28 +83,22 @@ function writeDebugOpen(open: boolean) {
 }
 
 /** Whether a key silences the spoken answer: Space or Escape, unless it's for a field, a dialog or a menu,
- * or for a button that was reached with the keyboard. */
+ * or for a button (or the sheet's handle) that was reached with the keyboard. */
 function isInterrupting({ key, target, ctrlKey, altKey, metaKey, shiftKey }: KeyboardEvent) {
   if ((key !== ' ' && key !== 'Escape') || ctrlKey || altKey || metaKey || shiftKey) return false
   if (!(target instanceof Element)) return true
   if (target.closest('input, textarea, select, [contenteditable], dialog, [role="dialog"], [role="menu"]')) return false
-  return key === 'Escape' || !target.matches('button:focus-visible, a:focus-visible, summary:focus-visible')
+  return key === 'Escape' || !target.matches(':is(button, a, summary, [role="slider"]):focus-visible')
 }
-
-/** How far the pointer may move in a tap, in px. */
-const TAP_PX = 8
-
-/** Whether text is selected, such as by the click that just ended. */
-const hasSelection = () => window.getSelection()?.isCollapsed === false
 
 /** The language to listen for until the user chose one: the browser's, if it's Hungarian. */
 const browserLanguage = (): Language => (/^hu\b/i.test(navigator.language) ? 'hu' : 'en')
 
 /**
- * The voice panel beside a session's conversation (over it on narrow frames): it listens while
- * it's open, a fast model answers what the user says and keeps a draft of a prompt, and Send sends
- * that to the session. Another session's needs a key of its own. Its debug view goes below it and the
- * conversation (see voice.css), so the two are siblings.
+ * The voice panel beside a session's conversation (a sheet below it on narrow frames, see `sheet.ts`):
+ * it listens while it's open, a fast model answers what the user says and keeps a draft of a prompt,
+ * and Send sends that to the session. Another session's needs a key of its own. Its debug view goes
+ * below it and the conversation (see voice.css), so the two are siblings.
  */
 export function VoicePanel({
   session,
@@ -112,16 +134,15 @@ export function VoicePanel({
 
   return (
     <>
-      <aside ref={panel} className="chat-panel voice-panel" aria-label="Voice" tabIndex={-1}>
-        <Talk
-          conversation={conversation}
-          model={model}
-          debugOpen={debugOpen}
-          onDebug={showDebug}
-          onSent={onSent}
-          onClose={onClose}
-        />
-      </aside>
+      <Talk
+        panel={panel}
+        conversation={conversation}
+        model={model}
+        debugOpen={debugOpen}
+        onDebug={showDebug}
+        onSent={onSent}
+        onClose={onClose}
+      />
       {debugOpen && (
         <Debug
           session={session}
@@ -138,6 +159,7 @@ export function VoicePanel({
 }
 
 function Talk({
+  panel,
   conversation,
   model,
   debugOpen,
@@ -145,6 +167,7 @@ function Talk({
   onSent,
   onClose,
 }: {
+  panel: RefObject<HTMLElement | null>
   conversation: VoiceConversation
   model: ModelChoice
   debugOpen: boolean
@@ -153,8 +176,8 @@ function Talk({
   onClose: () => void
 }) {
   const view = useSyncExternalStore(conversation.subscribe, conversation.getView)
-  const { state, listening, problem, problemMessage, recognizer, pending, interim, unsent, edit, sending, error, offline, ready, skew } = view
-  const { speak, speaking, paused, canTalk, speechProblem } = view
+  const { state, listening, problem, problemMessage, recognizer, edit, sending, error, offline, ready, skew } = view
+  const { speak, speaking, paused, canTalk, speechProblem, events, older } = view
   useEffect(() => conversation.sendWith(model, onSent))
   /** Null until it's known: listening starts then. */
   const [language, setLanguage] = useState<Language | null>(null)
@@ -205,183 +228,278 @@ function Talk({
     api.voice.prefer({ audio_notice_seen: true }).catch(() => {})
   }
 
+  const layout = useLayout()
+  const sheet = useSheet(panel, layout === 'sheet')
+  const isBar = sheet.shown === 'bar'
+
   const [editing, setEditing] = useState(false)
+  const [draftOpen, setDraftOpen] = useState(false)
+  /** On a narrow frame the draft is over the thread, once it's opened. */
+  const draftShown = layout === 'wide' || (draftOpen && !isBar)
+  const typing = editing && draftShown
+  const keyboard = useKeyboard(panel, typing && layout !== 'wide')
   const rewriting = state.calls.draft
   // The rewrite shows as it comes, unless the user is in the draft: that's the one they edit.
-  const draft = edit ?? (!editing && rewriting?.text ? rewriting.text : state.draft.text)
-  const reply = splitReply(state.calls.reply?.text || state.reply.text)
+  const draft = edit ?? (!typing && rewriting?.text ? rewriting.text : state.draft.text)
   const failed = (['reply', 'draft'] as const).filter((purpose) => state.errors[purpose])
+
+  const closeDraft = () => {
+    setDraftOpen(false)
+    setEditing(false)
+  }
+
+  /** The draft as the user saw it last, without a rewrite that isn't done. */
+  const [seen, setSeen] = useState('')
+  const stored = edit ?? state.draft.text
+  if (draftShown && seen !== stored) setSeen(stored)
+  const isNews = stored.trim() !== '' && seen !== stored
+
+  // About to be sent by voice, it shows by itself: that's the last chance to read it.
+  const action = state.action?.id ?? null
+  const [lastAction, setLastAction] = useState<number | null>(null)
+  if (action !== lastAction) {
+    setLastAction(action)
+    if (action !== null) {
+      setDraftOpen(true)
+      sheet.raise()
+    }
+  }
+  // Once it's sent there's nothing more to see in it.
+  const sent = events.findLast(({ kind }) => kind === 'sent')?.id
+  const [lastSent, setLastSent] = useState(sent)
+  if (sent !== lastSent) {
+    setLastSent(sent)
+    closeDraft()
+  }
 
   const box = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
     const element = box.current
-    if (!element) return
+    const around = element?.parentElement
+    if (!element || !around) return
+    // On a narrow frame it has all the room there is.
+    if (layout !== 'wide') {
+      element.style.height = ''
+      return
+    }
+    // Measured without making room for the thread meanwhile, which would lose its place.
+    around.style.height = `${around.offsetHeight}px`
     element.style.height = 'auto'
-    element.style.height = `${element.scrollHeight + 2}px`
-  }, [draft])
-
-  const pressed = useRef({ x: 0, y: 0 })
-
-  const heard = useRef<HTMLDivElement>(null)
+    const { scrollHeight } = element
+    element.style.height = `${scrollHeight + 2}px`
+    around.style.height = ''
+  }, [draft, layout])
   useLayoutEffect(() => {
-    if (heard.current) heard.current.scrollTop = heard.current.scrollHeight
-  }, [state.heard, unsent, interim])
+    if (!draftShown) box.current?.blur()
+  }, [draftShown])
+
+  const items = useMemo(() => {
+    const before = older.events.filter(({ id }) => id < (events.at(0)?.id ?? 0))
+    return threadOf([...before, ...events])
+  }, [older.events, events])
+
+  const [agendaOpen, setAgendaOpen] = useState(false)
+  const agendaId = useId()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const chooser =
+    // Not before it's known, as it would come and go.
+    recognizer !== undefined && !knowsAll(recognizer?.ready?.languages ?? []) ? (
+      <Languages language={language} onChoose={choose} />
+    ) : null
+  const agenda = state.agenda.length > 0 && (
+    <AgendaToggle topics={state.agenda} open={agendaOpen} list={agendaId} onToggle={() => setAgendaOpen(!agendaOpen)} />
+  )
+  const topics = agenda && agendaOpen && <Topics id={agendaId} topics={state.agenda} />
+
+  const answered = items.findLast((item) => item.kind === 'answer')
+  const answer = splitReply(state.calls.reply?.text || answered?.text || '')
+  const trouble = problem
+    ? 'Not listening'
+    : failed.length > 0
+      ? failedTitle(failed, state.unsentError !== null)
+      : offline
+        ? 'Reconnecting…'
+        : null
+  const status = (
+    <Listening
+      listening={listening}
+      stopped={problem !== null}
+      speaking={speaking}
+      paused={paused}
+      canTalk={canTalk}
+      onInterrupt={() => conversation.interrupt()}
+      onListen={() => language && conversation.listen(language)}
+    />
+  )
+  const height = typing ? '100%' : sheet.dragged === null ? CSS_HEIGHTS[sheet.height] : `${sheet.dragged}px`
 
   return (
-    <>
-      <header className="chat-panel-header voice-header">
-        <IconButton className="chat-panel-back" label="Back" variant="ghost" icon={<ArrowLeft />} onClick={onClose} />
-        <h2 className="voice-title">Voice</h2>
-        {/* Not before it's known, as it would come and go. */}
-        {recognizer !== undefined && !knowsAll(recognizer?.ready?.languages ?? []) && (
-          <div className="voice-languages" role="radiogroup" aria-label="Language you speak">
-            {LANGUAGES.map(({ code, short, name }) => (
-              <label key={code} className="voice-language" title={name}>
-                <input
-                  type="radio"
-                  name="voice-language"
-                  aria-label={name}
-                  checked={language === code}
-                  onChange={() => choose(code)}
-                />
-                <span aria-hidden>{short}</span>
-              </label>
-            ))}
-          </div>
-        )}
-        <IconButton
-          className={cx(speak && 'voice-toggle--on')}
-          label="Read answers aloud"
-          variant="ghost"
-          icon={speak ? <Volume2 /> : <VolumeX />}
-          aria-pressed={speak ?? false}
-          onClick={toggleSpeak}
-        />
-        <IconButton
-          className={cx(debugOpen && 'voice-toggle--on')}
-          label="Debug view"
-          variant="ghost"
-          icon={<Bug />}
-          aria-pressed={debugOpen}
-          onClick={() => onDebug(!debugOpen)}
-        />
-        <IconButton className="chat-panel-close" label="Close" variant="ghost" icon={<X />} onClick={onClose} />
-      </header>
+    <aside
+      ref={panel}
+      className={cx(
+        'chat-panel voice-panel',
+        `voice-panel--${layout}`,
+        isBar && 'voice-panel--bar',
+        sheet.dragged !== null && 'voice-panel--dragged',
+        // Hardly more than the draft and its buttons fits above the keyboard.
+        keyboard.left < TIGHT_PX && 'voice-panel--tight',
+      )}
+      style={
+        layout === 'wide'
+          ? undefined
+          : ({ '--voice-height': height, '--voice-hidden': `${keyboard.hidden}px` } as CSSProperties)
+      }
+      aria-label="Voice"
+      tabIndex={-1}
+      {...(typing ? {} : sheet.handlers)}
+      onKeyDown={(event) => {
+        // Escape closes the draft before the panel.
+        if (event.key !== 'Escape' || event.defaultPrevented || layout === 'wide' || !draftShown) return
+        if (event.target instanceof Element && event.target.closest('dialog')) return
+        event.preventDefault()
+        closeDraft()
+      }}
+    >
+      <div
+        className="voice-grip"
+        // The buttons work without taking the focus from the draft: the sheet would move under the pointer.
+        onMouseDown={(event) => typing && layout !== 'wide' && event.preventDefault()}
+      >
+        {layout === 'sheet' && <Grip height={sheet.height} onChange={sheet.setHeight} />}
+        <header className="chat-panel-header voice-header">
+          {layout !== 'wide' && agenda ? agenda : <h2 className="voice-title">Voice</h2>}
+          {layout === 'wide' ? (
+            chooser
+          ) : (
+            <button
+              type="button"
+              className={cx('voice-draft-button', draftOpen && 'voice-toggle--on')}
+              aria-expanded={draftOpen}
+              onClick={() => (draftOpen ? closeDraft() : setDraftOpen(true))}
+            >
+              <FileText aria-hidden />
+              Draft
+              {isNews && (
+                <span className="voice-news">
+                  <span className="bx-visually-hidden">, changed</span>
+                </span>
+              )}
+            </button>
+          )}
+          <IconButton
+            className={cx(speak && 'voice-toggle--on')}
+            label="Read answers aloud"
+            variant="ghost"
+            icon={speak ? <Volume2 /> : <VolumeX />}
+            aria-pressed={speak ?? false}
+            onClick={toggleSpeak}
+          />
+          {layout === 'wide' ? (
+            <IconButton
+              className={cx(debugOpen && 'voice-toggle--on')}
+              label="Debug view"
+              variant="ghost"
+              icon={<Bug />}
+              aria-pressed={debugOpen}
+              onClick={() => onDebug(!debugOpen)}
+            />
+          ) : (
+            <IconButton label="More" variant="ghost" icon={<Ellipsis />} onClick={() => setMenuOpen(true)} />
+          )}
+          <IconButton label="Close" variant="ghost" icon={<X />} onClick={onClose} />
+        </header>
+      </div>
+
+      {isBar && (
+        <div className="voice-mini voice-grip">
+          {status}
+          <button type="button" className="voice-mini-text" onClick={() => sheet.setHeight('half')}>
+            <span dir="auto">{trouble ?? ([answer.text, ...answer.questions].filter(Boolean).join('\n') || 'Voice')}</span>
+          </button>
+        </div>
+      )}
 
       <div className="voice-body">
-        <div className="voice-label">
-          <label htmlFor="voice-draft">Draft</label>
-          <span className="voice-hint" role="status">
-            {rewriting ? 'Writing…' : draft ? 'Click to edit' : ''}
-          </span>
-        </div>
-        <textarea
-          ref={box}
-          id="voice-draft"
-          dir="auto"
-          className={cx('voice-draft', rewriting && !editing && edit === null && 'voice-draft--writing')}
-          rows={3}
-          placeholder={ready ? 'The prompt appears here as you talk.' : ''}
-          value={draft}
-          readOnly={sending || !ready}
-          onFocus={() => setEditing(true)}
-          onBlur={() => setEditing(false)}
-          onChange={(event) => conversation.edit(event.target.value)}
-        />
-
-        {state.agenda.length > 0 && <Agenda topics={state.agenda} />}
-        {/* For the keyboard, there's the button in the footer. */}
-        <div
-          className={cx('voice-reply', speaking && 'voice-reply--speaking')}
-          aria-live="polite"
-          onPointerDown={({ clientX, clientY }) => (pressed.current = { x: clientX, y: clientY })}
-          onClick={({ clientX, clientY }) => {
-            const { x, y } = pressed.current
-            // Selecting text ends with a click too, and loses the selection when more of it comes.
-            const moved = Math.hypot(clientX - x, clientY - y) > TAP_PX
-            if (speaking && !moved && !hasSelection()) conversation.interrupt()
-          }}
-        >
-          {reply.text && <p dir="auto">{reply.text}</p>}
-          {reply.questions.length > 0 && (
-            <ul>
-              {reply.questions.map((question, index) => (
-                <li key={index} dir="auto">{question}</li>
-              ))}
-            </ul>
-          )}
+        {layout !== 'wide' && topics}
+        <div className="voice-talk">
+          <section className="voice-draft-box" hidden={!draftShown}>
+            <div className="voice-label">
+              <label htmlFor="voice-draft">Draft</label>
+              <span className="voice-hint" role="status">
+                {rewriting ? 'Writing…' : draft ? (layout === 'wide' ? 'Click to edit' : 'Tap to edit') : ''}
+              </span>
+            </div>
+            <textarea
+              ref={box}
+              id="voice-draft"
+              dir="auto"
+              className={cx('voice-draft', rewriting && !typing && edit === null && 'voice-draft--writing')}
+              rows={3}
+              placeholder={ready ? 'The prompt appears here as you talk.' : ''}
+              value={draft}
+              readOnly={sending || !ready}
+              onFocus={() => setEditing(true)}
+              onBlur={() => setEditing(false)}
+              onChange={(event) => conversation.edit(event.target.value)}
+            />
+          </section>
+          {layout === 'wide' && agenda}
+          {layout === 'wide' && topics}
+          <Thread conversation={conversation} view={view} items={items} covered={layout !== 'wide' && draftShown} />
         </div>
       </div>
 
       <footer className="voice-footer">
-        {failed.length > 0 && (
-          <Banner
-            className="voice-banner"
-            title={failedTitle(failed, state.unsentError !== null)}
-            actions={
-              <Button size="sm" onClick={() => conversation.retry()}>
-                Try again
-              </Button>
-            }
-          >
-            {[...new Set(failed.map((purpose) => state.errors[purpose]?.message))].join(' ')}
-          </Banner>
-        )}
-        {state.unsentError && failed.length === 0 && (
-          <Banner className="voice-banner" title="Not sent">
-            {state.unsentError}
-          </Banner>
-        )}
-        {error && (
-          <Banner className="voice-banner" title="That didn’t work">
-            {error}
-          </Banner>
-        )}
-        <h3 className="voice-label">Heard</h3>
-        <div ref={heard} className="voice-heard">
-          {state.heard.map(({ id, text }) => (
-            <p key={id} dir="auto">{text}</p>
-          ))}
-          {unsent.map(({ key, text }) => (
-            <p key={key} dir="auto">{text}</p>
-          ))}
-          {interim && (
-            <p className="voice-interim" dir="auto">
-              {interim}
+        <div className="voice-notes">
+          {failed.length > 0 && (
+            <Banner
+              className="voice-banner"
+              title={failedTitle(failed, state.unsentError !== null)}
+              actions={
+                <Button size="sm" onClick={() => conversation.retry()}>
+                  Try again
+                </Button>
+              }
+            >
+              {[...new Set(failed.map((purpose) => state.errors[purpose]?.message))].join(' ')}
+            </Banner>
+          )}
+          {state.unsentError && failed.length === 0 && (
+            <Banner className="voice-banner" title="Not sent">
+              {state.unsentError}
+            </Banner>
+          )}
+          {error && (
+            <Banner className="voice-banner" title="That didn’t work">
+              {error}
+            </Banner>
+          )}
+          {offline && (
+            <p className="voice-note" role="status">
+              Reconnecting… What you say is kept.
             </p>
           )}
-          {/* While it speaks, that may be its own voice. */}
-          {pending && !interim && (!speaking || paused) && (
-            <p className="voice-interim" aria-label="Speech is being recognized">
-              …
+          {problem && (
+            <Banner className="voice-banner" title="Not listening">
+              {problem === 'provider' && problemMessage ? problemMessage : PROBLEMS[problem]}
+              {problem === 'setting' && problemMessage && ` ${problemMessage}`}
+            </Banner>
+          )}
+          {speechProblem && (
+            <Banner className="voice-banner" title="Not read aloud">
+              {speechProblem}
+            </Banner>
+          )}
+          {!noticeSeen && recognizer === null && (
+            <p className="voice-note">
+              Your browser recognizes the speech. The audio usually goes to its vendor, such as Google, Microsoft or
+              Apple.
+              <Button size="sm" variant="ghost" onClick={closeNotice}>
+                OK
+              </Button>
             </p>
           )}
         </div>
-        {offline && (
-          <p className="voice-note" role="status">
-            Reconnecting… What you say is kept.
-          </p>
-        )}
-        {problem && (
-          <Banner className="voice-banner" title="Not listening">
-            {problem === 'provider' && problemMessage ? problemMessage : PROBLEMS[problem]}
-            {problem === 'setting' && problemMessage && ` ${problemMessage}`}
-          </Banner>
-        )}
-        {speechProblem && (
-          <Banner className="voice-banner" title="Not read aloud">
-            {speechProblem}
-          </Banner>
-        )}
-        {!noticeSeen && recognizer === null && (
-          <p className="voice-note">
-            Your browser recognizes the speech. The audio usually goes to its vendor, such as Google, Microsoft or
-            Apple.
-            <Button size="sm" variant="ghost" onClick={closeNotice}>
-              OK
-            </Button>
-          </p>
-        )}
         {state.action ? (
           <div className="voice-actions">
             <Sending key={state.action.id} sendsAt={state.action.sendsAt} skew={skew} />
@@ -391,15 +509,7 @@ function Talk({
           </div>
         ) : (
           <div className="voice-actions">
-            <Listening
-              listening={listening}
-              stopped={problem !== null}
-              speaking={speaking}
-              paused={paused}
-              canTalk={canTalk}
-              onInterrupt={() => conversation.interrupt()}
-              onListen={() => language && conversation.listen(language)}
-            />
+            {status}
             <Button
               variant="primary"
               className="voice-send"
@@ -412,33 +522,97 @@ function Talk({
           </div>
         )}
       </footer>
-    </>
+
+      <Modal
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        title="Voice"
+        actions={<Button onClick={() => setMenuOpen(false)}>Close</Button>}
+      >
+        <div className="voice-menu">
+          {menuOpen && chooser && (
+            <div className="voice-menu-row">
+              Language you speak
+              {chooser}
+            </div>
+          )}
+          <button
+            type="button"
+            className="tree-menu-option"
+            onClick={() => {
+              setMenuOpen(false)
+              onDebug(true)
+            }}
+          >
+            <Bug aria-hidden />
+            Debug view
+          </button>
+        </div>
+      </Modal>
+    </aside>
+  )
+}
+
+/** Less room than this above the on-screen keyboard goes to the draft and its buttons alone, in px. */
+const TIGHT_PX = 240
+
+function Languages({ language, onChoose }: { language: Language | null; onChoose: (code: Language) => void }) {
+  return (
+    <div className="voice-languages" role="radiogroup" aria-label="Language you speak">
+      {LANGUAGES.map(({ code, short, name }) => (
+        <label key={code} className="voice-language" title={name}>
+          <input
+            type="radio"
+            name="voice-language"
+            aria-label={name}
+            checked={language === code}
+            onChange={() => onChoose(code)}
+          />
+          <span aria-hidden>{short}</span>
+        </label>
+      ))}
+    </div>
   )
 }
 
 const TOPIC_STATES: Record<VoiceTopic['state'], string> = { now: 'now', next: 'to come', done: 'done' }
 
 /** The topic that's on; a click shows them all. */
-function Agenda({ topics }: { topics: readonly VoiceTopic[] }) {
-  const [open, setOpen] = useState(false)
+function AgendaToggle({
+  topics,
+  open,
+  list,
+  onToggle,
+}: {
+  topics: readonly VoiceTopic[]
+  open: boolean
+  /** The id of the `Topics`. */
+  list: string
+  onToggle: () => void
+}) {
+  const { topic, place } = agendaLabel(topics)
   return (
-    <div className="voice-agenda">
-      <button type="button" className="voice-agenda-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span dir="auto">{agendaLabel(topics)}</span>
-        {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
-      </button>
-      {open && (
-        <ol aria-label="Topics">
-          {topics.map(({ state, text }, index) => (
-            <li key={index} className={`voice-topic--${state}`} aria-current={state === 'now' || undefined}>
-              <span className="voice-topic-mark">{state === 'done' ? <Check aria-hidden /> : null}</span>
-              <span dir="auto">{text}</span>
-              <span className="bx-visually-hidden">, {TOPIC_STATES[state]}</span>
-            </li>
-          ))}
-        </ol>
-      )}
-    </div>
+    <button type="button" className="voice-agenda-toggle" aria-expanded={open} aria-controls={list} onClick={onToggle}>
+      <span className="voice-agenda-topic" dir="auto">
+        {topic}
+      </span>
+      <span className="voice-agenda-place">{place}</span>
+      {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+    </button>
+  )
+}
+
+function Topics({ id, topics }: { id: string; topics: readonly VoiceTopic[] }) {
+  return (
+    <ol id={id} className="voice-agenda" aria-label="Topics">
+      {topics.map(({ state, text }, index) => (
+        <li key={index} className={`voice-topic--${state}`} aria-current={state === 'now' || undefined}>
+          <span className="voice-topic-mark">{state === 'done' ? <Check aria-hidden /> : null}</span>
+          <span dir="auto">{text}</span>
+          <span className="bx-visually-hidden">, {TOPIC_STATES[state]}</span>
+        </li>
+      ))}
+    </ol>
   )
 }
 

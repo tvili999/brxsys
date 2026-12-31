@@ -64,6 +64,8 @@ export type VoiceView = {
   complete: boolean
   /** Why the events before weren't loaded. */
   historyError: string | null
+  /** What was said before those, as far back as it was scrolled to. */
+  older: Older
   /** The answers are read aloud. Undefined until it's known. */
   speak: boolean | undefined
   /** An answer is read now. */
@@ -79,6 +81,9 @@ export type VoiceView = {
   /** How far the clock the events have their times from is ahead of this one, in ms. */
   skew: number
 }
+
+/** What was said before the first of the view's `events`, oldest first: only what the thread shows. */
+export type Older = { events: VoiceEvent[]; more: boolean; loading: boolean; error: string | null }
 
 /** A phrase the user said: what's known of how it was heard, and when its final text came. */
 export type Phrase = { key: string; text: string; language: Language | null; hearing: Hearing; at: number }
@@ -120,6 +125,7 @@ export class VoiceConversation {
     events: [],
     complete: false,
     historyError: null,
+    older: { events: [], more: true, loading: false, error: null },
     speak: undefined,
     speaking: false,
     paused: false,
@@ -404,6 +410,25 @@ export class VoiceConversation {
       this.set({ events: [...before, ...this.view.events.filter(({ id }) => id > last)], complete: true })
     } catch (err) {
       this.set({ historyError: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  /** There may be more from before what the view has. Without a sending, the stream began at the first. */
+  hasOlder({ ready, complete, events, older }: VoiceView) {
+    return ready && !complete && older.more && events.some(({ kind }) => kind === 'sent')
+  }
+
+  /** Loads some more of what was said before. */
+  loadOlder = async () => {
+    const { events, older } = this.view
+    if (older.loading || !this.hasOlder(this.view)) return
+    const before = older.events.at(0)?.id ?? events[0].id
+    this.set({ older: { ...older, loading: true, error: null } })
+    try {
+      const page = await api.voice.thread(this.session, before)
+      this.set({ older: { events: [...page.events, ...older.events], more: page.has_more, loading: false, error: null } })
+    } catch (err) {
+      this.set({ older: { ...older, error: err instanceof Error ? err.message : String(err) } })
     }
   }
 

@@ -58,8 +58,8 @@ it('follows the agenda from answer to answer, and after sending', () => {
   const events = [told[0], call(2, 'reply'), answered(3, [images, originals]), call(4, 'reply'), answered(5)]
   const state = after(events)
   expect(state.agenda).toEqual([images, originals])
-  expect(agendaLabel(state.agenda)).toBe('The originals · 2 of 2')
-  expect(agendaLabel([images, { ...originals, state: 'next' }])).toBe('1 of 2 topics done')
+  expect(agendaLabel(state.agenda)).toEqual({ topic: 'The originals', place: '2 of 2' })
+  expect(agendaLabel([images, { ...originals, state: 'next' }])).toEqual({ topic: 'Topics', place: '1 of 2 done' })
   const sent = { id: 6, at, kind: 'sent', text: 'Do it', through: 1 } as const
   expect(addEvent(state, { ...sent, agenda: [originals] }).agenda).toEqual([originals])
   expect(addEvent(state, sent).agenda).toEqual([])

@@ -11,6 +11,7 @@ const voice = vi.hoisted(() => ({
   send: vi.fn(async () => null),
   preferences: vi.fn(),
   speak: vi.fn(),
+  thread: vi.fn(),
   speaking: vi.fn(async (_session: number, _start: object) => {}),
   speakingPaused: vi.fn(async (_session: number, _key: string, _pause: object) => {}),
   speakingEnded: vi.fn(async (_session: number, _key: string, _end: object) => {}),
@@ -74,6 +75,29 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+it('loads what was said before the draft that was sent last, a page at a time', async () => {
+  const at = '2026-01-01T10:00:00.000Z'
+  const heard = (id: number): VoiceEvent => ({ id, at, kind: 'heard', key: `k${id}`, text: `phrase ${id}` })
+  const conversation = await talk(null)
+  tell({ type: 'event', id: 50, at, kind: 'sent', text: 'Do it', through: 48 })
+  tell({ type: 'ready', now: at })
+  await vi.advanceTimersByTimeAsync(0)
+  const older = () => conversation.getView().older
+  expect(conversation.hasOlder(conversation.getView())).toBe(true)
+
+  voice.thread.mockResolvedValueOnce({ events: [heard(40), heard(48)], has_more: true })
+  await Promise.all([conversation.loadOlder(), conversation.loadOlder()])
+  expect(voice.thread.mock.calls).toEqual([[1, 50]])
+  voice.thread.mockRejectedValueOnce(new Error('gone'))
+  await conversation.loadOlder()
+  expect(older()).toMatchObject({ loading: false, error: 'gone' })
+  voice.thread.mockResolvedValueOnce({ events: [heard(3)], has_more: false })
+  await conversation.loadOlder()
+  expect(voice.thread).toHaveBeenLastCalledWith(1, 40)
+  expect(older().events.map(({ id }) => id)).toEqual([3, 40, 48])
+  expect(conversation.hasOlder(conversation.getView())).toBe(false)
 })
 
 describe('with a speech-to-text provider', () => {
