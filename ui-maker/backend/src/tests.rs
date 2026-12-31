@@ -10,7 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use brxsys_provider_api::{Event, MessagesRequest, StopReason, Usage, sse::encode};
+use brxsys_provider_api::{Effort, Event, MessagesRequest, StopReason, Usage, sse::encode};
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -89,7 +89,7 @@ impl Test {
             )
             .route("/pkg/dev_first/ai/v1/models", models(&["claude-sonnet-5-5"]))
             .route("/pkg/newer/ai/v1/models", models(&["claude-sonnet-5-5"]))
-            .route("/pkg/older/ai/v1/models", models(&["other", "claude-sonnet-5-5"]))
+            .route("/pkg/older/ai/v1/models", models(&["other", "claude-sonnet-5-5", "claude-opus-5-6"]))
             .route("/pkg/older/ai/v1/messages", post(messages))
             .with_state(provider.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -133,7 +133,10 @@ impl Test {
 
     /// The agent makes a UI for `user`; returns its reference.
     async fn make(&self, user: i64, description: &str, input: Value) -> String {
-        let params = json!({ "description": description, "input": input });
+        self.make_from(user, json!({ "description": description, "input": input })).await
+    }
+
+    async fn make_from(&self, user: i64, params: Value) -> String {
         let body = json!({ "params": params, "session": "1", "user": user });
         let (status, made) = self.send("POST", "/ai/v1/ui/show/prepare", AGENT, body).await;
         assert_eq!(status, StatusCode::OK, "{made}");
@@ -229,6 +232,24 @@ async fn makes_a_ui_and_uses_it_again() {
 }
 
 #[tokio::test]
+async fn a_complex_ui_gets_the_capable_model() {
+    let test = Test::new().await;
+    let params = |level: &str| json!({ "description": "A chart", "input": { "n": 1 }, "level": level });
+    let capable = test.make_from(1, params("capable")).await;
+    let ui = test.made(&capable).await;
+    let fast = test.make_from(1, params("fast")).await;
+    assert_ne!(test.made(&fast).await["design"], ui["design"], "each level has its own");
+    let again = test.make_from(1, params("capable")).await;
+    assert_eq!(test.made(&again).await, ui);
+    test.fixed(&capable, "x", &[]).await;
+
+    let asked = test.provider.asked.lock().await;
+    let models: Vec<&str> = asked.iter().map(|request| request.model.as_str()).collect();
+    assert_eq!(models, ["claude-opus-5-6", "claude-sonnet-5-5", "claude-opus-5-6"]);
+    assert!(asked.iter().all(|request| request.effort == Some(Effort::Low)));
+}
+
+#[tokio::test]
 async fn equal_ones_at_the_same_time_are_made_once() {
     let test = Test::new().await;
     let one = test.make(1, "A chart", json!({ "n": 1 })).await;
@@ -282,6 +303,9 @@ async fn checking_makes_nothing() {
     let (status, body) = check(big).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["error"].as_str().unwrap().contains("at most 15000"), "{body}");
+    let (status, body) = check(json!({ "description": "x", "input": {}, "level": "opus" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"].as_str().unwrap().contains("\"capable\""), "{body}");
     assert_eq!(test.asked().await, 0);
 }
 

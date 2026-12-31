@@ -14,10 +14,10 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::time::timeout;
 
+use crate::level::Level;
+
 /// What a model that writes UIs is told.
 const PROMPT: &str = include_str!("prompt.md");
-/// The model used when a provider has it: quick, and good enough at this.
-const PREFERRED: &str = "claude-sonnet-5-5";
 /// The biggest a UI may be, in bytes. One that gets there won't end well.
 const MAX_HTML_BYTES: usize = 60_000;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -77,14 +77,15 @@ impl Models {
         }
     }
 
-    /// Has a model answer `messages` with a UI. `on_text` hears how many bytes there are so far. An
+    /// Has the model of `level` answer `messages` with a UI. `on_text` hears how many bytes there are so far. An
     /// error is for the user.
     pub async fn write(
         &self,
+        level: Level,
         messages: Vec<Message>,
         on_text: impl Fn(usize),
     ) -> Result<Written, String> {
-        let choice = self.choose().await?;
+        let choice = self.choose(level).await?;
         let (text, usage) = timeout(TOTAL_TIMEOUT, self.answer(&choice, messages, on_text))
             .await
             .map_err(|_| "the model took too long")??;
@@ -101,9 +102,10 @@ impl Models {
         })
     }
 
-    /// The preferred model, of the provider that was installed first when several have it. Without
-    /// it, a provider's small model, or else any.
-    async fn choose(&self) -> Result<Choice, String> {
+    /// The level's preferred model, of the provider that was installed first when several have it.
+    /// Without it, one that a provider calls small for the fast level and one it doesn't for the
+    /// capable one, or else any.
+    async fn choose(&self, level: Level) -> Result<Choice, String> {
         let path = format!("/api/packages?label={LABEL}%3D{VERSION}");
         let mut packages: Vec<Package> = self
             .read(&path)
@@ -126,8 +128,8 @@ impl Models {
             .collect();
         let (provider, model) = all
             .iter()
-            .find(|(_, model)| model.id == PREFERRED)
-            .or_else(|| all.iter().find(|(_, model)| model.small))
+            .find(|(_, model)| model.id == level.preferred())
+            .or_else(|| all.iter().find(|(_, model)| model.small == (level == Level::Fast)))
             .or(all.first())
             .ok_or("there's no model provider that can answer now")?;
         Ok(Choice {

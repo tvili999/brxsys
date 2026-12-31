@@ -13,6 +13,7 @@ use serde_json::json;
 
 use crate::{
     error::ApiError,
+    level::Level,
     maker::{Design, Maker, Ui},
     request::Request,
     user::{Backend, User},
@@ -56,6 +57,14 @@ async fn list() -> Json<Vec<UiDefinition>> {
                 "input": {
                     "type": "object",
                     "description": "The data it shows, at most 15000 bytes as JSON.",
+                },
+                "level": {
+                    "type": "string",
+                    "enum": Level::ALL,
+                    "default": Level::default(),
+                    "description": "How capable a model writes it. `capable` takes longer and costs \
+                                    more: only for a complex UI, such as a visualization with \
+                                    several linked parts, a simulation or a drawing of its own kind.",
                 },
             },
             "required": ["description", "input"],

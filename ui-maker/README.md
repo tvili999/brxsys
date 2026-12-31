@@ -23,12 +23,14 @@ and hears nothing of it.
 - One that's answered stays as it is.
 - Safari doesn't say what an error in the frame was, only that there was one. There it helps to describe the problem.
 
-**A UI is used again** for the same description with data of the same shape: the same keys and kinds of values, whatever
+**A UI is used again** for the same description and level with data of the same shape: the same keys and kinds of values, whatever
 the values are. The code is kept in the database, so UIs in old chats still show after a restart, or with another model.
 Each user has their own, because the code may have something of the data it was written for in it.
 
-**The model** is Claude Sonnet 5.5 at low effort. When several providers have it, the one that was installed first is
-used. Without it, a provider's small model is used, or else the first one there is.
+**The model** depends on the `level` the agent asks for: `fast`, which is the default, or `capable` for a complex UI. The
+agent doesn't name a model, so it doesn't have to know them. `fast` is Claude Sonnet 5.5 and `capable` Claude Opus 5.6,
+both at low effort. When several providers have it, the one that was installed first is used. Without it, `fast` uses a
+provider's small model and `capable` one that isn't small, or else the first one there is.
 
 ## Why the code can't do harm
 

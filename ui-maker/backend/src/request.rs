@@ -4,7 +4,7 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::shape;
+use crate::{level::Level, shape};
 
 /// The longest a description may be, in characters.
 pub const MAX_DESCRIPTION_CHARS: usize = 4_000;
@@ -18,6 +18,7 @@ const SAMPLE_CHARS: usize = 4_000;
 pub struct Request {
     pub description: String,
     pub input: Value,
+    pub level: Level,
 }
 
 impl Request {
@@ -45,21 +46,32 @@ impl Request {
                  out what the UI doesn't show, shorten or round the values, or sum up the rows"
             ));
         }
+        let level = match &params["level"] {
+            Value::Null => Level::default(),
+            level => level.as_str().and_then(Level::parse).ok_or(
+                "`level` must be \"fast\", as when it's left out, or \"capable\" for a complex UI",
+            )?,
+        };
         Ok(Self {
             description: description.to_owned(),
             input: input.clone(),
+            level,
         })
     }
 
-    /// The same for requests that the same UI answers: those with the same description, and data of
-    /// the same shape. The model isn't in it, so a UI is still used after the model changes.
+    /// The same for requests that the same UI answers: those with the same description and level,
+    /// and data of the same shape. The model isn't in it, so a UI is still used after the model changes.
     pub fn key(&self) -> String {
-        let what = Value::from(vec![
+        let mut what: Vec<Value> = vec![
             "show".into(),
             self.description.as_str().into(),
             shape::of(&self.input),
-        ]);
-        Sha256::digest(what.to_string())
+        ];
+        // Left out for the fast one, so the UIs from before there were levels are still used.
+        if self.level != Level::Fast {
+            what.push(self.level.as_str().into());
+        }
+        Sha256::digest(Value::from(what).to_string())
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect()
@@ -102,6 +114,8 @@ mod tests {
             (json!({ "description": "x" }), "`input` must be an object"),
             (json!({ "description": "x", "input": [1] }), "`input` must be an object"),
             (json!({ "description": "x", "input": { "a": "x".repeat(MAX_INPUT_BYTES) } }), "sum up the rows"),
+            (json!({ "description": "x", "input": {}, "level": "opus" }), "`level` must be \"fast\""),
+            (json!({ "description": "x", "input": {}, "level": 1 }), "`level` must be \"fast\""),
         ] {
             let error = Request::read(&params).unwrap_err();
             assert!(error.contains(said), "{error}");
@@ -109,11 +123,20 @@ mod tests {
     }
 
     #[test]
-    fn the_key_is_of_the_description_and_the_shape() {
+    fn the_key_is_of_the_description_the_shape_and_the_level() {
         let key = request("A chart", json!({ "days": [1, 2] })).key();
         assert_eq!(key, request(" A chart ", json!({ "days": [3] })).key());
         assert_ne!(key, request("A table", json!({ "days": [1, 2] })).key());
         assert_ne!(key, request("A chart", json!({ "days": ["1"] })).key());
+        let of_level = |level: Value| {
+            let params = json!({ "description": "A chart", "input": { "days": [1] }, "level": level });
+            Request::read(&params).unwrap().key()
+        };
+        assert_eq!(key, of_level(json!("fast")));
+        assert_eq!(key, of_level(Value::Null));
+        assert_ne!(key, of_level(json!("capable")));
+        let before_levels = "7784c30aaa06ea7155cc2dc0bc504534fae0b7037069fbbbbb03d44952e0a52e";
+        assert_eq!(key, before_levels, "the UIs in the database are still found");
     }
 
     #[test]

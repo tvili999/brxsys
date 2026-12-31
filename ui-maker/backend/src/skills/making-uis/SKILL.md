@@ -15,6 +15,10 @@ the user some seconds of waiting. It can't take an answer: ask in the reply.
   shape shows at once. So use the same words again for the same kind of thing. At most 4000 characters.
 - `input`: the data, an object of at most 15,000 bytes as JSON. Everything it shows has to be in here:
   it can't load anything. Leave out what it doesn't show, and sum up long lists.
+- `level`: `fast` when it's left out, which suits most UIs: a chart, a filterable table, a comparison, a few
+  sliders. Ask for `capable` when the user wants something complex: a visualization with several linked parts,
+  a simulation, an explorer of how something works, or a drawing no ordinary chart covers. It thinks better,
+  but takes longer and costs more. Don't use it because the data is long.
 
 Never put a secret in either: they're stored with the conversation.
 

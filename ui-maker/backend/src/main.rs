@@ -1,5 +1,6 @@
 mod db;
 mod error;
+mod level;
 mod maker;
 mod models;
 mod request;
