@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest'
+import { providerFailureText } from './providerFailure'
+
+const withPassword = { providerName: 'Authentik', passwordInstead: true }
+const withoutPassword = { providerName: 'Authentik', passwordInstead: false }
+
+describe('providerFailureText', () => {
+  it('offers the password when the provider is down and password login is on', () => {
+    expect(providerFailureText('unreachable', withPassword)).toEqual({
+      title: "Authentik can't be reached",
+      nextStep: 'Try again in a moment, or sign in with your password.',
+    })
+  })
+
+  it("doesn't mention the password when password login is off", () => {
+    expect(providerFailureText('unreachable', withoutPassword).nextStep).toBe(
+      'Try again in a moment. If it keeps happening, check that Authentik is running.',
+    )
+  })
+
+  it('names both reasons why a sign-in under way is not found', () => {
+    const { nextStep } = providerFailureText('expired', withPassword)
+    expect(nextStep).toContain('took too long')
+    expect(nextStep).toContain('another browser')
+    expect(nextStep).toContain('Start again')
+  })
+
+  it('sends someone outside the group to whoever manages the provider', () => {
+    expect(providerFailureText('not_in_group', withPassword).nextStep).toContain(
+      'Ask whoever manages Authentik to add it',
+    )
+  })
+
+  it('says where the admin connects the account', () => {
+    expect(providerFailureText('admin_not_connected', withPassword).nextStep).toContain(
+      'connects Authentik in Settings > Account',
+    )
+  })
+})
