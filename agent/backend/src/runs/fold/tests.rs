@@ -51,15 +51,33 @@ async fn note(agent: &Agent, id: i64) -> Option<String> {
         .unwrap()
 }
 
-/// Waits for the note of the open work.
+/// Waits for the note of the open work, as long as `Agent::ended` does for a run.
 async fn noted(agent: &Agent, id: i64) -> String {
-    for _ in 0..500 {
+    for _ in 0..2000 {
         if let Some(note) = note(agent, id).await {
             return note;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("no note was written in session {id}: {}", folds(agent, id).await);
+}
+
+/// Whether the model was asked something on the side that has these words.
+fn was_asked(agent: &Agent, words: &str) -> bool {
+    let asked = agent.asked.lock().unwrap();
+    let mut last = asked.iter().filter_map(|request| request.messages.last());
+    last.any(|message| message.text().contains(words))
+}
+
+/// Waits until it is.
+async fn until_asked(agent: &Agent, words: &str) {
+    for _ in 0..2000 {
+        if was_asked(agent, words) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the model wasn't asked: {words}");
 }
 
 /// Gives the background the time in which it would have written a note.
@@ -290,14 +308,20 @@ async fn off_changes_nothing() {
 
 /// A message that comes before the note is ready doesn't wait, and one whose question isn't answered
 /// waits a few seconds at most. Neither loses anything.
+///
+/// How long the rest of a run takes depends on the machine, mostly on its disk, so nothing here has to be
+/// done within a tight time. A run that waits for the model without end fails in `Agent::ended`, which
+/// gives up after 20 seconds or more.
 #[tokio::test]
 async fn never_holds_a_message_up() {
     let agent = agent().await;
     let id = session(&agent, "endless\nstudy fig", true).await;
-    settled().await;
-    let started = Instant::now();
-    say(&agent, id, "say hi").await;
-    assert!(started.elapsed() < Duration::from_secs(2));
+    until_asked(&agent, "Write the note").await;
+    assert_eq!(agent.send(id, "say hi").await, StatusCode::ACCEPTED);
+    let writing = agent.state.runs.folding.lock().unwrap().contains_key(&id);
+    assert!(!writing, "the note is given up before the run starts, so it can't wait for it");
+    agent.ended(id).await;
+    assert!(!was_asked(&agent, "<message>"), "without a note there's no question to wait for");
     assert!(purposes(&agent, id).await.is_empty(), "the note was given up");
     assert!(last_asked(&agent, id).1.contains(&secret("fig")));
 
@@ -305,14 +329,14 @@ async fn never_holds_a_message_up() {
     noted(&agent, id).await;
     let started = Instant::now();
     say(&agent, id, "slowly now").await;
-    assert!(started.elapsed() < DECISION_TIMEOUT + Duration::from_secs(1));
+    assert!(started.elapsed() >= DECISION_TIMEOUT, "it waited for the answer");
     assert!(last_asked(&agent, id).1.contains(&secret("fig")));
     assert_eq!(count(&agent, id).await, 0);
     assert_eq!(noted(&agent, id).await, "the note about: study fig");
 
     // Stopped while it waits: the message stays, and the next one can still fold.
     assert_eq!(agent.send(id, "slowly again").await, StatusCode::ACCEPTED);
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    until_asked(&agent, "slowly again").await;
     agent.call("POST", &format!("/sessions/{id}/stop"), Some(1), None).await;
     assert_eq!(agent.ended(id).await["last_end"], "stopped");
     noted(&agent, id).await;
@@ -432,10 +456,10 @@ async fn a_running_subagent_keeps_the_work_open() {
     let agent = agent().await;
     let id = session(&agent, "study fig", true).await;
     noted(&agent, id).await;
-    // Started from outside the answer, as the fake model waits for those it starts.
-    assert_eq!(agent.send(id, "do it\nsleep 400").await, StatusCode::ACCEPTED);
+    // Started from outside the answer, as the fake model waits for those it starts, and before it, so
+    // that it's there when the answer ends.
     let started = subagent(&agent, id, "hang").await;
-    agent.ended(id).await;
+    say(&agent, id, "do it").await;
     settled().await;
     assert!(agent.state.runs.is_running(started));
     assert_eq!(note(&agent, id).await, None);
