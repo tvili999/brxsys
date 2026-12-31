@@ -74,6 +74,9 @@ export type Session = {
   effort: Effort | null
   /** Taken by the next message's run. */
   approvals: Approvals
+  /** Whether its long side jobs may run in a branch of it. Taken by the next message's run; always off
+   * for a subagent. */
+  work_in_branches: boolean
   created_at: string
   /** When the last message came. */
   updated_at: string
@@ -142,6 +145,9 @@ export type TextBlock = {
    * in the summary's message, with which one it is: the session's first message, one the run was
    * working on, or one newer than the summary. The page shows it where it was said. */
   kept?: 'first' | 'request' | 'new'
+  /** Set on what starts a side job's first message, with the id of the session whose conversation it
+   * knows. The text is for the model. */
+  side_job?: number
   /** Set on a message a package (e.g. the kanban's watchdog) sent in the user's name, with the
    * package's name; empty when the call didn't name one. The model sees it as the user's. */
   watchdog?: string
@@ -288,6 +294,8 @@ export type Settings = {
   voice_model: ModelChoice | null
   /** What turns speech into text in the voice panel, for everyone; null for the browser's own. */
   speech_to_text: RecognizerChoice | null
+  /** Whether new sessions work in branches, for everyone. */
+  work_in_branches: boolean
 }
 
 /** A model of a speech-to-text provider, by its package's name. */
@@ -577,15 +585,22 @@ export const api = {
     folderId: number | null,
     model: ModelChoice | null,
     approvals: Approvals = 'normal',
+    /** The settings' default when undefined. */
+    workInBranches?: boolean,
   ) =>
     request<Session>('sessions', {
       method: 'POST',
-      json: { title, folder_id: folderId, ...model, approvals },
+      json: { title, folder_id: folderId, ...model, approvals, work_in_branches: workInBranches },
     }),
   /** A new title or a folder saves the session too. */
   updateSession: (
     id: number,
-    changes: { title?: string; folder_id?: number | null } | ModelChoice | { approvals: Approvals } | { saved: boolean },
+    changes:
+      | { title?: string; folder_id?: number | null }
+      | ModelChoice
+      | { approvals: Approvals }
+      | { work_in_branches: boolean }
+      | { saved: boolean },
   ) =>
     request<Session>(`sessions/${id}`, { method: 'PATCH', json: changes }),
   deleteSession: (id: number) => request<void>(`sessions/${id}`, { method: 'DELETE' }),
@@ -788,7 +803,7 @@ export function messageText(message: Pick<Message, 'content'>): string {
   return message.content
     .filter(
       (block): block is TextBlock =>
-        block.type === 'text' && !block.approvals && !block.compaction && !block.kept,
+        block.type === 'text' && !block.approvals && !block.compaction && !block.kept && !block.side_job,
     )
     .map((block) => block.text)
     .join('\n\n')

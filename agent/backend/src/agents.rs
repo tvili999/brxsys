@@ -2,7 +2,9 @@
 //! run beside it and report back (`agents_start`, `agents_wait`, `agents_stop`). A subagent is an
 //! ordinary session of the user's, in its parent's folder with its parent's approvals, marked with
 //! `parent_id`; its run gets a preamble saying what it's for, and no tools to start subagents of
-//! its own (see `runs.rs`). Its approvals wait in its own session, like any session's.
+//! its own (see `runs.rs`). In a session that works in branches it may instead start from the
+//! session's whole conversation (`with_conversation`, see `runs/side_job.rs`). Its approvals wait in
+//! its own session, like any session's.
 //!
 //! How many subagents may run at once, per session and in all, is in the agent's settings (see
 //! `settings.rs`). A subagent's run ends when its parent's run does (see `Runs::start`).
@@ -19,8 +21,8 @@ use crate::{
     AppState,
     error::ApiError,
     providers::Provider,
-    runs::Outcome,
-    sessions::{self, Message, ModelChoice},
+    runs::{Outcome, SideJob},
+    sessions::{self, Message, ModelChoice, Sender},
     settings,
     tools::Caller,
     user::User,
@@ -33,8 +35,17 @@ const MAX_WAIT_SECS: u64 = 600;
 /// What a subagent's report is cut to, for its parent.
 const MAX_REPORT_CHARS: usize = 20_000;
 
-/// The tools, with the models the providers have now for `agents_start`.
-pub fn definitions(providers: &[Provider]) -> Vec<ToolDefinition> {
+/// What `agents_start`'s description adds in a session that works in branches.
+const WITH_CONVERSATION: &str = "With with_conversation, the subagent is a side job: a branch of this \
+session that already knows the whole conversation, all that you've read and done included. Only its \
+answer comes back, so what it reads doesn't fill your context. It pays off for a job that reads or \
+tries out a lot, has a short answer, and needs what was said or found here: then the prompt only says \
+what to do and what to answer. It must run on this session's model. A job that needs none of the \
+conversation is better as a normal subagent, which starts with an empty context.";
+
+/// The tools, with the models the providers have now for `agents_start`. With `branches`, that can also
+/// give a subagent the conversation.
+pub fn definitions(providers: &[Provider], branches: bool) -> Vec<ToolDefinition> {
     let models: Vec<String> = providers
         .iter()
         .flat_map(|provider| {
@@ -48,7 +59,11 @@ pub fn definitions(providers: &[Provider]) -> Vec<ToolDefinition> {
         true => "(there are no models now)".to_owned(),
         false => models.join("\n"),
     };
-    vec![
+    let side_jobs = match branches {
+        true => format!("{WITH_CONVERSATION}\n\n"),
+        false => String::new(),
+    };
+    let mut tools = vec![
         ToolDefinition {
             name: "start".into(),
             description: format!(
@@ -60,8 +75,8 @@ pub fn definitions(providers: &[Provider]) -> Vec<ToolDefinition> {
                  for independent jobs that can run at the same time, and for big explorations \
                  (searching a codebase, reading many files) whose details you don't need, only \
                  the result. They don't for small jobs, or when several of them would edit the \
-                 same files. How many may run at once is limited.\n\nThe models (by id, with \
-                 their provider and what they're good for):\n{models}"
+                 same files. How many may run at once is limited.\n\n{side_jobs}The models (by \
+                 id, with their provider and what they're good for):\n{models}"
             ),
             input_schema: json!({
                 "type": "object",
@@ -127,7 +142,15 @@ pub fn definitions(providers: &[Provider]) -> Vec<ToolDefinition> {
             }),
             requires_approval: false,
         },
-    ]
+    ];
+    if branches {
+        tools[0].input_schema["properties"]["with_conversation"] = json!({
+            "type": "boolean",
+            "description": "Makes it a side job that knows this whole conversation. The model must \
+                            be this session's; the effort may differ. False by default.",
+        });
+    }
+    tools
 }
 
 /// A model in one line, for the list in `agents_start`'s description.
@@ -151,6 +174,9 @@ struct StartInput {
     model: String,
     #[serde(default)]
     effort: Option<String>,
+    /// Only in a session that works in branches: elsewhere it's refused, whatever it says.
+    #[serde(default)]
+    with_conversation: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -224,8 +250,21 @@ fn api_error(err: ApiError) -> String {
 
 async fn start(caller: &Caller<'_>, input: StartInput) -> Result<Value, String> {
     let state = state(caller);
+    let side_job = match input.with_conversation {
+        Some(with) => with.then_some(SideJob::of(caller.context, caller.session).await?),
+        None => None,
+    };
     let providers = state.providers.list().await;
     let model = choose_model(&providers, caller, &input.model, input.effort.as_deref())?;
+    let same_model = model.provider.as_deref() == Some(caller.provider)
+        && model.model.as_deref() == Some(caller.model);
+    if side_job.is_some() && !same_model {
+        return Err(format!(
+            "a subagent with the conversation must run on this session's model, {}: give that one, \
+             or start it without with_conversation",
+            caller.model
+        ));
+    }
     let user = User(caller.user);
     let runs = &state.runs;
     // Counting and starting in one go, so two starts don't both take the last place.
@@ -252,12 +291,14 @@ async fn start(caller: &Caller<'_>, input: StartInput) -> Result<Value, String> 
         caller.call,
         &input.title,
         model.clone(),
+        side_job.as_ref().map(|job| job.at),
     )
     .await
     .map_err(api_error)?;
     let prompt = &input.prompt;
+    let sender = side_job.as_ref().map_or(Sender::User, Sender::Parent);
     let events =
-        sessions::start_turn(&state, user, session.id, prompt, Vec::new(), model.clone(), sessions::Sender::User)
+        sessions::start_turn(&state, user, session.id, prompt, Vec::new(), model.clone(), sender)
             .await;
     let events = match events {
         Ok(events) => events,
@@ -719,7 +760,8 @@ mod tests {
                 "temporary_session_days": 3,
                 "default_model": null,
                 "voice_model": null,
-                "speech_to_text": null
+                "speech_to_text": null,
+                "work_in_branches": false
             })
         );
         for bad in [
@@ -750,7 +792,8 @@ mod tests {
                 "temporary_session_days": 3,
                 "default_model": null,
                 "voice_model": null,
-                "speech_to_text": null
+                "speech_to_text": null,
+                "work_in_branches": false
             })
         );
 
@@ -787,7 +830,8 @@ mod tests {
                 "temporary_session_days": 3,
                 "default_model": null,
                 "voice_model": null,
-                "speech_to_text": null
+                "speech_to_text": null,
+                "work_in_branches": false
             })
         );
         start(&agent, second, "hang").await.unwrap();
@@ -1106,7 +1150,7 @@ mod tests {
                 model("small", None, vec![]),
             ],
         }];
-        let tools = definitions(&providers);
+        let tools = definitions(&providers, false);
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
         assert_eq!(names, ["start", "wait", "stop"]);
         assert!(tools[1].description.contains("deleted"));

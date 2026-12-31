@@ -24,14 +24,16 @@
 //!
 //! A subagent's run (a session with a parent, see `agents.rs`) tells its parent's run how it goes,
 //! as `subagent` events for the parent's page. Stopping a run stops its subagents' runs, and so
-//! does its end.
+//! does its end. One that knows its parent's conversation asks as its parent (see `side_job.rs`).
 //!
 //! A stopped run gives up the tool call it was waiting for, and tells the call's package that it's
 //! cancelled (see `Tools::give_up`), so that e.g. a command in a shell ends too.
 
 mod compact;
+mod side_job;
 mod trunk;
 
+pub use side_job::{SideJob, Who};
 pub use trunk::{At, Trunk};
 
 pub use compact::{MARKER as COMPACTION, has_news, is_compaction};
@@ -68,7 +70,7 @@ use crate::{
     providers::{Providers, ServedBy},
     router::{Routing, Tier},
     sessions::{self, ContextChange, ContextSize, Message},
-    tools::{self, Tools, Toolset},
+    tools::{self, Kit, Tools, Toolset},
     uis, user,
 };
 
@@ -236,6 +238,8 @@ pub struct Setup {
     pub model: String,
     pub system: String,
     pub toolset: Toolset,
+    /// Whether the session works in branches: its tools can start side jobs.
+    pub branches: bool,
     /// Of the model, as its provider says it is: how many tokens its context holds, whether it sees
     /// images, and the efforts it takes (`None` when the provider didn't answer).
     window: Option<u64>,
@@ -244,19 +248,21 @@ pub struct Setup {
 }
 
 impl Setup {
-    /// Looks up what a run of the session has now. A subagent (with a `parent`) can't start
-    /// subagents of its own, nor show UIs.
+    /// Looks up what a run that asks as `who` has now.
     async fn new(
         context: &Context,
-        session: i64,
-        parent: Option<i64>,
+        who: Who,
         user: i64,
         provider: &str,
         model: &str,
-        approvals: Approvals,
     ) -> Self {
+        let Who { session, parent, branches, approvals } = who;
+        let kit = match parent {
+            Some(_) => Kit::Subagent,
+            None => Kit::Session { branches },
+        };
         let (toolset, answers) = tokio::join!(
-            context.tools.discover(parent.is_some()),
+            context.tools.discover(kit),
             context.providers.model(provider, model),
         );
         let skills = context
@@ -276,6 +282,7 @@ impl Setup {
             model: model.to_owned(),
             system: approvals.system_prompt(&skills, parent, session, username.as_deref()),
             toolset,
+            branches,
             window: answers.as_ref().and_then(|model| model.context_window),
             vision: answers.as_ref().is_some_and(|model| model.vision),
             efforts: answers.map(|model| model.efforts),
@@ -291,6 +298,8 @@ struct Run {
     setup: OnceLock<Arc<Setup>>,
     /// The session that started this one, for a subagent.
     parent: Option<i64>,
+    /// It's a side job: the tools that subagents don't have are refused.
+    side_job: bool,
     /// Where the parent's run is found.
     runs: Weak<Runs>,
     /// Where the run is, for a page that attaches mid-run. Events are sent while it's locked, so a
@@ -422,15 +431,19 @@ impl RunEvent {
 /// What a run answers.
 pub struct Request {
     pub session: i64,
-    /// The session that started this one, for a subagent: it gets its own system prompt, and no
-    /// tools to start subagents.
+    /// The session that started this one, for a subagent.
     pub parent: Option<i64>,
+    /// It's a subagent that knows its parent's conversation (see `side_job.rs`).
+    pub side_job: bool,
+    /// As whom it asks its model.
+    pub who: Who,
+    /// What it asks its model with, when that's known already: a new side job's is its parent's.
+    pub setup: Option<Arc<Setup>>,
     /// Whose session it is; tools get it.
     pub user: i64,
     pub provider: String,
     pub model: String,
     pub effort: Option<Effort>,
-    pub approvals: Approvals,
     /// The conversation: for a reply, ending with the user's new message.
     pub messages: Vec<Message>,
     pub kind: Kind,
@@ -532,6 +545,7 @@ impl Runs {
             number: self.started.fetch_add(1, Ordering::Relaxed),
             setup: OnceLock::new(),
             parent: request.parent,
+            side_job: request.side_job,
             runs: Arc::downgrade(self),
             // Known from the start, so a page attaching at once sees it.
             progress: Mutex::new(Progress {
@@ -867,18 +881,13 @@ impl Run {
 
     async fn answer_rounds(&self, context: &Context, request: Request) -> Outcome {
         let session = request.session;
-        let setup = Arc::new(
-            Setup::new(
-                context,
-                session,
-                request.parent,
-                request.user,
-                &request.provider,
-                &request.model,
-                request.approvals,
-            )
-            .await,
-        );
+        let setup = match &request.setup {
+            Some(setup) => Arc::clone(setup),
+            None => {
+                let (provider, model) = (&request.provider, &request.model);
+                Arc::new(Setup::new(context, request.who, request.user, provider, model).await)
+            }
+        };
         let _ = self.setup.set(Arc::clone(&setup));
         // The window of the model that answers, for its replies' context size.
         let window = setup.window;
@@ -905,8 +914,14 @@ impl Run {
             &request.model,
             session,
             request.parent,
+            request.side_job,
         )
         .await;
+        // A side job goes on from its parent's conversation, until its model has answered in it.
+        let mut branch_of = request
+            .parent
+            .filter(|_| side_job::is_new_branch(&request.messages))
+            .map(conversation_name);
 
         for round in 0.. {
             if round == limit {
@@ -925,6 +940,7 @@ impl Run {
                             }
                         };
                         used = None;
+                        branch_of = None;
                     }
                     AutoCompaction::NotDone => {}
                     AutoCompaction::Failed => failures += 1,
@@ -939,7 +955,7 @@ impl Run {
                 tools: toolset.definitions(),
                 // Lets the provider continue its own session for this one.
                 session: Some(conversation_name(session)),
-                branch_of: None,
+                branch_of: branch_of.clone(),
             };
             let tier = match &routing {
                 Some(routing) => Some(routing.tier(&context.db, round == 0).await),
@@ -971,6 +987,7 @@ impl Run {
             if let Err(err) = stored {
                 return Outcome::Error(err);
             }
+            branch_of = None;
             let calls: Vec<_> = reply
                 .tool_uses()
                 .map(|(id, name, input)| (id.to_owned(), name.to_owned(), input.clone()))
@@ -1065,7 +1082,11 @@ impl Run {
         percent: u64,
         window: Option<u64>,
     ) -> AutoCompaction {
-        let messages = match sessions::load_messages(&context.db, request.session).await {
+        let load = || async {
+            let mut conn = context.db.acquire().await?;
+            sessions::load_conversation(&mut conn, request.session).await
+        };
+        let messages = match load().await {
             Ok(messages) => messages,
             Err(err) => {
                 tracing::error!(?err, "couldn't read the messages to compact");
@@ -1074,8 +1095,10 @@ impl Run {
         };
         // Some messages are kept word for word after the summary; those the run answers aren't
         // summarised.
-        let (summarised, kept) = compact::keep(&messages, window);
-        let summarised = &messages[..summarised];
+        // From a side job's parent nothing is kept: its last request isn't what this run works on.
+        let own = side_job::own_start(&messages);
+        let (summarised, kept) = compact::keep(&messages[own..], window);
+        let summarised = &messages[..own + summarised];
         // Nothing said since the last summary: another one wouldn't make it smaller.
         if !has_news(summarised) {
             return AutoCompaction::NotDone;
@@ -1091,7 +1114,7 @@ impl Run {
             self.send(RunEvent::Compacted { error: Some(error) });
             return AutoCompaction::Failed;
         }
-        let messages = match sessions::load_messages(&context.db, request.session).await {
+        let messages = match load().await {
             Ok(messages) => messages,
             Err(err) => {
                 tracing::error!(?err, "couldn't read the messages after compacting");
@@ -1123,6 +1146,10 @@ impl Run {
         for (id, name, input) in calls {
             if declined {
                 self.finish(&mut results, id, error(SKIPPED));
+                continue;
+            }
+            if self.side_job && toolset.only_for_sessions(name) {
+                self.finish(&mut results, id, error(side_job::REFUSED));
                 continue;
             }
             if let Some(reason) = toolset.approval(name, input) {

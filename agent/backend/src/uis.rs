@@ -494,7 +494,7 @@ mod tests {
     use axum::http::StatusCode;
 
     use super::*;
-    use crate::automations::tests::Agent;
+    use crate::{automations::tests::Agent, tools::Kit};
 
     /// A session of user 1's whose first message is `text`, once its run is over.
     async fn session(agent: &Agent, text: &str) -> i64 {
@@ -598,8 +598,8 @@ mod tests {
         let has = |toolset: crate::tools::Toolset| {
             toolset.definitions().iter().any(|tool| tool.name == "ui_create")
         };
-        assert!(has(tools.discover(false).await));
-        assert!(!has(tools.discover(true).await));
+        assert!(has(tools.discover(Kit::Session { branches: false }).await));
+        assert!(!has(tools.discover(Kit::Subagent).await));
     }
 
     /// The session waits until the user answers, once; the answer is their message, which the model
