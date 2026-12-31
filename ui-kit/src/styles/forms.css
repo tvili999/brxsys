@@ -178,7 +178,7 @@ textarea.bx-textarea:focus {
   border-color: var(--bx-accent);
 }
 
-/* Toggle and checkbox share the "control + title + description" row layout. */
+/* Toggle, checkbox and radio button share the "control + title + description" row layout. */
 .bx-check-row {
   display: flex;
   align-items: flex-start;
@@ -280,8 +280,190 @@ textarea.bx-textarea:focus {
   transform: rotate(-45deg) scale(1);
 }
 
-.bx-check-row .bx-checkbox {
+/* Radio button: the checkbox's box, round and with a dot. Those with the same name are one choice. */
+.bx-radio {
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.5px solid var(--bx-surface-3);
+  border-radius: 50%;
+  background: var(--bx-surface);
+  appearance: none;
+  cursor: inherit;
+  transition:
+    background-color var(--bx-transition),
+    border-color var(--bx-transition);
+}
+
+.bx-radio::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bx-on-color);
+  transform: scale(0);
+  transition: transform var(--bx-transition);
+}
+
+.bx-radio:checked {
+  border-color: var(--bx-accent);
+  background: var(--bx-accent);
+}
+
+.bx-radio:checked::after {
+  transform: scale(1);
+}
+
+.bx-radio:disabled {
+  opacity: 0.55;
+}
+
+/* The row is dimmed already. */
+.bx-check-row--disabled .bx-radio {
+  opacity: 1;
+}
+
+.bx-check-row :is(.bx-checkbox, .bx-radio) {
   margin-top: 1px;
+}
+
+/* Slider with a label, its value and a description above it. */
+.bx-slider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bx-slider-field--disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.bx-slider-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--bx-space-3);
+}
+
+.bx-slider-value {
+  margin-left: auto;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bx-slider-field .bx-slider {
+  margin-top: 6px;
+}
+
+/*
+ * The side of the slider's thumb that is filled: the one with the smallest value. Inherited from the
+ * nearest dir attribute, because builds for older browsers turn :dir() into a list of languages.
+ */
+:root,
+[dir='ltr'] {
+  --bx-slider-fill-to: left;
+  --bx-slider-fill-reach: 0 0 0 4000px;
+  --bx-slider-fill-side: 0%;
+}
+
+[dir='rtl'] {
+  --bx-slider-fill-to: right;
+  --bx-slider-fill-reach: 0 4000px 0 0;
+  --bx-slider-fill-side: 100%;
+}
+
+/*
+ * Slider: an <input type="range"> drawn like the toggle. It fills up to the thumb without a script:
+ * in Chromium and WebKit the thumb paints the fill beside itself, and the track's mask cuts it to a pill.
+ * The mask leaves the hit area alone, so on touch screens the input and the thumb grow around what's
+ * drawn. --bx-slider-overhang is how far the thumb's box then reaches past the drawn track's ends.
+ */
+.bx-slider {
+  --bx-slider-size: 20px;
+  --bx-slider-hit: var(--bx-slider-size);
+  --bx-slider-overhang: calc((var(--bx-slider-hit) - var(--bx-slider-size)) / 2);
+  --bx-slider-thumb:
+    radial-gradient(circle, #ffffff 6.5px, var(--bx-accent) 7px 9.5px, transparent 10px),
+    linear-gradient(var(--bx-accent) 0 0) var(--bx-slider-fill-side) 0 / 50% 100% no-repeat;
+
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: var(--bx-slider-hit);
+  margin: 0;
+  overflow: clip;
+  /* Not the pill radius: the corners it cuts off would be lost from the hit area on touch screens. */
+  border-radius: calc(var(--bx-slider-size) / 2);
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.bx-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* The field is dimmed already. */
+.bx-slider-field--disabled .bx-slider {
+  opacity: 1;
+}
+
+.bx-slider::-webkit-slider-runnable-track {
+  height: var(--bx-slider-hit);
+  margin: 0 calc(-1 * var(--bx-slider-overhang));
+  background: var(--bx-surface-3);
+  mask:
+    radial-gradient(closest-side, #000 calc(100% - 0.5px), transparent) var(--bx-slider-overhang) 50% /
+      var(--bx-slider-size) var(--bx-slider-size) no-repeat,
+    radial-gradient(closest-side, #000 calc(100% - 0.5px), transparent)
+      calc(100% - var(--bx-slider-overhang)) 50% / var(--bx-slider-size) var(--bx-slider-size) no-repeat,
+    linear-gradient(#000 0 0) 50% 50% / calc(100% - var(--bx-slider-hit)) var(--bx-slider-size) no-repeat;
+}
+
+.bx-slider::-webkit-slider-thumb {
+  width: var(--bx-slider-hit);
+  height: var(--bx-slider-hit);
+  border: 0;
+  border-image: linear-gradient(to var(--bx-slider-fill-to), transparent calc(var(--bx-slider-hit) / 2 + 8px), var(--bx-accent) 0)
+    fill 0 / 0 / var(--bx-slider-fill-reach);
+  background: var(--bx-slider-thumb);
+  appearance: none;
+}
+
+/*
+ * Firefox's track doesn't contain the thumb, so there the input itself cuts the fill to a pill: its
+ * overflow is clipped inside the border, which is the part of the hit area above and below the track.
+ */
+@supports selector(::-moz-range-thumb) {
+  .bx-slider {
+    border: 0 solid transparent;
+    border-width: var(--bx-slider-overhang) 0;
+    border-radius: calc(var(--bx-slider-size) / 2) / calc(var(--bx-slider-hit) / 2);
+  }
+}
+
+.bx-slider::-moz-range-track {
+  height: var(--bx-slider-size);
+  background: var(--bx-surface-3);
+}
+
+.bx-slider::-moz-range-thumb {
+  width: var(--bx-slider-size);
+  height: var(--bx-slider-size);
+  border: 0;
+  border-image: linear-gradient(to var(--bx-slider-fill-to), transparent calc(var(--bx-slider-size) / 2 + 8px), var(--bx-accent) 0)
+    fill 0 / 0 / var(--bx-slider-fill-reach);
+  border-radius: 0;
+  background: var(--bx-slider-thumb);
 }
 
 /* File drop: a dashed zone while empty, a filled box once a file is chosen. */
@@ -373,13 +555,24 @@ textarea.bx-textarea:focus {
   }
 }
 
-/* Bare checkboxes and toggles get a 40px hit area on touch screens; the drawn box stays the same. */
+/* Checkboxes, radio buttons, toggles and sliders get a 40px hit area on touch screens; what is drawn stays the same. */
 @media (pointer: coarse) {
-  .bx-checkbox {
+  .bx-slider {
+    --bx-slider-hit: 40px;
+  }
+
+  /* The space above the drawn track is part of the hit area already. */
+  .bx-slider-field .bx-slider {
+    margin-top: 0;
+  }
+
+  .bx-checkbox,
+  .bx-radio {
     position: relative;
   }
 
   .bx-checkbox::before,
+  .bx-radio::before,
   .bx-toggle::before {
     content: '';
     position: absolute;

@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Copy } from 'lucide-react'
-import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { copyText } from '../clipboard'
 import { cx } from '../cx'
 
@@ -153,10 +153,10 @@ function CheckRow({
   className,
   disabled,
   ...props
-}: CheckRowProps & { control: 'toggle' | 'checkbox' }) {
+}: CheckRowProps & { control: 'toggle' | 'checkbox' | 'radio' }) {
   const input = (
     <input
-      type="checkbox"
+      type={control === 'radio' ? 'radio' : 'checkbox'}
       role={control === 'toggle' ? 'switch' : undefined}
       className={cx(`bx-${control}`, !label && !description && className)}
       disabled={disabled}
@@ -187,4 +187,85 @@ export type CheckboxProps = CheckRowProps
 
 export function Checkbox(props: CheckboxProps) {
   return <CheckRow control="checkbox" {...props} />
+}
+
+export type RadioProps = CheckRowProps
+
+/** One option of a choice. Those with the same `name` belong together, also for the arrow keys. */
+export function Radio(props: RadioProps) {
+  return <CheckRow control="radio" {...props} />
+}
+
+export type SliderProps = Omit<ComponentProps<'input'>, 'type' | 'children'> & {
+  /** Bold text above the slider. */
+  label?: ReactNode
+  /** Secondary line under the label. */
+  description?: ReactNode
+  /** Show the value above the slider's right end. */
+  showValue?: boolean
+  /** How the value is shown and read out, e.g. `(value) => `${value} GB``. */
+  formatValue?: (value: number) => string
+}
+
+/** A number picked by dragging; a native range input underneath, so `value`, `min`, `step` etc. work as usual. */
+export function Slider({
+  label,
+  description,
+  showValue = false,
+  formatValue = String,
+  className,
+  disabled,
+  onChange,
+  ref,
+  ...props
+}: SliderProps) {
+  const input = useRef<HTMLInputElement>(null)
+  useImperativeHandle(ref, () => input.current!)
+  const [current, setCurrent] = useState(Number(props.value ?? props.defaultValue ?? 0))
+  // The browser clamps the value, rounds it to a step and has its own default, so ask it.
+  useLayoutEffect(() => setCurrent(input.current!.valueAsNumber))
+  // Resetting the form changes the value without a change event, and only after the reset event.
+  useEffect(() => {
+    const form = input.current!.form
+    const onReset = () => setTimeout(() => input.current && setCurrent(input.current.valueAsNumber))
+    form?.addEventListener('reset', onReset)
+    return () => form?.removeEventListener('reset', onReset)
+  }, [props.form])
+
+  const wrapped = Boolean(label || description || showValue)
+  const text = formatValue(current)
+  const control = (
+    <input
+      ref={input}
+      type="range"
+      className={cx('bx-slider', !wrapped && className)}
+      disabled={disabled}
+      aria-valuetext={text === String(current) ? undefined : text}
+      onChange={(event) => {
+        setCurrent(event.currentTarget.valueAsNumber)
+        onChange?.(event)
+      }}
+      {...props}
+    />
+  )
+  if (!wrapped) return control
+
+  // Without a text of its own it isn't a label, so it can go into a Field, which is one.
+  const Wrapper = label || description ? 'label' : 'span'
+  return (
+    <Wrapper className={cx('bx-slider-field', disabled && 'bx-slider-field--disabled', className)}>
+      {(label || showValue) && (
+        <span className="bx-slider-head">
+          {label && <span className="bx-check-row-title">{label}</span>}
+          {showValue && (
+            <span className="bx-slider-value" aria-hidden>
+              {text}
+            </span>
+          )}
+        </span>
+      )}
+      {description && <span className="bx-check-row-description">{description}</span>}
+      {control}
+    </Wrapper>
+  )
 }

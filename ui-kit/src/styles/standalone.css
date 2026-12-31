@@ -1,0 +1,15 @@
+/*
+ * What a page without the React components can use. `pnpm build` makes it one file with the fonts in
+ * it, dist/standalone.css. Styles that need a component's script go into index.css instead.
+ */
+@import '@fontsource-variable/dm-sans';
+@import '@fontsource-variable/jetbrains-mono';
+
+@import './tokens.css';
+@import './base.css';
+@import './layout.css';
+@import './buttons.css';
+@import './badges.css';
+@import './forms.css';
+@import './lists.css';
+@import './feedback.css';

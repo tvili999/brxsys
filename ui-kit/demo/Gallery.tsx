@@ -31,8 +31,10 @@ import {
   NavItem,
   PageHeader,
   Pill,
+  Radio,
   Row,
   Select,
+  Slider,
   Stack,
   Stat,
   Steps,
@@ -100,6 +102,8 @@ export function Gallery() {
   const [view, setView] = useState('chat')
   const [toggles, setToggles] = useState({ a: true, b: false })
   const [checks, setChecks] = useState({ a: true, b: false })
+  const [keep, setKeep] = useState('week')
+  const [memory, setMemory] = useState(4)
   const [file, setFile] = useState<File | null>(null)
 
   return (
@@ -335,6 +339,48 @@ export function Gallery() {
             <Toggle aria-label="Bare toggle" defaultChecked />
             <Checkbox aria-label="Bare checkbox" checked={checks.b} onChange={(e) => setChecks({ ...checks, b: e.target.checked })} />
           </Row>
+        </div>
+        <div className="demo-grid">
+          <Stack role="radiogroup" aria-label="Keep snapshots for">
+            <Radio
+              name="keep"
+              label="A week"
+              description="Enough to undo a bad update."
+              checked={keep === 'week'}
+              onChange={() => setKeep('week')}
+            />
+            <Radio
+              name="keep"
+              label="A month"
+              description="Takes about four times the space."
+              checked={keep === 'month'}
+              onChange={() => setKeep('month')}
+            />
+            <Radio name="keep" label="Forever" description="There isn't enough space." disabled />
+          </Stack>
+          <Stack>
+            <Slider
+              label="Memory"
+              description="The package restarts when it needs more."
+              showValue
+              formatValue={(value) => `${value} GB`}
+              min={1}
+              max={16}
+              value={memory}
+              onChange={(event) => setMemory(event.target.valueAsNumber)}
+            />
+            <Slider label="Processor" description="The host has only one." showValue min={1} max={4} defaultValue={2} disabled />
+          </Stack>
+          <Stack>
+            <Row gap={3} role="radiogroup" aria-label="Bare radio buttons">
+              <Radio name="bare" aria-label="First" defaultChecked />
+              <Radio name="bare" aria-label="Second" />
+            </Row>
+            <Slider aria-label="Bare slider" />
+            <Field label="In a field">
+              <Slider showValue min={0} max={1} step={0.05} defaultValue={0.25} />
+            </Field>
+          </Stack>
         </div>
       </Section>
 
