@@ -9,8 +9,8 @@
 //! - `turn_ended`: the user stopped speaking, and calls start;
 //! - `call_started`: a call of the model, for its `purpose` (see [`Purpose`]), which reads the
 //!   phrases up to the event `through`. What it was sent is kept beside it;
-//! - `first_text`, then `call_finished` (with the whole `text`, and the `tool` it called),
-//!   `call_cancelled` or `call_failed` (with the `text` so far, and the `error`): how the call `call`
+//! - `first_text`, then `call_finished` (with the whole `text`, the `tool` it called, and the
+//!   `agenda` it wrote after its answer, see [`Topic`]), `call_cancelled` or `call_failed` (with the `text` so far, and the `error`): how the call `call`
 //!   went;
 //! - `action_started`: the call `call` asked for the action `name` (only `send_draft`), after the
 //!   phrases up to `through`. Then, each with the `action`'s own event: `action_counting`, once the
@@ -18,7 +18,8 @@
 //!   [`By`]), `action_failed` (with the `error`) or `sent`;
 //! - `edited`: the user changed the draft by hand to `text`, which has the phrases up to `through`;
 //! - `sent`: the draft `text` was sent to the session, with the phrases up to `through` in it, by the
-//!   user or by the `action`. What was said after those belongs to the next draft;
+//!   user or by the `action`. What was said after those belongs to the next draft, and the `agenda`
+//!   goes on with the topics that were still open;
 //! - `speaking_started`: a page began to read the answer of the call `call` aloud, in `language`, with
 //!   the `voice` (null for the browser's). Then `speaking_ended`, with that event as `speaking`: the
 //!   `text` that was read, and what cut it off (`by`, see [`Cut`]), if anything did.
@@ -31,9 +32,11 @@
 //!
 //! After a turn two calls start together, one to answer and one to rewrite the draft. Whatever the
 //! user says next cancels those still running; as each reads the whole conversation since the last
-//! draft was sent, the next turn's include what they'd have read.
+//! draft was sent, the next turn's include what they'd have read. The one that answers also gets what
+//! was said before that, and the agenda: the topics it goes through with the user, one at a time.
 
 use std::{
+    cmp::Ordering,
     collections::HashMap,
     convert::Infallible,
     sync::{Arc, Mutex},
@@ -76,6 +79,20 @@ const NEW_TITLE: &str = "Voice session";
 const MAX_TITLE_CHARS: usize = 60;
 /// The languages the panel offers.
 const LANGUAGES: [(&str, &str); 2] = [("hu", "Hungarian"), ("en", "English")];
+/// Common words of each that aren't words of the other, nor of a language like German.
+const COMMON_WORDS: [(&str, &str); 2] = [
+    (
+        "hu",
+        "az és hogy nem egy ez ezt azt ha van vannak vagy csak kell mit milyen melyik legyen minden \
+         itt ott akkor még már rendben kész igen ki hol mikor hány lesz volt majd most jó oké köszi \
+         küldd",
+    ),
+    (
+        "en",
+        "the and of to it you that for what which with are this does not your ready send only if when \
+         how would can could from there they we have has yes please thanks",
+    ),
+];
 const MAX_KEY_LEN: usize = 100;
 /// How many interim texts are kept of a phrase.
 const MAX_INTERIMS: usize = 200;
@@ -90,9 +107,10 @@ const SEND_DRAFT: &str = "send_draft";
 /// How long the user has to stop the draft from being sent, once it's ready.
 const COUNTDOWN: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 3_000 });
 
-/// What the voice model gets of the session, in characters: the summary, the messages together and
-/// each, and the reply on its way.
+/// What the voice model gets of the session, in characters: the summary, the session's last message,
+/// those before it together and each, and the reply on its way.
 const MAX_SUMMARY: usize = 6_000;
+const MAX_LAST_MESSAGE: usize = 14_000;
 const MAX_RECENT: usize = 14_000;
 const MAX_RECENT_MESSAGE: usize = 2_000;
 const MAX_REPLY: usize = 1_500;
@@ -101,33 +119,67 @@ const RECENT_MESSAGES: i64 = 60;
 /// How much of the voice conversation a call gets, in characters: its end. The draft, which it gets
 /// too then, has the rest.
 const MAX_CONVERSATION: usize = 40_000;
+/// How many events from before the last draft was sent are looked at for it.
+const EARLIER_EVENTS: i64 = 1_000;
 
-const REPLY_PROMPT: &str = "You help a user, who speaks, work out what to ask of their agent \
-session. You answer in text, on the screen, beside the session's chat. Another process writes the \
-draft of what to ask from this conversation, so don't write it out. Only the session does the work, \
-once it's sent the draft: never claim or offer to do any of it yourself, and speak of it not in the \
-first person, but as what the session is to do.
+const REPLY_PROMPT: &str = "You're in a meeting with a user about their agent session, by voice: \
+they speak, and hear or read what you say. You help them go through what's to be decided, and \
+work out what to ask of the session. Another process writes that down as a draft, from this \
+conversation, so don't write it out. Only the session does the work, once it's sent the draft: \
+never claim or offer to do any of it, or to ask or tell the session something, yourself. What's \
+for the session to find out goes into the draft.
+
+One thing at a time. This is the most important rule:
+- Each time you speak, deal with one topic, and end with at most one question, about that topic. \
+Never list points or questions, and never announce several.
+- The user may bring up several things in one breath, and the session's last message may have \
+many open points. Remember them all, and go through them one after the other, in the order that \
+makes sense. Start with a question the user asked, if there is one, and go on to the first topic \
+in the same breath when the answer needs nothing from them.
+- Stay on a topic until it's settled. Then say in a few words what you took from it, and go on to \
+the next by yourself, so that the user never has to say which topic they mean.
+- For a decision, say what it's about, as they may not remember, and propose one answer with its \
+reason. The user can then just agree. When they said they have something to say about it, ask for \
+that instead.
+- When they jump to something else, go with them, and come back afterwards to what was left.
+- Only when they ask what's left, name the topics that are, in one short sentence, and go on with \
+the first.
+- When nothing is left, say so, and that the draft can be sent. Before that, check the session's \
+last message for open points that the user didn't settle.
+
+Answer their questions properly, from what you know of the session and in general. When you don't \
+know, say so, and that the session can find it out. An answer may take a few sentences where it \
+needs them; otherwise be brief. Talk like a colleague, not formally: plain spoken sentences, no \
+Markdown, no lists, no headings, no symbols that can't be read aloud.
 
 Your only action is the tool send_draft: it sends the draft to the session. Call it only when the \
-user's last words clearly tell you to send the draft now. Not when they talk about sending something \
-else, or say to send it later or on a condition, ask whether it's ready, or just say they're done. \
-If unsure, ask. What they say in the same breath still gets into the draft before it's sent, so \
-call it then too, also when open questions are left. You can't send it later by yourself: when \
-they want that, ask them to say so when it's time. When you call it, write no other text. Never \
-say that the draft is or will be sent without calling it.
+user's last words clearly tell you to send the draft now. Not when they talk about sending \
+something else, or say to send it later or on a condition, ask whether it's ready, or just say \
+they're done. If unsure, ask. What they say in the same breath still gets into the draft before \
+it's sent, so call it then too, also when open questions are left. You can't send it later by \
+yourself: when they want that, ask them to say so when it's time. When you call it, write nothing \
+else, also no agenda. Never say that the draft is or will be sent without calling it.
 
-The user's words come from speech recognition. Names and technical words may be misheard: read \
-them as what the session is about. Answer in the language the user speaks.
+The user's words come from speech recognition, which writes down what it thinks it heard. Names \
+and technical words suffer most: they come out as other words that sound alike, often split in \
+two, or spelled as in the user's language. When something reads oddly, say it aloud in your mind, \
+as a whole, and look for the name in the session's text that sounds most like it (\"cooper \
+netties\" would be Kubernetes, not a person). It has to fit all of what you heard, not a part of \
+it. Use the right word in your answer, so that they see how you understood it. When it still \
+makes no sense, or it could mean two things that lead to different work, say what you think you \
+heard and ask, rather than guess. Don't mention mishearing otherwise.
 
-Start with a sentence, two at most: what you understood, or the answer when they asked something \
-that you know from the session below. Say back only what they said: no purpose, reason or detail \
-of your own, however likely, as they'd have to correct it. If they're only thinking aloud, a \
-few words are enough. \
-Then list the open questions, each on a line of its own that starts with `- `. Ask only what \
-would change the work, and what neither the text below nor the session itself could find out. \
-Ask several at once if needed. Repeat the questions of your earlier replies that are still open, \
-and leave out those the user answered or doesn't care about. When nothing important is open, \
-list none, and say that it's ready to send. No other Markdown, no headings.";
+When you were cut off, you're told where. They may have read the rest. Drop what you were saying: \
+don't repeat or finish it unless it's still needed for something open.
+
+You keep an agenda, so that nothing is forgotten. After what you say, always write a line with \
+only ===, then the agenda, which the user doesn't hear: one topic per line, in the order you'll \
+take them, as `now: `, `next: ` or `done: ` and the topic in two to five words, for a done one \
+also what was decided. From your first answer on it has every topic the user brought up, and \
+every open point of the session's last message that they didn't settle. At most one is `now`: the \
+one that you just spoke of. Mark one done only when the user decided it or doesn't care: that you \
+proposed something isn't deciding it. You get the agenda back next time: take over all its lines, \
+also the done ones, changed as needed.";
 
 const DRAFT_PROMPT: &str = "You write the prompt a user will send to their agent session, from \
 their spoken conversation with an assistant. Write it in the user's voice, addressed to the \
@@ -165,17 +217,92 @@ const NO_DRAFT: &str = "(none)";
 /// Ends what the call that writes the draft gets.
 const DRAFT_TASK: &str = "Write the prompt now, from everything the user said above, in their \
 language. The session gets your whole answer as it is, as the user's own message: write nothing \
-about yourself, this task or your surroundings. If they said nothing that's for the session, such \
-as only to send it, your whole answer is (none), in any language.";
+about yourself, this task or your surroundings.";
+
+/// Goes on from [`DRAFT_TASK`] while there's no draft. Without it, a question right after a sending
+/// had the sent prompt written again, from the session's messages.
+const NOTHING_YET: &str = "There's no prompt yet, and what was sent to the session before isn't \
+repeated. If the user said nothing that's for the session, such as only to send it, or asked the \
+assistant what was decided or what's left, your whole answer is (none), in any language.";
+
+/// The same once there's a draft, which mustn't get lost when the user only says thanks.
+const NOTHING_NEW: &str = "Their last words may add nothing, such as thanks, or that it can be \
+sent: the prompt then stays what the rest of the conversation makes it. Only if nothing in the \
+whole conversation is for the session, your whole answer is (none), in any language.";
+
+/// The line after which the call that answers writes its agenda. A longer one underlines a heading.
+const AGENDA_MARK: &str = "===";
+/// Stands in the conversation where a draft was sent.
+const SENT_MARK: &str = "[The draft was sent to the session here. What comes after this is for the next one.]";
+/// How many of the words that were read last the model is told when it was cut off.
+const CUT_WORDS: usize = 6;
 
 /// What a call is for.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Purpose {
-    /// Answers the user, with the questions that are open.
+    /// Answers the user, and keeps the agenda.
     Reply,
     /// Rewrites the draft.
     Draft,
+}
+
+/// Something to talk about with the user, as the model keeps it on its agenda.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+struct Topic {
+    state: TopicState,
+    /// What it is, and for a done one what was decided.
+    text: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum TopicState {
+    Now,
+    Next,
+    Done,
+}
+
+impl Topic {
+    /// A line of the agenda; `None` when it isn't one.
+    fn parse(line: &str) -> Option<Self> {
+        let (state, text) = line.trim_start_matches(['-', '*', '•', ' ', '\t']).split_once(':')?;
+        let state = match state.trim().to_lowercase().as_str() {
+            "now" => TopicState::Now,
+            "next" => TopicState::Next,
+            "done" => TopicState::Done,
+            _ => return None,
+        };
+        let text = text.trim();
+        (!text.is_empty()).then(|| Self { state, text: text.to_owned() })
+    }
+
+    fn line(&self) -> String {
+        let state = match self.state {
+            TopicState::Now => "now",
+            TopicState::Next => "next",
+            TopicState::Done => "done",
+        };
+        format!("{state}: {}", self.text)
+    }
+}
+
+/// An answer's text as the user gets it, and the agenda after it, once that began. While the answer
+/// is written, a last line that may still become [`AGENDA_MARK`] is in neither.
+fn split_agenda(answer: &str) -> (&str, Option<&str>) {
+    let mut start = 0;
+    for line in answer.split_inclusive('\n') {
+        let end = start + line.len();
+        let line = line.trim();
+        if line == AGENDA_MARK {
+            return (&answer[..start], Some(&answer[end..]));
+        }
+        if end == answer.len() && !answer.ends_with('\n') && AGENDA_MARK.starts_with(line) {
+            return (&answer[..start], None);
+        }
+        start = end;
+    }
+    (answer, None)
 }
 
 /// What stopped an action.
@@ -284,6 +411,18 @@ struct Call {
     task: AbortHandle,
 }
 
+impl Call {
+    /// Its text so far as the pages get it: without the agenda, and without what may still become
+    /// the word for no draft. More text only ever adds to it.
+    fn shown(&self) -> &str {
+        match self.purpose {
+            Purpose::Reply => split_agenda(&self.text).0,
+            Purpose::Draft if NO_DRAFT.starts_with(self.text.trim()) => "",
+            Purpose::Draft => &self.text,
+        }
+    }
+}
+
 /// What the pages get as it happens.
 #[derive(Clone, Debug)]
 enum Live {
@@ -347,17 +486,27 @@ impl Event {
         self.data.0["text"].as_str().unwrap_or_default()
     }
 
+    /// The language a phrase was recognized in, if that's known.
+    fn language(&self) -> Option<&str> {
+        self.data.0["language"].as_str()
+    }
+
     fn through(&self) -> i64 {
         self.data.0["through"].as_i64().unwrap_or_default()
+    }
+
+    /// The agenda it has, if any.
+    fn agenda(&self) -> Option<Vec<Topic>> {
+        Vec::deserialize(&self.data.0["agenda"]).ok()
     }
 
     fn is_for(&self, purpose: Purpose) -> bool {
         self.data.0["purpose"] == json!(purpose)
     }
 
-    /// Whether it's how an action ended without sending.
-    fn is_unsent(&self) -> bool {
-        matches!(self.kind.as_str(), "action_cancelled" | "action_failed")
+    /// Whether it's how an action ended.
+    fn ends_action(&self) -> bool {
+        matches!(self.kind.as_str(), "action_cancelled" | "action_failed" | "sent")
     }
 }
 
@@ -467,7 +616,7 @@ impl Voice {
             call.task.abort();
         }
         for call in cancelled {
-            let data = json!({ "purpose": call.purpose, "text": call.text });
+            let data = json!({ "purpose": call.purpose, "text": call.shown().trim_end() });
             self.record(db, running, Entry::of_call("call_cancelled", call.id, data))
                 .await?;
         }
@@ -606,6 +755,11 @@ impl Voice {
         if let Some(action) = action {
             data["action"] = json!(action.id);
         }
+        let mut agenda = conversation.agenda;
+        agenda.retain(|topic| topic.state != TopicState::Done);
+        if !agenda.is_empty() {
+            data["agenda"] = json!(agenda);
+        }
         self.record(&state.db, running, Entry::new("sent", data)).await?;
         Ok(added)
     }
@@ -719,23 +873,17 @@ impl Voice {
             return Ok(());
         };
         let purpose = call.purpose;
-        // What may become the word for no draft isn't shown as one.
-        let held = |text: &str| purpose == Purpose::Draft && NO_DRAFT.starts_with(text.trim());
         let first = call.text.is_empty() && !text.is_empty();
-        let was_held = held(&call.text);
+        let before = call.shown().len();
         call.text.push_str(&text);
-        let shown = match (was_held, held(&call.text)) {
-            (_, true) => None,
-            (true, false) => Some((call.text.clone(), true)),
-            (false, false) => Some((text, false)),
-        };
+        let more = call.shown()[before..].to_owned();
         if first {
             let data = json!({ "purpose": purpose });
             self.record(db, &mut running, Entry::of_call("first_text", id, data))
                 .await?;
         }
-        if let Some((text, whole)) = shown {
-            let _ = self.live.send(Live::Text { call: id, text, whole });
+        if !more.is_empty() {
+            let _ = self.live.send(Live::Text { call: id, text: more, whole: false });
         }
         Ok(())
     }
@@ -753,7 +901,12 @@ impl Voice {
             return Ok(());
         };
         let Call { purpose, through, text, .. } = running.calls.remove(at);
+        let (text, agenda) = match purpose {
+            Purpose::Reply => split_agenda(&text),
+            Purpose::Draft => (text.as_str(), None),
+        };
         let text = text.trim();
+        let agenda: Vec<_> = agenda.into_iter().flat_map(str::lines).filter_map(Topic::parse).collect();
         let none = purpose == Purpose::Draft && text == NO_DRAFT;
         let mut sends = false;
         let new = match end {
@@ -767,6 +920,9 @@ impl Voice {
                 if answered.sends {
                     sends = true;
                     data["tool"] = json!(SEND_DRAFT);
+                }
+                if !agenda.is_empty() {
+                    data["agenda"] = json!(agenda);
                 }
                 Entry::of_call("call_finished", id, data)
             }
@@ -843,6 +999,8 @@ struct Conversation {
     events: Vec<Event>,
     /// The draft now; empty when there's none.
     draft: String,
+    /// The topics, as the model left them last.
+    agenda: Vec<Topic>,
     /// The last phrase the draft has (by its event), and the last one that was answered.
     drafted: i64,
     answered: i64,
@@ -852,18 +1010,22 @@ struct Conversation {
     drafted_at: HashMap<i64, i64>,
     /// Where it starts: the last phrase the sent draft had.
     start: i64,
+    /// The event of that sending; 0 before the first.
+    sent: i64,
 }
 
 impl Conversation {
     async fn load(db: &SqlitePool, session: i64) -> Result<Self, ApiError> {
         let sent = last_sent(db, session).await?;
-        let (sent_at, start) = sent.map_or((0, 0), |sent| (sent.id, sent.through()));
-        let mut events = load_after(db, session, start).await?;
-        events.retain(|event| event.id > sent_at || event.kind == "heard");
-        Ok(Self::new(events, start))
+        let start = sent.as_ref().map_or(0, Event::through);
+        let events = load_after(db, session, start).await?;
+        Ok(Self::new(events, sent.as_ref()))
     }
 
-    fn new(events: Vec<Event>, start: i64) -> Self {
+    fn new(mut events: Vec<Event>, last_sent: Option<&Event>) -> Self {
+        let (sent, start) = last_sent.map_or((0, 0), |sent| (sent.id, sent.through()));
+        events.retain(|event| event.id > sent || event.kind == "heard");
+        let mut agenda = last_sent.and_then(Event::agenda).unwrap_or_default();
         let mut started = HashMap::new();
         let mut drafted_at = HashMap::new();
         let mut draft = String::new();
@@ -877,11 +1039,16 @@ impl Conversation {
                     let through = event.call_id.and_then(|call| started.get(&call));
                     let through = through.copied().unwrap_or(start);
                     if event.is_for(Purpose::Draft) {
-                        draft = event.text().to_owned();
+                        // With nothing to write it leaves the draft: a fast model at times finds
+                        // nothing in it all, when only the last words added nothing.
+                        if !event.text().is_empty() {
+                            draft = event.text().to_owned();
+                        }
                         drafted = through;
                         drafted_at.insert(event.id, through);
                     } else {
                         answered = through;
+                        agenda = event.agenda().unwrap_or(agenda);
                     }
                 }
                 "edited" => {
@@ -896,11 +1063,13 @@ impl Conversation {
         Self {
             events,
             draft,
+            agenda,
             drafted,
             answered,
             edited,
             drafted_at,
             start,
+            sent,
         }
     }
 
@@ -913,13 +1082,25 @@ impl Conversation {
         self.heard().next_back().map(|event| event.id)
     }
 
-    /// What the call that answers gets.
-    fn reply_prompt(&self, session: &str) -> Prompt {
+    /// What the call that answers gets, with the events from `before` the last draft was sent, up to
+    /// that (see [`load_before`]).
+    fn reply_prompt(&self, session: &str, before: &[Event]) -> Prompt {
+        let since = self.events.iter().filter(|event| before.is_empty() || event.id > self.sent);
+        let events: Vec<&Event> = before.iter().chain(since).collect();
+        let cuts = cut_off(&events);
         let mut turns: Vec<Turn> = Vec::new();
-        for event in &self.events {
-            let role = match event.kind.as_str() {
-                "heard" => Role::User,
-                "call_finished" if event.is_for(Purpose::Reply) => Role::Assistant,
+        // What was read of the last answer, if the user cut it off.
+        let mut cut = None;
+        for event in in_order(&events) {
+            let cut_now = event.call_id.and_then(|call| cuts.get(&call)).copied();
+            let (role, text) = match event.kind.as_str() {
+                "heard" => (Role::User, event.text()),
+                "sent" => (Role::User, SENT_MARK),
+                "call_finished" if event.is_for(Purpose::Reply) => (Role::Assistant, event.text()),
+                // The user reacts to what they heard of it.
+                "call_cancelled" if cut_now.is_some() => {
+                    (Role::Assistant, cut_now.unwrap_or_default())
+                }
                 _ => continue,
             };
             if turns.last().is_none_or(|turn| turn.role != role) {
@@ -927,16 +1108,26 @@ impl Conversation {
                     Some(turn) if role == Role::User => turn.sends,
                     _ => None,
                 };
-                turns.push(Turn { role, text: String::new(), sends: None, answers });
+                let note = cut.take().map(cut_note).unwrap_or_default();
+                turns.push(Turn { role, text: note, sends: None, answers });
+            }
+            if role == Role::Assistant {
+                cut = cut_now;
             }
             let Some(turn) = turns.last_mut() else { continue };
-            if !turn.text.is_empty() && !event.text().is_empty() {
-                turn.text.push(' ');
+            if !turn.text.is_empty() && !text.is_empty() {
+                // The notes have lines of their own.
+                let noted = event.kind == "sent" || turn.text.ends_with(']');
+                turn.text.push(if noted { '\n' } else { ' ' });
             }
-            turn.text.push_str(event.text());
+            turn.text.push_str(text);
             if !event.data.0["tool"].is_null() {
                 turn.sends = Some(event.id);
             }
+        }
+        // Cut off by a noise, it's written again: the words it answers are still the last.
+        while turns.last().is_some_and(|turn| turn.role == Role::Assistant) {
+            turns.pop();
         }
         let from = end_from(turns.iter().map(|turn| turn.text.as_str()));
         let messages = turns[from..]
@@ -949,7 +1140,7 @@ impl Conversation {
                 if let Some(call) = turn.answers.filter(|_| at > 0) {
                     content.push(ContentBlock::ToolResult {
                         tool_use_id: tool_use_id(call),
-                        content: vec![ContentBlock::Text { text: self.sending_ended(call) }],
+                        content: vec![ContentBlock::Text { text: sending_ended(&events, call) }],
                         is_error: false,
                     });
                 }
@@ -966,14 +1157,23 @@ impl Conversation {
                 ProviderMessage { role: turn.role, content }
             })
             .collect();
+        let agenda = match &self.agenda[..] {
+            [] if turns.iter().any(|turn| turn.role == Role::Assistant) => {
+                "There's nothing on it now.".to_owned()
+            }
+            [] => "None yet: the conversation starts.".to_owned(),
+            topics => topics.iter().map(Topic::line).collect::<Vec<_>>().join("\n"),
+        };
         let draft = match self.draft.as_str() {
             "" => "There's none yet.",
             draft => draft,
         };
         Prompt {
             system: format!(
-                "{REPLY_PROMPT}\n\n{}{session}\n\n# The draft before the user's last words\n\n{draft}",
-                self.language()
+                "{REPLY_PROMPT}\n\n{}{session}\n\n# Your agenda, as you left it\n\n{agenda}\n\n\
+                 # The draft before the user's last words\n\n{draft}\n\n{}",
+                self.language(),
+                self.answer_in(),
             ),
             messages,
             tools: vec![Tool {
@@ -984,28 +1184,10 @@ impl Conversation {
         }
     }
 
-    /// What the model is told of the sending it asked for in the call that finished at `call`. It's
-    /// only asked again when that came to nothing: what's sent ends the conversation.
-    fn sending_ended(&self, call: i64) -> String {
-        let end = self
-            .events
-            .iter()
-            .find(|event| event.id > call && event.is_unsent());
-        let why = match end {
-            Some(end) if end.kind == "action_failed" => {
-                format!("It failed: {}", end.data.0["error"].as_str().unwrap_or_default())
-            }
-            _ => "The user stopped it".to_owned(),
-        };
-        format!(
-            "{why}. Nothing was sent, and the draft is still there. Call this again only when the \
-             user tells you again to send it."
-        )
-    }
-
     /// What the call that rewrites the draft gets.
     fn draft_prompt(&self, session: &str) -> Prompt {
         let last_edit = self.events.iter().rfind(|event| event.kind == "edited");
+        let cuts = cut_off(&self.events.iter().collect::<Vec<_>>());
         let lines: Vec<String> = self
             .events
             .iter()
@@ -1014,6 +1196,11 @@ impl Conversation {
                 "call_finished" if event.is_for(Purpose::Reply) && !event.text().is_empty() => {
                     Some(format!("Assistant (not the user's words): {}", event.text()))
                 }
+                // What the user heard of it, they may have agreed to.
+                "call_cancelled" => event
+                    .call_id
+                    .and_then(|call| cuts.get(&call))
+                    .map(|read| format!("Assistant (not the user's words): {read}")),
                 // Only the last: it has what's left of those before.
                 "edited" if last_edit.is_some_and(|last| last.id == event.id) => Some(format!(
                     "[Here the user edited the draft by hand. It then read:]\n{}\n[End of the \
@@ -1030,9 +1217,10 @@ impl Conversation {
         if from > 0 && !self.draft.is_empty() {
             task.push_str(&format!("\n\nThe draft as it is now:\n\n{}", self.draft));
         }
-        task.push_str(&format!("\n\n{DRAFT_TASK}"));
+        let nothing = if self.draft.is_empty() { NOTHING_YET } else { NOTHING_NEW };
+        task.push_str(&format!("\n\n{DRAFT_TASK} {nothing}"));
         // Said last too: with only a rule above, a fast model at times wrote it in the prompt's own.
-        match self.language_name() {
+        match self.spoken_language() {
             Some(name) => task.push_str(&format!(" Write it in {name}.")),
             None => task.push_str(" Write it in the language the user spoke last."),
         }
@@ -1047,20 +1235,35 @@ impl Conversation {
     }
 
     /// The language the last phrase was recognized in, if that's known.
-    fn language_name(&self) -> Option<&'static str> {
-        let code = self
-            .heard()
-            .next_back()
-            .and_then(|event| event.data.0["language"].as_str());
-        LANGUAGES
-            .iter()
-            .find(|(language, _)| Some(*language) == code)
-            .map(|(_, name)| *name)
+    fn recognized_language(&self) -> Option<&'static str> {
+        self.heard().next_back().and_then(Event::language).and_then(name_of)
     }
 
-    /// What the calls are told of that language.
+    /// The language the user spoke last: as it was recognized, or else as the words tell. Asked to
+    /// find that out itself, a model at times answered English in German.
+    fn spoken_language(&self) -> Option<&'static str> {
+        self.heard().rev().find_map(|event| {
+            let language = event.language().or_else(|| guess_language(event.text()));
+            language.and_then(name_of)
+        })
+    }
+
+    /// In what language to answer. It's the last thing the call is told, and the rules before don't
+    /// name one: with Hungarian among them, models answered English in it. That the user speaks it is
+    /// said too, as without that a model still answered in German now and then.
+    fn answer_in(&self) -> String {
+        match self.spoken_language() {
+            Some("Hungarian") => "The user speaks Hungarian. Answer in Hungarian, and address the user \
+                                  informally (tegezve)."
+                .into(),
+            Some(name) => format!("The user speaks {name}. Answer in {name}."),
+            None => "Answer in the language the user spoke last.".into(),
+        }
+    }
+
+    /// What the calls are told of the language it was recognized in.
     fn language(&self) -> String {
-        self.language_name()
+        self.recognized_language()
             .map(|name| {
                 format!(
                     "The speech recognition is set to {name}. Words of other languages in it are \
@@ -1069,6 +1272,87 @@ impl Conversation {
             })
             .unwrap_or_default()
     }
+}
+
+fn name_of(language: &str) -> Option<&'static str> {
+    LANGUAGES.iter().find(|(code, _)| *code == language).map(|(_, name)| *name)
+}
+
+/// Which of the panel's languages a text is in, by its common words; `None` when they don't tell.
+fn guess_language(text: &str) -> Option<&'static str> {
+    let text = text.to_lowercase();
+    let words = || text.split(|c: char| !c.is_alphanumeric());
+    let [(hu, hungarian), (en, english)] = COMMON_WORDS.map(|(code, common)| {
+        let common: Vec<&str> = common.split(' ').collect();
+        (code, words().filter(|word| common.contains(word)).count())
+    });
+    // Letters that only Hungarian has.
+    let hungarian = hungarian + words().filter(|word| word.contains(['ő', 'ű'])).count();
+    match hungarian.cmp(&english) {
+        Ordering::Greater => Some(hu),
+        Ordering::Less => Some(en),
+        Ordering::Equal => None,
+    }
+}
+
+/// The events in the order the model is told of them. What was said before a draft was sent, but isn't
+/// in it, comes after the sending; what answered that is left out, as it's answered again.
+fn in_order<'a>(events: &[&'a Event]) -> Vec<&'a Event> {
+    let mut order: Vec<&Event> = Vec::new();
+    for &event in events {
+        if event.kind != "sent" {
+            order.push(event);
+            continue;
+        }
+        let left = |other: &&Event| other.kind == "heard" && other.id > event.through();
+        let rest = order.split_off(order.iter().position(left).unwrap_or(order.len()));
+        order.push(event);
+        order.extend(rest.into_iter().filter(|event| event.kind == "heard"));
+    }
+    order
+}
+
+/// The answers that the user cut off while they were read aloud, by their calls: what was read. One
+/// cut off before its first word isn't among them, as there's nothing to tell of it.
+fn cut_off<'a>(events: &[&'a Event]) -> HashMap<i64, &'a str> {
+    let calls: HashMap<i64, i64> = events
+        .iter()
+        .filter(|event| event.kind == "speaking_started")
+        .filter_map(|event| Some((event.id, event.call_id?)))
+        .collect();
+    events
+        .iter()
+        .filter(|event| event.kind == "speaking_ended")
+        .filter(|event| [json!(Cut::Speech), json!(Cut::Click)].contains(&event.data.0["by"]))
+        .filter_map(|event| {
+            let call = calls.get(&event.data.0["speaking"].as_i64()?)?;
+            Some((*call, event.text()))
+        })
+        .filter(|(_, read)| !read.trim().is_empty())
+        .collect()
+}
+
+/// What the model is told of where the user cut it off, by what was read until then.
+fn cut_note(read: &str) -> String {
+    let words: Vec<&str> = read.split_whitespace().collect();
+    let last = &words[words.len().saturating_sub(CUT_WORDS)..];
+    format!("[They cut you off after \"…{}\"]", last.join(" "))
+}
+
+/// What the model is told of the sending it asked for in the call that finished at `call`.
+fn sending_ended(events: &[&Event], call: i64) -> String {
+    let end = events.iter().find(|event| event.id > call && event.ends_action());
+    let why = match end {
+        Some(end) if end.kind == "sent" => return "It was sent to the session.".to_owned(),
+        Some(end) if end.kind == "action_failed" => {
+            format!("It failed: {}", end.data.0["error"].as_str().unwrap_or_default())
+        }
+        _ => "The user stopped it".to_owned(),
+    };
+    format!(
+        "{why}. Nothing was sent, and the draft is still there. Call this again only when the user \
+         tells you again to send it."
+    )
 }
 
 /// What a call sends, but for the model.
@@ -1127,6 +1411,23 @@ async fn load_after(db: &SqlitePool, session: i64, after: i64) -> Result<Vec<Eve
     .bind(after)
     .fetch_all(db)
     .await?)
+}
+
+/// The events up to a sending, for the call that answers: the newest of those that tell what was said.
+async fn load_before(db: &SqlitePool, session: i64, sent: i64) -> Result<Vec<Event>, ApiError> {
+    let mut events: Vec<Event> = sqlx::query_as(
+        "SELECT id, kind, data, call_id, created_at FROM voice_events
+         WHERE session_id = ? AND id <= ? AND kind IN ('heard', 'call_finished', 'call_cancelled',
+             'speaking_started', 'speaking_ended', 'action_cancelled', 'action_failed', 'sent')
+         ORDER BY id DESC LIMIT ?",
+    )
+    .bind(session)
+    .bind(sent)
+    .bind(EARLIER_EVENTS)
+    .fetch_all(db)
+    .await?;
+    events.reverse();
+    Ok(events)
 }
 
 /// Calls and actions are kept in memory, so the ones that ran when the agent stopped were cut off.
@@ -1203,8 +1504,17 @@ async fn describe(state: &AppState, user: User, session: i64) -> Result<String, 
     }
     let mut left = MAX_RECENT;
     let mut recent = Vec::new();
+    // Its points are what's talked about, so none may be missing.
+    let mut whole = true;
     for message in messages[last.map_or(0, |at| at + 1)..].iter().rev() {
-        let Some(text) = said(message) else {
+        if whole && message.role == "assistant" {
+            // The open points are mostly at the end.
+            let last = said(message, |text| clip_start(text, MAX_LAST_MESSAGE));
+            whole = last.is_none();
+            recent.extend(last);
+            continue;
+        }
+        let Some(text) = said(message, |text| clip_end(text, MAX_RECENT_MESSAGE)) else {
             continue;
         };
         let length = text.chars().count();
@@ -1227,8 +1537,8 @@ fn summary_of(message: &Message) -> Option<&str> {
     summary["text"].as_str()
 }
 
-/// What a message says, cut short, with who says it; `None` without text (tool calls, results).
-fn said(message: &Message) -> Option<String> {
+/// What a message says, cut short by `clip`, with who says it; `None` without text (tool calls, results).
+fn said(message: &Message, clip: impl Fn(&str) -> String) -> Option<String> {
     let blocks = message.content.as_array()?;
     let texts: Vec<String> = blocks
         .iter()
@@ -1244,7 +1554,7 @@ fn said(message: &Message) -> Option<String> {
         return None;
     }
     let who = if message.role == "assistant" { "Session" } else { "User" };
-    let text = clip_end(&texts.join("\n"), MAX_RECENT_MESSAGE);
+    let text = clip(&texts.join("\n"));
     Some(format!("{who}: {text}"))
 }
 
@@ -1322,7 +1632,7 @@ async fn events(
         let mut first: Vec<Live> = stored.into_iter().map(|e| Live::Event(e.into())).collect();
         first.extend(running.calls.iter().map(|call| Live::Text {
             call: call.id,
-            text: call.text.clone(),
+            text: call.shown().to_owned(),
             whole: true,
         }));
         let now = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
@@ -1531,7 +1841,8 @@ async fn turn(
     let ended = Entry::new("turn_ended", json!({}));
     voice.record(&state.db, &mut running, ended).await?;
     if reply {
-        let prompt = conversation.reply_prompt(&session);
+        let before = load_before(&state.db, id, conversation.sent).await?;
+        let prompt = conversation.reply_prompt(&session, &before);
         voice
             .start(&state, &mut running, Purpose::Reply, last, &model, prompt, &sender)
             .await?;
@@ -1585,8 +1896,8 @@ async fn edit(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Sends the draft, with the model given. The conversation starts over, with what was said that the
-/// draft didn't have yet.
+/// Sends the draft, with the model given. The next one starts over, with what was said that this one
+/// didn't have yet.
 async fn send(
     user: User,
     State(state): State<AppState>,

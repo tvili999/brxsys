@@ -323,6 +323,9 @@ export type VoiceCut = 'speech' | 'click' | 'sent' | 'off' | 'headphones' | 'lef
 /** What stopped the voice model's action. */
 export type VoiceStop = 'user' | 'speech' | 'edit' | 'left' | 'restart'
 
+/** A topic on the voice model's agenda, for a done one with what was decided. */
+export type VoiceTopic = { state: 'now' | 'next' | 'done'; text: string }
+
 /** Something that happened in a session's voice conversation (see `voice.rs`), with its place in the
  * order and its time. */
 export type VoiceEvent = { id: number; at: string } & (
@@ -345,6 +348,8 @@ export type VoiceEvent = { id: number; at: string } & (
       text: string
       /** The tool it called. */
       tool?: 'send_draft'
+      /** For a reply: the topics in their order. Without one the last stays. */
+      agenda?: VoiceTopic[]
       served_by: ServedBy
       usage: Usage | null
     }
@@ -356,9 +361,10 @@ export type VoiceEvent = { id: number; at: string } & (
   | { kind: 'action_counting'; action: number; ms: number }
   | { kind: 'action_cancelled'; action: number; by: VoiceStop }
   | { kind: 'action_failed'; action: number; error: string }
-  /** The draft, as the user or a send left it, and the last phrase that's in it. */
+  /** The draft, as the user or a send left it, and the last phrase that's in it. A send leaves the
+   * topics of the `agenda` open. */
   | { kind: 'edited'; text: string; through: number }
-  | { kind: 'sent'; text: string; through: number; action?: number }
+  | { kind: 'sent'; text: string; through: number; action?: number; agenda?: VoiceTopic[] }
   /** The call's answer is read aloud (`voice` is null for the browser's), then how that ended: it's
    * `by` nothing when it was read to its end. Both came `waited` ms after they happened. */
   | { kind: 'speaking_started'; call: number; language: 'hu' | 'en'; voice: VoiceChoice | null; waited: number }
