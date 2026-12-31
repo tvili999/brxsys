@@ -134,3 +134,24 @@ body {
   color: var(--bx-text-2);
   overflow-wrap: anywhere;
 }
+
+.ui-answered {
+  margin: 0;
+  padding-top: 6px;
+  color: var(--bx-text-2);
+}
+
+/* The answer as a plain list. */
+.ui-answer {
+  padding: 4px;
+}
+
+.ui-answer dt::first-letter {
+  text-transform: uppercase;
+}
+
+.ui-answer ol {
+  margin: 0;
+  padding-left: 20px;
+  text-align: left;
+}

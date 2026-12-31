@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Api, View } from './api'
 import { createMaking, fixable } from './making'
 
-const ready = (design: number, more: { can_go_back?: boolean; fixing?: number; error?: string } = {}): View => ({
+const ready = (design: number, more: Partial<View & { state: 'ready' }> = {}): View => ({
   state: 'ready',
   design,
   html: `<p>${design}</p>`,
   can_go_back: false,
+  answered: false,
   ...more,
 })
 const making: View = { state: 'making', written: 1_200, fixing: false }
@@ -24,6 +25,7 @@ function fakeApi(...views: (View | null | Error)[]) {
     retry: vi.fn<Api['retry']>(async () => {}),
     fix: vi.fn<Api['fix']>(async () => {}),
     back: vi.fn<Api['back']>(async () => {}),
+    answered: vi.fn<Api['answered']>(async () => {}),
     styles: vi.fn<Api['styles']>(async () => 'css'),
   }
 }
@@ -194,6 +196,40 @@ describe('a UI being made', () => {
     expect(api.fix).toHaveBeenCalledTimes(1)
     expect(ui.getState()).toMatchObject({ kind: 'ready', design: 4 })
     expect(fixable({ kind: 'failed', message: 'x', canRetry: true })).toBeUndefined()
+  })
+
+  it('stays as it is once it’s answered, also while it’s fixed', async () => {
+    const api = fakeApi(ready(1), ready(1, { fixing: 300 }), ready(2))
+    const ui = createMaking(api, 'r')
+    ui.follow()
+    await pass()
+    ui.fix('x')
+    await pass()
+    ui.answered(1)
+    await pass(10_000)
+    expect(ui.getState()).toMatchObject({ design: 1, busy: null, message: null })
+    expect(api.answered.mock.calls).toEqual([['r', 1]])
+  })
+
+  it('shows the design that was answered on another page', async () => {
+    const api = fakeApi(ready(2), ready(1, { answered: true }))
+    const ui = createMaking(api, 'r')
+    ui.follow()
+    await pass()
+    ui.answeredElsewhere()
+    await pass()
+    expect(ui.getState()).toMatchObject({ design: 1 })
+    expect(api.answered).not.toHaveBeenCalled()
+  })
+
+  it('has an answer kept that the backend missed', async () => {
+    const missed = fakeApi(ready(1))
+    missed.answered.mockRejectedValue(new Error('error 502'))
+    const known = fakeApi(ready(1, { answered: true }))
+    for (const api of [missed, known]) createMaking(api, 'r', true).follow()
+    await pass()
+    expect(missed.answered.mock.calls).toEqual([['r', 1]])
+    expect(known.answered).not.toHaveBeenCalled()
   })
 
   it('stops when the page goes, and starts again', async () => {

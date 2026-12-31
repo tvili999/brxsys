@@ -13,6 +13,15 @@ export function Progress({ text, written = 0 }: { text: string; written?: number
   )
 }
 
+/** That the user answered the UI, so it only shows what they chose. */
+export function Answered() {
+  return (
+    <p className="ui-answered" role="status">
+      Answered
+    </p>
+  )
+}
+
 /** What went wrong, and a way to try again if there's one. */
 export function Failure({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
