@@ -116,6 +116,7 @@ function troubleOf(address: string, host: Host | null, { silent, isLookingForHos
     case 'missing':
       return 'It’s gone, or you can’t see it any more'
     case 'refused':
+    case 'outdated':
       return trouble.said || 'It didn’t load'
   }
 }

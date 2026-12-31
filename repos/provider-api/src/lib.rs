@@ -37,6 +37,11 @@ pub const PROJECTS_PATH: &str = "/review/v1/projects";
 pub const PROJECT_PATH: &str = "/review/v1/project";
 pub const REVIEWS_PATH: &str = "/review/v1/reviews";
 
+pub const REFS_PATH: &str = "/review/v1/project/refs";
+pub const HISTORY_PATH: &str = "/review/v1/project/commits";
+pub const PROJECT_COMMIT_PATH: &str = "/review/v1/project/commits/{commit}";
+pub const PROJECT_COMMIT_FILES_PATH: &str = "/review/v1/project/commits/{commit}/files";
+
 /// The system sets it to the signed-in user's id.
 pub const USER_HEADER: &str = "x-brxsys-user";
 /// The system sets it on a call that a package makes for a user. Such a call must be refused.
@@ -58,6 +63,8 @@ pub struct Provider {
     pub projects: bool,
     #[serde(default)]
     pub reviews: bool,
+    #[serde(default)]
+    pub graph: bool,
     /// Whether it has the discussions too. Without them the viewer only shows the changes.
     #[serde(default)]
     pub discussions: bool,
@@ -112,6 +119,37 @@ pub struct ListedReview {
     pub updated_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comments: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_fork: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Refs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_branch: Option<String>,
+    pub branches: Vec<Ref>,
+    pub tags: Vec<Ref>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Ref {
+    pub name: String,
+    pub commit: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct History {
+    pub commits: Vec<ProjectCommit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ProjectCommit {
+    #[serde(flatten)]
+    pub commit: Commit,
+    pub parents: Vec<String>,
+    pub url: String,
 }
 
 /// A merge request, or whatever the provider's service calls it.
@@ -446,6 +484,8 @@ mod tests {
             projects,
             project,
             reviews,
+            refs,
+            history,
             error,
         ] = examples[..]
         else {
@@ -462,6 +502,8 @@ mod tests {
         same::<Projects>(projects);
         same::<Project>(project);
         same::<Reviews>(reviews);
+        same::<Refs>(refs);
+        same::<History>(history);
         same::<Error>(error);
     }
 
@@ -477,6 +519,13 @@ mod tests {
         let provider = json!({ "name": "Git", "addresses": [] });
         let provider: Provider = serde_json::from_value(provider).unwrap();
         assert!(!provider.reviews);
+    }
+
+    #[test]
+    fn a_provider_that_says_nothing_of_a_graph_has_none() {
+        let provider = json!({ "name": "Git", "addresses": [] });
+        let provider: Provider = serde_json::from_value(provider).unwrap();
+        assert!(!provider.graph);
     }
 
     #[test]

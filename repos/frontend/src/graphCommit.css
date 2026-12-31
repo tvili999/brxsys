@@ -1,0 +1,153 @@
+.graph-commit {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-rows: auto 1fr;
+  gap: 8px 28px;
+  padding: 12px 14px 16px var(--lanes);
+  border-bottom: 1px solid var(--bx-line);
+  background: color-mix(in srgb, var(--bx-accent-soft) 35%, var(--bx-surface));
+}
+
+.graph-commit-by {
+  order: 0;
+  min-height: 32px;
+}
+
+.graph-commit-hash {
+  display: none;
+  color: var(--bx-text-2);
+}
+
+.graph-commit-open {
+  position: absolute;
+  top: calc(var(--row) + 12px);
+  right: 14px;
+}
+
+.graph-commit-message {
+  display: flex;
+  flex-direction: column;
+  grid-row: 2;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.graph-commit-title {
+  font-size: var(--bx-text-lead);
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.graph-commit-none,
+.graph-files-none {
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.graph-commit-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.graph-commit-refs .graph-chip-name {
+  max-width: 260px;
+}
+
+.graph-files {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  min-width: 0;
+}
+
+.graph-files-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: var(--bx-text-small);
+}
+
+.graph-files-fold {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bx-text);
+  cursor: pointer;
+}
+
+.graph-files-fold .lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--bx-accent-text);
+}
+
+.graph-files-tree {
+  max-height: 440px;
+  margin-top: 6px;
+}
+
+.graph-sheet-by {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--bx-text-small);
+  font-weight: 400;
+}
+
+.graph-sheet-by code {
+  margin-left: auto;
+  color: var(--bx-text-2);
+}
+
+.graph-sheet .bx-modal-body {
+  flex-direction: column;
+  gap: 14px;
+  color: var(--bx-text);
+}
+
+.graph-sheet .bx-modal-body > * {
+  flex-shrink: 0;
+}
+
+.graph-sheet-message {
+  padding: 10px 12px;
+  border-radius: var(--bx-radius-control);
+  background: var(--bx-surface-2);
+}
+
+.graph-sheet .graph-files-tree {
+  max-height: none;
+}
+
+.graph-sheet .bx-button--block {
+  height: 44px;
+}
+
+@media (width < 960px) {
+  .graph-commit {
+    display: flex;
+    flex-direction: column;
+    padding-right: 12px;
+  }
+
+  .graph-commit-by {
+    min-height: 40px;
+    padding-right: 150px;
+  }
+
+  .graph-commit-hash {
+    display: inline;
+  }
+
+  .graph-commit-open {
+    height: 40px;
+  }
+
+  .graph-files-fold {
+    min-height: 40px;
+  }
+}

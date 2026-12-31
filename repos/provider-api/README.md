@@ -54,6 +54,10 @@ All are under `/review/v1/`, and take and answer JSON.
 | `GET projects?host=<address>&search=<text>` | The user's projects at one of the provider's `addresses` |
 | `GET project?url=<address>` | One project, with its number of open reviews |
 | `GET reviews?url=<address>&state=<state>&search=<text>&page=<page>` | A page of a project's reviews |
+| `GET project/refs?url=<address>` | A project's branches and tags |
+| `GET project/commits?url=<address>&from=<commit>&page=<page>` | A page of its commits |
+| `GET project/commits/<id>?url=<address>` | One of them |
+| `GET project/commits/<id>/files?url=<address>` | The files that one changed |
 
 `url` is an address as people copy it, so it can go on after the review's own: `…/41/diffs?view=inline#note_7`
 is the review of `…/41`. Unknown fields are ignored on both sides.
@@ -61,7 +65,7 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
 ### The provider
 
 ```json
-{ "name": "GitLab", "addresses": ["https://gitlab.example.com/"], "projects": true, "reviews": true, "discussions": true, "commits": true, "merging": true }
+{ "name": "GitLab", "addresses": ["https://gitlab.example.com/"], "projects": true, "reviews": true, "graph": true, "discussions": true, "commits": true, "merging": true }
 ```
 
 - `name` is shown as in "Open in GitLab".
@@ -70,6 +74,7 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
   the package that comes first by name. The scheme and the port must be the same.
 - `projects` is left out by a provider that can't list the user's projects. Its projects can't be favorites then.
 - `reviews` is left out by one that can't list a project's reviews. The project's page says so then.
+- `graph` is left out by one that can't list a project's branches and commits. The project's page has no graph then.
 - `discussions` is left out by a provider that only shows changes. It's never asked for them then.
 - `commits` is left out by one that can't show the changes of a single commit. The viewer only has all
   the changes together then.
@@ -371,6 +376,60 @@ One of them, by its address:
   at a time are enough, and never more than 100.
 - `url` of each review is the same as when it's asked for by itself. The page finds the review's tasks by it.
 - `comments` counts what people wrote. Leave it out when it isn't known.
+- `from_fork` is `true` when the `source_branch` is in another project, and left out otherwise. The graph shows a
+  review only at a branch of the project itself.
+
+### A project's graph
+
+Its branches and tags, each with the commit it's at:
+
+```json
+{
+  "default_branch": "main",
+  "branches": [
+    { "name": "34-run-on-card", "commit": "5b0c2d1e8f7a69483726150f4e3d2c1b0a998877" },
+    { "name": "main", "commit": "c1b0a99887766554433221100ffeeddccbbaa998" }
+  ],
+  "tags": [{ "name": "v1.0.0", "commit": "c1b0a99887766554433221100ffeeddccbbaa998" }]
+}
+```
+
+- `url` is the project's address, also a former one, as with `project`. So it is for all of these.
+- All of them come in one answer. The page asks again every 30 seconds while the graph is in sight, and asks for
+  the commits again only when something here is another one.
+- `default_branch` is left out when there's none, as in an empty repository, which has no branches either.
+- A tag's `commit` is the commit it leads to, not the tag's own object.
+
+Its commits:
+
+```json
+{
+  "commits": [
+    {
+      "id": "5b0c2d1e8f7a69483726150f4e3d2c1b0a998877",
+      "parents": ["c1b0a99887766554433221100ffeeddccbbaa998"],
+      "author": "Anna Example",
+      "created_at": "2026-05-04T08:15:00.000Z",
+      "message": "Start the automation of the stage\n\nA card that enters a stage starts what the stage says.\n",
+      "url": "https://gitlab.example.com/group/project/-/commit/5b0c2d1e8f7a69483726150f4e3d2c1b0a998877"
+    }
+  ],
+  "next": "2"
+}
+```
+
+- They're those of all the branches and tags. With `from`, the whole hash of a commit, they're that one and all
+  that it's built on.
+- **No parent comes before its child**, also not on another page. Among those, the newest come first.
+- `parents` are whole hashes, and the first one is what a merge was made on. A root commit has none.
+- The other fields are as in a review's commits, and `url` is the commit's page for people. `added` and `removed` can be left out:
+  the page counts them in the files.
+- Commits that are on no branch and no tag can be among them. The page leaves them out: it keeps a commit that a
+  branch or a tag is at, and the parents of those it kept.
+- `next` is as with the reviews. About 100 at a time are enough.
+- **When the list changed so that `page` doesn't go on where the last one ended**, as after a push, answer a `409` with
+  `"outdated": true`. The page then starts again, so that nothing is there twice or left out.
+- `project/commits/<id>` answers one of the `commits`, and its `files` are as in `commits/<id>/files`.
 
 ### Errors
 
@@ -387,6 +446,7 @@ Any status that isn't a success, with a sentence that the viewer shows:
 | `400` | The address isn't one of a review | Says so |
 | `502`, `503`, `504` | The service can't be reached, or answers nonsense | Says so, with a retry |
 | `409` with `outdated` | There's a newer version than the one to merge or rebase. Nothing was done. | Offers to show that one |
+| `409` with `outdated`, for a page of commits | The list isn't the one that the page belongs to any more | Reads it from the start |
 | Any other | | Shows the sentence, with a retry |
 
 When a comment or another change fails, its text stays in the viewer and can be sent again. With
@@ -457,4 +517,9 @@ The viewer takes the message only from the iframe it shows, on the system's orig
 | A project's reviews | `GET …/merge_requests` with `state`, `search`, `order_by=updated_at` and `page` | `search` in GraphQL, with `repo:… is:pr sort:updated-desc` and `is:open`, `is:merged` or `is:closed is:unmerged`. `GET …/pulls` has no search, and can't list only the merged ones. |
 | `next` | `X-Next-Page` | `pageInfo.endCursor` |
 | Its `comments` | `user_notes_count` | `totalCommentsCount` |
+| Its `from_fork` | `source_project_id` isn't `target_project_id` | `isCrossRepository` |
+| Branches and tags | `GET …/repository/branches` and `…/tags`, all pages, with their `commit.id` | `refs` in GraphQL with `refs/heads/` and `refs/tags/`, all pages. The `target` of an annotated tag has the commit as its own `target`. |
+| `default_branch` | The branch with `default` | `default_branch` of the repository |
+| A project's commits | `GET …/repository/commits` with `order=topo`, and `all=true` or `ref_name`. With `all` there are some that are on no branch, such as trial merges. | `GET …/commits` with `sha` for `from`. There's no list for all the branches: merge the `history` of each one in GraphQL, each commit once, by date and with no parent before its child. |
+| Their `parents`, `url` | `parent_ids`, and `…/-/commit/:sha` of the project | `parents[].sha`, `html_url` |
 | A former address | Redirects to the project by its id | Redirects to the repository by its id |

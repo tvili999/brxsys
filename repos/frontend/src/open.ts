@@ -1,4 +1,4 @@
-import { Nonsense, readError, readFiles, readProvider, readReview, webAddress, type Files, type Provider, type Review } from './contract'
+import { fields, Nonsense, readError, readFiles, readProvider, readReview, webAddress, type Files, type Provider, type Review } from './contract'
 
 /** A call that isn't only reading. */
 export type Change = { method: 'POST' | 'PUT' | 'DELETE'; body?: unknown }
@@ -24,6 +24,7 @@ export type Problem =
   | { kind: 'missing'; said: string }
   | { kind: 'unreachable'; said: string }
   | { kind: 'refused'; said: string }
+  | { kind: 'outdated'; said: string }
 
 export type Outcome =
   | { state: 'ready'; provider: Known; review: Review; files: Files }
@@ -112,7 +113,7 @@ export async function askWhatItIs(system: System, pkg: string): Promise<Known | 
   }
 }
 
-export type Trouble = { kind: 'connect'; provider: Known; page: string } | { kind: 'missing' | 'unreachable' | 'refused'; said: string }
+export type Trouble = { kind: 'connect'; provider: Known; page: string } | { kind: 'missing' | 'unreachable' | 'refused' | 'outdated'; said: string }
 
 export type Answer<T> = { ok: true; value: T } | { ok: false; trouble: Trouble }
 
@@ -127,7 +128,7 @@ export async function askFor<T>(system: System, provider: Known, path: string, r
 function troubleOf(outcome: Outcome): Trouble {
   if (outcome.state === 'connect') return { kind: 'connect', provider: outcome.provider, page: outcome.page }
   const problem = outcome.state === 'failed' ? outcome.problem : null
-  if (problem?.kind === 'missing' || problem?.kind === 'unreachable') return { kind: problem.kind, said: problem.said }
+  if (problem?.kind === 'missing' || problem?.kind === 'unreachable' || problem?.kind === 'outdated') return { kind: problem.kind, said: problem.said }
   return { kind: 'refused', said: problem && 'said' in problem ? problem.said : '' }
 }
 
@@ -184,7 +185,7 @@ async function askProvider<T>(system: System, provider: Known, path: string, rea
     if (response.ok) return read(data)
     const { error: said, connect } = readError(pkg, data)
     if (connect) throw new Ended({ state: 'connect', provider, page: connect })
-    throw failed({ kind: kindOf(response.status), said })
+    throw failed({ kind: fields(data).outdated === true ? 'outdated' : kindOf(response.status), said })
   } catch (err) {
     if (err instanceof Nonsense) throw failed({ kind: 'unreachable', said: `${pkg} didn’t answer as a provider does.` })
     throw err

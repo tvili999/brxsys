@@ -19,7 +19,7 @@ function world() {
   const hosts = ['a', 'b'].map((name): Host => {
     const address = `https://${name}.example.com/`
     answers.set(address, (search) => Response.json({ projects: [{ name: `${name}-${search}`, group: '', url: `${address}x` }] }))
-    return { address, provider: { pkg: 'git', name: 'Git', addresses: [address], projects: true, reviews: true, discussions: false, commits: false, merging: false } }
+    return { address, provider: { pkg: 'git', name: 'Git', addresses: [address], projects: true, reviews: true, graph: false, discussions: false, commits: false, merging: false } }
   })
   const picker = new Picker(system)
   const names = () => picker.snapshot().hosts.map(({ projects }) => projects?.map(({ name }) => name) ?? null)

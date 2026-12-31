@@ -1,0 +1,100 @@
+.graph-color--accent {
+  --line: var(--bx-accent);
+  --chip: var(--bx-accent-soft);
+  --chip-text: var(--bx-accent-text);
+}
+
+.graph-color--green {
+  --line: var(--bx-green);
+  --chip: var(--bx-green-soft);
+  --chip-text: var(--bx-green);
+}
+
+.graph-color--peach {
+  --line: var(--bx-peach);
+  --chip: var(--bx-peach-soft);
+  --chip-text: var(--bx-peach);
+}
+
+.graph-color--blue {
+  --line: var(--bx-blue);
+  --chip: var(--bx-blue-soft);
+  --chip-text: var(--bx-blue);
+}
+
+.graph-color--rose {
+  --line: var(--bx-rose);
+  --chip: var(--bx-rose-soft);
+  --chip-text: var(--bx-rose);
+}
+
+.graph-lanes {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  width: var(--lanes);
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  outline: none;
+  cursor: pointer;
+  scrollbar-width: none;
+}
+
+.graph-lanes::-webkit-scrollbar {
+  display: none;
+}
+
+.graph-lanes--cut {
+  width: calc(var(--lanes) - 8px);
+  mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
+}
+
+.graph-lanes-whole {
+  position: relative;
+  height: 100%;
+}
+
+.graph-part {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: translateY(var(--top));
+}
+
+.graph-part path {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2;
+}
+
+.graph-dot circle {
+  fill: var(--line);
+  stroke: var(--bx-surface);
+  stroke-width: 2;
+}
+
+.graph-dot--merge circle {
+  fill: var(--bx-surface);
+  stroke: var(--line);
+}
+
+.graph-dot .graph-dot-ring {
+  fill: color-mix(in srgb, var(--line) 35%, var(--bx-surface));
+  stroke: none;
+}
+
+.graph-lanes-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  width: calc(var(--lanes) - 8px);
+  overflow: auto hidden;
+  outline: none;
+  scrollbar-width: thin;
+}
+
+.graph-lanes-bar > div {
+  height: 1px;
+}

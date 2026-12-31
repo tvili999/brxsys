@@ -53,7 +53,7 @@ export function FileTree({ view, talks, onPick }: { view: FilesView; talks: Talk
 
 type RowsProps = { nodes: Node[]; depth: number; items: Item[]; talks: Talks; reading: number; tree: TreeView; onPick: (at: number) => void }
 
-function Rows({ nodes, ...rest }: RowsProps) {
+export function Rows({ nodes, ...rest }: RowsProps) {
   return (
     <ul>
       {nodes.map((node) =>

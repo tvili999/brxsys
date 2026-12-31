@@ -3,6 +3,7 @@
 
 mod api;
 mod diff;
+mod graph;
 mod merging;
 mod pages;
 mod projects;

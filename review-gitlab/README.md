@@ -30,6 +30,11 @@ over 10,000, and refuses the list where merge requests are switched off, and the
 A project's merge requests come 50 at a time, the one that changed last first. GitLab searches in their titles
 and descriptions. A page is one request, so nothing is asked for each merge request by itself.
 
+A project's graph is its `branches` and `tags`, and `repository/commits` with `all=true&order=topo`, 100 at a time. GitLab
+puts commits in it that are on no branch, such as trial merges, and the viewer leaves those out. **The pages can shift** when
+someone pushes, so each one after the first comes with a look at whether the commit before it is still the same. When it
+isn't, the page is refused as outdated. The commits of a single branch are asked for by its commit, and those can't shift.
+
 Every request has a time limit, and everything for one answer has 45 seconds, as the viewer waits a
 minute. A list is read up to 100 pages and 64 MB, and is too large beyond that. Within the time, what
 can pass by itself is tried again: no connection, errors of the server, and rate limits.

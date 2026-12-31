@@ -4,6 +4,7 @@ mod accounts;
 mod commits;
 mod discussions;
 mod failures;
+mod graph;
 mod listing;
 mod merging;
 mod projects;

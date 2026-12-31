@@ -1,5 +1,5 @@
 import { afterBackEntries, EmptyState } from '@brxsys/ui-kit'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BottomBar, type BottomBarPart } from './BottomBar'
 import type { CommitFiles } from './commitLog'
 import type { Files } from './contract'
@@ -19,6 +19,7 @@ type Frame = {
   url: string
   providerName: string
   commitsPart: BottomBarPart
+  file?: string | null
 }
 
 export function CommitChanges({ found, onRetry, frame }: { found: CommitFiles | null; onRetry: () => void; frame: Frame }) {
@@ -47,10 +48,15 @@ const NOTHING_SAID: null[] = []
 const goNowhere = () => {}
 
 function CommitFilesView({ files, frame }: { files: Files; frame: Frame }) {
-  const { layout, small, phone, url, providerName, commitsPart } = frame
+  const { layout, small, phone, url, providerName, commitsPart, file = null } = frame
   const view = useFiles(files.files)
   const [isSheetOpen, setSheetOpen] = useState(false)
   const count = view.items.length
+
+  const { items, pick } = view
+  useEffect(() => {
+    if (file !== null) pick(items.findIndex(({ path }) => path === file))
+  }, [items, pick, file])
 
   const pickInSheet = (file: number) => {
     setSheetOpen(false)

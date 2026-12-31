@@ -55,7 +55,7 @@ export function treeOrder(nodes: Node[]): number[] {
   return nodes.flatMap((node) => (node.kind === 'file' ? [node.file] : treeOrder(node.children)))
 }
 
-const plain = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+export const plain = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 
 /** Which paths have the text in them, whatever its case and accents. */
 export function filterPaths(paths: string[], filter: string): boolean[] {
