@@ -1,9 +1,12 @@
 mod db;
+mod error;
 mod maker;
 mod models;
 mod request;
 mod shape;
 mod spa;
+mod uis;
+mod user;
 
 use std::{env, net::SocketAddr, path::PathBuf};
 
@@ -19,9 +22,11 @@ async fn health() -> Json<Value> {
 }
 
 fn app(maker: Maker, static_dir: Option<PathBuf>) -> Router {
-    let api = Router::new().route("/health", get(health));
+    let api = Router::new().route("/health", get(health)).merge(uis::api());
+    // The app's own API under /api; what the agent calls at its own paths.
     let router = Router::new()
         .nest("/api", api)
+        .merge(uis::router())
         .with_state(maker);
 
     // In dev, Vite serves the frontend and proxies /api here.
