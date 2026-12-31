@@ -45,7 +45,12 @@
 //!   wants to show the UI with, which fit its schema already. For what a schema can't say, e.g.
 //!   that something exists. Any 2xx takes them; an error with `{ "error": "..." }` refuses them,
 //!   and its text goes to the model. A package without it answers 404 (or 405), which takes them
-//!   too: refuse with another status, e.g. 400.
+//!   too: refuse with another status, e.g. 400. It only checks: the UI may still not be made.
+//! - `POST` [`UI_PATH`]`/<name>/`[`PREPARE`], optional: the same [`UiCheck`], once the parameters
+//!   were taken and the UI is about to be made. The package can start what the page will need, and
+//!   answers right away with a [`UiPrepared`], or with 204 when it has nothing to say. The agent
+//!   keeps its `reference` with the UI, and the page gets it with its context. An error refuses
+//!   the UI, and a package without it answers 404 (or 405), both as for the check.
 //!
 //! The model shows one with the agent's tool `ui_create`, which takes it as `<package>/<name>` with
 //! its parameters, and gives back a reference, `brx-ui:<id>`, for a Markdown link in the reply.
@@ -73,6 +78,10 @@ pub const UI_LABEL: &str = "brxsys.ai-ui";
 pub const UI_PATH: &str = "/ai/v1/ui";
 /// The last segment of a UI's check path: `UI_PATH/<name>/check`.
 pub const CHECK: &str = "check";
+/// The last segment of the path that tells a UI's package it's made: `UI_PATH/<name>/prepare`.
+pub const PREPARE: &str = "prepare";
+/// The longest a [`UiPrepared::reference`] may be, in bytes.
+pub const MAX_REFERENCE_BYTES: usize = 500;
 /// The media types of the images a tool may return.
 pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -120,7 +129,7 @@ pub enum Display {
     Unknown,
 }
 
-/// Parameters for a UI, for its package to check.
+/// Parameters for a UI, for its package to check, or to prepare the UI with.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct UiCheck {
     /// As the UI's `params` describes.
@@ -130,6 +139,16 @@ pub struct UiCheck {
     /// The system's id of the user the conversation is with, who will see it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<i64>,
+}
+
+/// What a package says when one of its UIs is made.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct UiPrepared {
+    /// What the package will know this UI by, at most [`MAX_REFERENCE_BYTES`], e.g. an id. It's
+    /// stored with the conversation and anyone who sees that can read it, so it must be no secret,
+    /// and knowing it mustn't be enough to see what's behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

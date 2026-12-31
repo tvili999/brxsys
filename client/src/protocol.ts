@@ -131,6 +131,8 @@ export type UiContext = {
   display: UiDisplay
   /** As its `params` schema describes them. */
   params: unknown
+  /** What the package gave back when it was told of this UI (`prepare` in the tool API), if it did. */
+  reference?: string
   /** Whether the user answered it already, e.g. before a reload, and with what. */
   answered: boolean
   answer?: unknown

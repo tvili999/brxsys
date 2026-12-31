@@ -1,6 +1,6 @@
 //! UIs of packages in the agent's replies (the UI part of `brxsys-tool-api`). The model makes one
 //! with `ui_create`, which finds it among the packages with the `brxsys.ai-ui` label, checks its
-//! parameters and keeps it for the session. The reply shows it with a Markdown link to
+//! parameters, tells the package of it and keeps it for the session. The reply shows it with a Markdown link to
 //! `brx-ui:<id>`; the page draws it there, in an iframe of its package, or below the reply when the
 //! reply never links it. A reference works only in its own session.
 //!
@@ -16,7 +16,8 @@ use axum::{
     routing::{get, post},
 };
 use brxsys_tool_api::{
-    CHECK, Display, ToolDefinition, ToolOutput, UI_LABEL, UI_PATH, UiCheck, UiDefinition, VERSION,
+    CHECK, Display, MAX_REFERENCE_BYTES, PREPARE, ToolDefinition, ToolOutput, UI_LABEL, UI_PATH,
+    UiCheck, UiDefinition, UiPrepared, VERSION,
 };
 use regex::Regex;
 use reqwest::StatusCode;
@@ -40,7 +41,7 @@ pub const NAME: &str = "ui";
 const MAX_PARAMS_BYTES: usize = 20_000;
 /// The most an answer may be, as JSON: the model reads all of it.
 const MAX_ANSWER_BYTES: usize = 10_000;
-/// How long a package gets to check parameters.
+/// How long a package gets to check parameters, and to answer that it's preparing a UI.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 /// How much of each UI's description the error for an unknown one repeats, in characters.
 const MAX_LISTED_CHARS: usize = 300;
@@ -109,10 +110,11 @@ async fn create(tools: &Tools, caller: &Caller<'_>, input: CreateInput) -> Resul
         user: Some(caller.user),
     };
     check_with_package(tools, &package, &ui.name, &check).await?;
+    let reference = prepare(tools, &package, &ui.name, &check).await?;
 
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO uis (session_id, call_id, package, name, params, path, display, answers)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO uis (session_id, call_id, package, name, params, path, display, answers, reference)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(caller.session)
     .bind(caller.call)
@@ -122,6 +124,7 @@ async fn create(tools: &Tools, caller: &Caller<'_>, input: CreateInput) -> Resul
     .bind(&ui.path)
     .bind(json!(display).to_string())
     .bind(ui.answers)
+    .bind(reference)
     .fetch_one(tools.db())
     .await
     .map_err(|err| format!("couldn't keep the UI: {err}"))?;
@@ -240,11 +243,49 @@ async fn check_with_package(
     name: &str,
     check: &UiCheck,
 ) -> Result<(), String> {
+    tell_package(tools, package, name, CHECK, check).await?;
+    Ok(())
+}
+
+/// Tells the UI's package that it's made, and gives back what the package knows it by, if anything.
+async fn prepare(
+    tools: &Tools,
+    package: &str,
+    name: &str,
+    check: &UiCheck,
+) -> Result<Option<String>, String> {
+    let Some(response) = tell_package(tools, package, name, PREPARE, check).await? else {
+        return Ok(None);
+    };
+    if response.status() == StatusCode::NO_CONTENT {
+        return Ok(None);
+    }
+    let prepared: UiPrepared = response
+        .json()
+        .await
+        .map_err(|err| format!("couldn't read {package}'s answer when it prepared the UI: {err}"))?;
+    match prepared.reference {
+        Some(reference) if reference.len() > MAX_REFERENCE_BYTES => Err(format!(
+            "{package} gave a reference of over {MAX_REFERENCE_BYTES} bytes for the UI"
+        )),
+        reference => Ok(reference),
+    }
+}
+
+/// Posts a UI's parameters to `step` of its package, [`CHECK`] or [`PREPARE`]. `None` when the
+/// package doesn't have that step.
+async fn tell_package(
+    tools: &Tools,
+    package: &str,
+    name: &str,
+    step: &str,
+    check: &UiCheck,
+) -> Result<Option<reqwest::Response>, String> {
     let api = tools.api();
     let (url, token) = api.system()?;
     let response = api
         .http
-        .post(format!("{url}/pkg/{package}{UI_PATH}/{name}/{CHECK}"))
+        .post(format!("{url}/pkg/{package}{UI_PATH}/{name}/{step}"))
         .timeout(CHECK_TIMEOUT)
         .bearer_auth(token)
         .json(check)
@@ -252,16 +293,17 @@ async fn check_with_package(
         .await
         .map_err(|err| format!("couldn't reach {package}: {err}"))?;
     let status = response.status();
-    // Without a check: no such path, or only pages there, which take no POST.
-    if status.is_success()
-        || matches!(status, StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED)
-    {
-        return Ok(());
+    if status.is_success() {
+        return Ok(Some(response));
+    }
+    // Without the step: no such path, or only pages there, which take no POST.
+    if matches!(status, StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
+        return Ok(None);
     }
     let body: Value = response.json().await.unwrap_or_default();
     Err(match body["error"].as_str() {
         Some(error) => format!("{package}/{name}: {error}"),
-        None => format!("{package} answered {status} when asked to check the parameters"),
+        None => format!("{package} answered {status} when asked to {step} the UI"),
     })
 }
 
@@ -278,6 +320,8 @@ struct Ui {
     path: String,
     /// `inline`, `block` or both.
     display: Value,
+    /// What its package knows it by.
+    reference: Option<String>,
     /// Whether the user answers it.
     answers: bool,
     /// What they answered; `answered_at` says whether they did, as an answer may be `null`.
@@ -294,6 +338,7 @@ struct UiRow {
     params: String,
     path: String,
     display: String,
+    reference: Option<String>,
     answers: bool,
     answer: Option<String>,
     answered_at: Option<String>,
@@ -312,6 +357,7 @@ impl TryFrom<UiRow> for Ui {
             params: json(&row.params)?,
             path: row.path,
             display: json(&row.display)?,
+            reference: row.reference,
             answers: row.answers,
             answer: row.answer.as_deref().map_or(Ok(Value::Null), json)?,
             answered_at: row.answered_at,
@@ -333,7 +379,8 @@ async fn list(
 ) -> Result<Json<Vec<Ui>>, ApiError> {
     sessions::ensure_owned(&state.db, user, id).await?;
     let rows: Vec<UiRow> = sqlx::query_as(
-        "SELECT id, call_id, package, name, params, path, display, answers, answer, answered_at
+        "SELECT id, call_id, package, name, params, path, display, reference, answers, answer,
+                answered_at
          FROM uis WHERE session_id = ? ORDER BY id",
     )
     .bind(id)
@@ -585,6 +632,7 @@ mod tests {
         assert_eq!(ui["params"], json!({ "name": "one" }));
         assert_eq!((&ui["path"], &ui["display"]), (&json!("/ui/value"), &json!(["inline"])));
         assert_eq!((&ui["answers"], &ui["answered_at"]), (&json!(false), &Value::Null));
+        assert_eq!(ui["reference"], "one for user 1", "what its package gave back");
         let (text, failed) = result(&agent, id).await;
         assert!(!failed && text.contains(&format!("(brx-ui:{})", ui["id"])), "{text}");
         assert!(text.contains("in the middle of a sentence."), "{text}");
@@ -613,7 +661,9 @@ mod tests {
                 "at most 20000 bytes",
             ),
             (json!({ "ui": "showy/value", "params": { "name": "gone" } }), "showy/value: no value gone"),
-            (json!({ "ui": "showy/value", "params": { "name": "broken" } }), "showy answered 500"),
+            (json!({ "ui": "showy/value", "params": { "name": "broken" } }), "500 Internal Server Error when asked to check"),
+            (json!({ "ui": "showy/value", "params": { "name": "unready" } }), "showy/value: not now"),
+            (json!({ "ui": "showy/value", "params": { "name": "wordy" } }), "a reference of over 500 bytes"),
             (json!({ "ui": "showy/away" }), "isn't one in its package"),
             (json!({ "ui": "showy/hidden" }), "neither inline nor as a block"),
             (json!({ "ui": "showy/form", "why": "" }), "unknown field"),
@@ -644,6 +694,7 @@ mod tests {
         // The reply doesn't link it: it's shown below it, so it's waited for all the same.
         let id = session(&agent, r#"ui {"ui": "showy/form", "params": {"question": "Q?"}}"#).await;
         assert!(waits(&agent, id).await);
+        assert_eq!(uis(&agent, id).await[0]["reference"], Value::Null, "it has no prepare");
         let ui = uis(&agent, id).await[0]["id"].as_i64().unwrap();
         // A note isn't the user's, and a compaction says nothing: it still waits.
         let note = json!({ "user": 1, "text": "note", "reply": false });
