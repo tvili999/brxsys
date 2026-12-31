@@ -195,7 +195,7 @@ async fn a_list_that_doesnt_end_is_too_large() {
         Router::new()
             .route(
                 "/api/v4/user",
-                get(async || Json(json!({ "username": "anna", "name": "Anna" }))),
+                get(async || Json(json!({ "id": 11, "username": "anna", "name": "Anna" }))),
             )
             .route(
                 "/api/v4/personal_access_tokens/self",

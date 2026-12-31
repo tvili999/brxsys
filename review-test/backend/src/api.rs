@@ -36,6 +36,7 @@ impl Refusal {
             Error {
                 error,
                 connect: None,
+                unsure: false,
             },
         )
     }
@@ -62,6 +63,7 @@ async fn provider(_user: User) -> Json<Provider> {
     Json(Provider {
         name: "Example Git".into(),
         addresses: vec![ADDRESS.into()],
+        discussions: false,
     })
 }
 
@@ -113,6 +115,7 @@ async fn find(User(user): User, accounts: &Accounts, url: &str) -> Result<Sample
                 Error {
                     error: format!("Connect your account at {HOST} first."),
                     connect: Some("/connect".into()),
+                    unsure: false,
                 },
             ));
         }

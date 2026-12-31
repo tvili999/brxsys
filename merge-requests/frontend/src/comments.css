@@ -1,0 +1,139 @@
+/* The list of all the comments. */
+
+.comments-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.comments-list > * {
+  flex-shrink: 0;
+}
+
+.comments-list > .bx-spinner {
+  align-self: center;
+  margin: 20px;
+}
+
+.comments-list > .comments-rows {
+  flex-shrink: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.comments-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 8px 10px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+  text-align: left;
+  cursor: pointer;
+}
+
+.comments-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.comments-row[aria-current] {
+  background: var(--bx-surface);
+  box-shadow: var(--bx-shadow);
+}
+
+.comments-row-top,
+.comments-row-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.comments-row-who strong {
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--bx-text);
+  text-overflow: ellipsis;
+}
+
+.comments-place {
+  flex: 1;
+  min-width: 0;
+  color: var(--bx-accent-text);
+  font-size: 12px;
+}
+
+/* Between two pills and the edge there's only room for the name. */
+.comments-row-top:has(.small-pill + .small-pill) .file-folder {
+  display: none;
+}
+
+/* The folders go first, all of them before the name loses a pixel. */
+.comments-place .file-folder {
+  flex-shrink: 1000000;
+}
+
+.comments-row-text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.comments-start.bx-button {
+  align-self: flex-start;
+}
+
+.comments-why {
+  padding: 4px 10px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.comments-problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--bx-radius-control);
+  background: var(--bx-peach-soft);
+  font-size: var(--bx-text-small);
+}
+
+@media (hover: hover) {
+  .comments-row:not([aria-current]):hover {
+    background: var(--bx-surface-3);
+  }
+}
+
+/* Beside the changes there's only room for the name. */
+@media (640px <= width < 960px) {
+  .comments-place .file-folder {
+    display: none;
+  }
+
+  .comments-start.bx-button {
+    padding-inline: 8px;
+  }
+}
+
+@media (width < 640px) {
+  .comments-row[aria-current] {
+    background: var(--bx-accent-soft);
+    box-shadow: none;
+  }
+}

@@ -1,6 +1,7 @@
 //! Tests of the package through its APIs, with the mock GitLab as the server.
 
 mod accounts;
+mod discussions;
 mod failures;
 mod reviews;
 mod security;
@@ -108,6 +109,7 @@ impl World {
         let state = AppState {
             store: Arc::new(Store::open(dir.path()).await.unwrap()),
             gitlab: Arc::new(gitlab::Gitlab::new(LIMITS)),
+            keys: Arc::default(),
             allow_http: true,
         };
         Self {

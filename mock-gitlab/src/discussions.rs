@@ -154,7 +154,7 @@ async fn start(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let user = caller.writer()?;
     let mut gitlab = mock.gitlab();
-    let at = find(&gitlab, Some(user), &project, &iid)?;
+    let at = find_to_write(&gitlab, user, &project, &iid)?;
     let body = read_body(&params)?;
     let position = match params.inside("position")? {
         Some(position) => Some(Position::read(&position, &gitlab.merge_requests[at])?),
@@ -183,7 +183,7 @@ async fn reply(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let user = caller.writer()?;
     let mut gitlab = mock.gitlab();
-    let at = find(&gitlab, Some(user), &project, &iid)?;
+    let at = find_to_write(&gitlab, user, &project, &iid)?;
     let in_discussion = find_discussion(&gitlab.merge_requests[at], &id)?;
     let body = read_body(&params)?;
     let mut note = gitlab.new_note(Kind::Thread, user, &body, Utc::now());
@@ -219,7 +219,7 @@ async fn resolve(
 ) -> ApiResult<Json<Value>> {
     let user = caller.writer()?;
     let mut gitlab = mock.gitlab();
-    let at = find(&gitlab, Some(user), &project, &iid)?;
+    let at = find_to_write(&gitlab, user, &project, &iid)?;
     params.require(&["resolved"])?;
     let resolved = params.flag("resolved")? == Some(true);
     let in_discussion = find_discussion(&gitlab.merge_requests[at], &id)?;
@@ -247,7 +247,7 @@ async fn edit(
 ) -> ApiResult<Json<Value>> {
     let user = caller.writer()?;
     let mut gitlab = mock.gitlab();
-    let at = find(&gitlab, Some(user), &project, &iid)?;
+    let at = find_to_write(&gitlab, user, &project, &iid)?;
     match (params.has("body"), params.has("resolved")) {
         (true, true) => {
             return Err(ApiError::invalid("body, resolved are mutually exclusive"));
@@ -298,7 +298,7 @@ async fn delete(
 ) -> ApiResult<StatusCode> {
     let user = caller.writer()?;
     let mut gitlab = mock.gitlab();
-    let at = find(&gitlab, Some(user), &project, &iid)?;
+    let at = find_to_write(&gitlab, user, &project, &iid)?;
     let (in_discussion, in_notes) = find_note(&gitlab.merge_requests[at], &id, &note)?;
     let merge_request = &gitlab.merge_requests[at];
     let note = &merge_request.discussions[in_discussion].notes[in_notes];
@@ -312,6 +312,17 @@ async fn delete(
         discussions.remove(in_discussion);
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Finds a merge request that the user may write in: when it's locked, only members may.
+fn find_to_write(gitlab: &Gitlab, user: u64, project: &str, iid: &str) -> ApiResult<usize> {
+    let at = find(gitlab, Some(user), project, iid)?;
+    let merge_request = &gitlab.merge_requests[at];
+    let member = gitlab.project(merge_request.project).level(Some(user)) > 0;
+    if merge_request.locked && !member {
+        return Err(ApiError::forbidden());
+    }
+    Ok(at)
 }
 
 fn find_discussion(merge_request: &MergeRequest, id: &str) -> ApiResult<usize> {

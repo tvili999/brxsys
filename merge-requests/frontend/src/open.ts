@@ -1,11 +1,14 @@
 import { Nonsense, readError, readFiles, readProvider, readReview, webAddress, type Files, type Provider, type Review } from './contract'
 
+/** A call that isn't only reading. */
+export type Change = { method: 'POST' | 'PUT' | 'DELETE'; body?: unknown }
+
 /** What opening an address needs of the system. */
 export type System = {
   /** The names of the packages that are review providers. Null when nobody is signed in. */
   providers: () => Promise<string[] | null>
   /** Asks a package as the signed-in user. */
-  ask: (pkg: string, path: string, timeoutMs: number) => Promise<Response>
+  ask: (pkg: string, path: string, timeoutMs: number, change?: Change) => Promise<Response>
 }
 
 /** A provider's package, and what it says it is. */
@@ -29,8 +32,8 @@ export type Outcome =
   | { state: 'failed'; problem: Problem }
 
 /** The contract's limits. */
+export const TIMEOUT_MS = 60_000
 const PROVIDER_TIMEOUT_MS = 10_000
-const TIMEOUT_MS = 60_000
 
 /** How much of the address the provider's fits, or 0 when it isn't the provider's. */
 function fit(address: URL, provider: Provider): number {

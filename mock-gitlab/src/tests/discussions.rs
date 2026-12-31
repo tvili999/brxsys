@@ -135,6 +135,27 @@ async fn who_isnt_in_the_project_comments_but_doesnt_resolve() {
 }
 
 #[tokio::test]
+async fn only_members_comment_when_its_locked() {
+    let client = Client::new();
+    let path = "/api/v4/projects/103/merge_requests/2";
+    let body = json!({ "body": "Typo" });
+    let discussions = format!("{path}/discussions");
+    for (token, status, level) in [
+        ("mock-anna", 201, json!({ "access_level": 30 })),
+        ("mock-cara", 403, Value::Null),
+    ] {
+        let started = client.call("POST", &discussions, token, body.clone()).await;
+        assert_eq!(started.status, status);
+        let read = client.get(path, token).await;
+        assert_eq!(read.json["discussion_locked"], true);
+        let project = client.get("/api/v4/projects/103", token).await;
+        assert_eq!(project.json["permissions"]["project_access"], level);
+    }
+    let hidden = client.get("/api/v4/projects/101", "mock-cara").await;
+    assert_eq!(message(&hidden), (404, "404 Project Not Found"));
+}
+
+#[tokio::test]
 async fn a_token_that_only_reads_cant_comment() {
     let client = Client::new();
     let answer = client

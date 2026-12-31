@@ -4,6 +4,8 @@
   position: sticky;
   top: 0;
   display: flex;
+  flex-direction: column;
+  gap: 10px;
   max-height: 100dvh;
   padding: 10px;
   border-radius: var(--bx-radius-card);
@@ -88,6 +90,21 @@
   margin-left: auto;
 }
 
+.tree-talk {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--bx-accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tree-talk + .line-counts {
+  margin-left: 0;
+}
+
 .tree-row[aria-current] {
   background: var(--bx-surface);
   color: var(--bx-text);
@@ -99,6 +116,10 @@
   .tree-row:not([aria-current]):hover {
     background: var(--bx-surface-3);
   }
+}
+
+.tree-panel > .switch {
+  align-self: flex-start;
 }
 
 .files-sheet-title {
