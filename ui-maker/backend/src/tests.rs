@@ -663,3 +663,24 @@ async fn only_a_user_changes_the_settings_to_what_there_is() {
     assert_eq!(test.set("PUT", "slow", choice).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(test.level(0).await["chosen"], Value::Null);
 }
+
+#[tokio::test]
+async fn usage_is_of_each_level_in_the_last_30_days() {
+    let test = Test::new().await;
+    for (description, level) in [("a", "fast"), ("a", "fast"), ("b", "fast"), ("c", "fast"), ("a", "capable")] {
+        let params = json!({ "description": description, "input": {}, "level": level });
+        test.made(&test.make_from(1, params).await).await;
+    }
+    let db = db::open(&test.dir.path().join("test.db")).await.unwrap();
+    for (design, age) in [(1, "-31 days"), (2, "-29 days")] {
+        sqlx::query("UPDATE designs SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?) WHERE id = ?")
+            .bind(age)
+            .bind(design)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let usage = |uis: i64| json!({ "uis": uis, "input_tokens": 5 * uis, "output_tokens": 7 * uis });
+    assert_eq!(test.level(0).await["usage"], usage(2));
+    assert_eq!(test.level(1).await["usage"], usage(1));
+}

@@ -1,5 +1,5 @@
-//! Which model each level uses: what the package's settings page shows and changes. It's the same for
-//! everyone.
+//! Which model each level uses, and how much it was used: what the package's settings page shows and
+//! changes. They're the same for everyone.
 
 use axum::{
     Json, Router,
@@ -32,6 +32,15 @@ pub struct Chosen {
     /// The model's name when it was chosen, for when it isn't there any more.
     pub name: String,
     pub effort: Option<String>,
+}
+
+/// What a level's model wrote in the last 30 days, for every user.
+#[derive(Default, FromRow, Serialize)]
+struct Usage {
+    /// Corrections and fixes count too. A UI that's used again doesn't.
+    uis: i64,
+    input_tokens: i64,
+    output_tokens: i64,
 }
 
 impl Settings {
@@ -68,6 +77,18 @@ impl Settings {
             .await
             .map(drop)
     }
+
+    async fn usage(&self, level: Level) -> sqlx::Result<Usage> {
+        sqlx::query_as(
+            "SELECT count(*) AS uis, coalesce(sum(input_tokens), 0) AS input_tokens,
+                    coalesce(sum(output_tokens), 0) AS output_tokens
+             FROM designs
+             WHERE level = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')",
+        )
+        .bind(level)
+        .fetch_one(&self.db)
+        .await
+    }
 }
 
 /// The settings page's API, under `/api`.
@@ -94,6 +115,7 @@ struct LevelView {
     uses: Option<Uses>,
     /// Why there's none.
     problem: Option<String>,
+    usage: Usage,
 }
 
 #[derive(Serialize)]
@@ -175,6 +197,7 @@ async fn view(_: User, State(settings): State<Settings>) -> Result<Json<View>, A
             chosen,
             uses,
             problem,
+            usage: settings.usage(level).await?,
         });
     }
     let providers = providers.unwrap_or_default().into_iter().map(ProviderView::from).collect();
