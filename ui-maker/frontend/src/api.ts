@@ -3,8 +3,14 @@ import { session } from './session'
 /** A UI as the backend has it (see `uis.rs`). */
 export type View =
   | { state: 'making'; written: number; fixing: boolean }
-  | { state: 'ready'; design: number; html: string }
-  | { state: 'failed'; error: string }
+  /** `fixing` is how many bytes there are of the fix the user asked for, while it's written, and
+   * `error` why the last one failed. */
+  | { state: 'ready'; design: number; html: string; can_go_back: boolean; fixing?: number; error?: string }
+  /** `design` is the code that failed, if there's any. */
+  | { state: 'failed'; error: string; design?: number }
+
+/** What the user has fixed: the design they saw, what they say is wrong, and the errors it had. */
+export type Complaint = { design: number; wrong: string; errors: string[] }
 
 /** What the page needs from outside to show a UI. */
 export type Api = {
@@ -14,6 +20,10 @@ export type Api = {
   broken: (reference: string, design: number, error: string) => Promise<void>
   /** Makes one that failed again. */
   retry: (reference: string) => Promise<void>
+  /** Has one that the user says something is wrong with written again. */
+  fix: (reference: string, complaint: Complaint) => Promise<void>
+  /** Shows the one again that `design` replaced. */
+  back: (reference: string, design: number) => Promise<void>
   /** The UI kit's styles, for the frame. */
   styles: () => Promise<string>
 }
@@ -32,5 +42,7 @@ export const api: Api = {
   view: async (reference) => ((await (await call(reference))?.json()) as View | undefined) ?? null,
   broken: async (reference, design, error) => void (await call(reference, '/broken', { design, error })),
   retry: async (reference) => void (await call(reference, '/retry')),
+  fix: async (reference, complaint) => void (await call(reference, '/fix', complaint)),
+  back: async (reference, design) => void (await call(reference, '/back', { design })),
   styles: async () => (await import('@brxsys/ui-kit/standalone.css?inline')).default,
 }

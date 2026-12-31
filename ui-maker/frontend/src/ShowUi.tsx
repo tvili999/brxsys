@@ -62,6 +62,7 @@ function Made({ context }: { context: UiContext }) {
         input={(context.params as { input?: unknown } | null)?.input}
         onStarted={() => setShown(design)}
         onBroken={(error) => making.broken(design, error)}
+        onError={(error) => making.heardError(design, error)}
       />
     </>
   )
