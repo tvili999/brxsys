@@ -75,6 +75,25 @@ impl ApiError {
         Self::new(StatusCode::FORBIDDEN, json!({ "message": "403 Forbidden" }))
     }
 
+    pub fn forbidden_as(reason: &str) -> Self {
+        let message = format!("403 Forbidden - {reason}");
+        Self::new(StatusCode::FORBIDDEN, json!({ "message": message }))
+    }
+
+    pub fn not_mergeable() -> Self {
+        let message = json!({ "message": "405 Method Not Allowed" });
+        Self::new(StatusCode::METHOD_NOT_ALLOWED, message)
+    }
+
+    pub fn conflict(message: &str) -> Self {
+        Self::new(StatusCode::CONFLICT, json!({ "message": message }))
+    }
+
+    pub fn cannot_be_merged() -> Self {
+        let message = json!({ "message": "Branch cannot be merged" });
+        Self::new(StatusCode::UNPROCESSABLE_ENTITY, message)
+    }
+
     /// No token, or one GitLab doesn't know.
     pub fn unauthorized() -> Self {
         Self::new(

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     Shared,
     auth::Caller,
+    commits::merge_request_commit_json,
     diff::{Content, File},
     error::{ApiError, ApiResult},
     merge_requests::{PATH, find},
@@ -24,16 +25,17 @@ pub fn router() -> Router<Shared> {
         .route(&format!("{PATH}/versions"), get(versions))
         .route(&format!("{PATH}/versions/{{version}}"), get(version))
         .route(&format!("{PATH}/diffs"), get(diffs))
+        .route(&format!("{PATH}/commits"), get(commits))
 }
 
 #[derive(Deserialize)]
-struct DiffForm {
+pub struct DiffForm {
     /// `true` for diffs that start with the file names.
     unidiff: Option<String>,
 }
 
 impl DiffForm {
-    fn headers(&self) -> bool {
+    pub fn headers(&self) -> bool {
         matches!(self.unidiff.as_deref(), Some("true" | "1"))
     }
 }
@@ -70,28 +72,13 @@ async fn version(
         .iter()
         .find(|version| version.id == id)
         .ok_or_else(ApiError::no_record)?;
-    let author = gitlab.user(merge_request.author);
-    let head = &version.refs.head;
-    let commit = json!({
-        "id": head,
-        "short_id": head[..8],
-        "created_at": time(version.created_at),
-        "parent_ids": [],
-        "title": merge_request.title,
-        "message": merge_request.title,
-        "author_name": author.name,
-        "author_email": format!("{}@example.com", author.username),
-        "authored_date": time(version.created_at),
-        "committer_name": author.name,
-        "committer_email": format!("{}@example.com", author.username),
-        "committed_date": time(version.created_at),
-    });
+    let project = gitlab.project(merge_request.project);
+    let refs = &version.refs;
+    let commits = project.repository.commits_between(&refs.base, &refs.head);
     let mut body = version_json(merge_request, version);
-    body["commits"] = version
-        .files
-        .iter()
-        .take(1)
-        .map(|_| commit.clone())
+    body["commits"] = commits
+        .into_iter()
+        .map(|commit| merge_request_commit_json(commit, project, &mock.url.base))
         .collect();
     body["diffs"] = version
         .files
@@ -116,6 +103,23 @@ async fn diffs(
     Ok(paging.answer(files, |file| file_json(file, form.headers())))
 }
 
+async fn commits(
+    State(mock): State<Shared>,
+    caller: Caller,
+    Path((project, iid)): Path<(String, String)>,
+    paging: Paging,
+) -> ApiResult<Response> {
+    let user = caller.reader()?;
+    let gitlab = mock.gitlab();
+    let merge_request = &gitlab.merge_requests[find(&gitlab, user, &project, &iid)?];
+    let project = gitlab.project(merge_request.project);
+    let refs = &merge_request.latest().refs;
+    let commits = project.repository.commits_between(&refs.base, &refs.head);
+    Ok(paging.answer(&commits, |commit| {
+        merge_request_commit_json(commit, project, &mock.url.base)
+    }))
+}
+
 fn version_json(merge_request: &MergeRequest, version: &Version) -> Value {
     let empty = version.files.is_empty();
     json!({
@@ -131,7 +135,7 @@ fn version_json(merge_request: &MergeRequest, version: &Version) -> Value {
     })
 }
 
-fn file_json(file: &File, headers: bool) -> Value {
+pub fn file_json(file: &File, headers: bool) -> Value {
     let mode = |there| if there { "100644" } else { "0" };
     json!({
         "diff": file.diff(headers),

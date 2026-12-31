@@ -11,12 +11,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    Shared,
+    Mock, Shared,
     diff::{self, Content, File, Kind, Line},
     discussions::discussion_json,
     error::{ApiError, ApiResult},
     merge_requests::{PATH, locate},
-    model::{Gitlab, MergeRequest, Token, Version, time},
+    model::{Gitlab, MergeRequest, Project, Token, Version, time},
 };
 
 /// The page shows what others sent, so nothing but its own script may run.
@@ -35,6 +35,7 @@ pub fn router() -> Router<Shared> {
             "/merge-request.js",
             script(include_str!("page/merge-request.js")),
         )
+        .route("/merging.js", script(include_str!("page/merging.js")))
         .route("/failures.js", script(include_str!("page/failures.js")))
         .route("/requests.js", script(include_str!("page/requests.js")))
         .route("/page.css", text("text/css", include_str!("page/page.css")))
@@ -66,7 +67,25 @@ async fn other(State(mock): State<Shared>, uri: Uri) -> Response {
         let project = project.replace('/', "%2F");
         return Redirect::to(&format!("{base}/#/mr/{project}/{iid}")).into_response();
     }
+    if let Some((_, pipeline)) = path.split_once("/-/pipelines/") {
+        let gitlab = mock.gitlab();
+        if let Some(merge_request) = gitlab.merge_request_of_pipeline(pipeline) {
+            let project = gitlab.project(merge_request.project).path;
+            let project = project.replace('/', "%2F");
+            let iid = merge_request.iid;
+            return Redirect::to(&format!("{base}/#/mr/{project}/{iid}")).into_response();
+        }
+    }
+    if leads_to_a_project(&mock, path) {
+        return Redirect::to(&format!("{base}/#/")).into_response();
+    }
     (StatusCode::NOT_FOUND, "The mock GitLab has no such page.\n").into_response()
+}
+
+fn leads_to_a_project(mock: &Mock, path: &str) -> bool {
+    let project = path.split_once("/-/").map_or(path, |(project, _)| project);
+    let gitlab = mock.gitlab();
+    gitlab.projects.iter().any(|it| it.path == project)
 }
 
 async fn state(State(mock): State<Shared>) -> Json<Value> {
@@ -83,7 +102,10 @@ async fn state(State(mock): State<Shared>) -> Json<Value> {
             "tokens": tokens.map(token_json).collect::<Vec<_>>(),
         })
     });
-    let projects = gitlab.projects.iter().map(|project| {
+    let is_empty = |id| !gitlab.merge_requests.iter().any(|it| it.project == id);
+    let mut projects: Vec<&Project> = gitlab.projects.iter().collect();
+    projects.sort_by_key(|project| is_empty(project.id));
+    let projects = projects.into_iter().map(|project| {
         let all = gitlab.merge_requests.iter();
         let merge_requests = all.filter(|it| it.project == project.id);
         let members = project.members.iter().map(|(user, _)| gitlab.user(*user));
@@ -126,6 +148,7 @@ fn summary_json(gitlab: &Gitlab, merge_request: &MergeRequest) -> Value {
         "iid": merge_request.iid,
         "title": merge_request.title,
         "state": merge_request.state,
+        "merge_status": gitlab.detailed_merge_status(merge_request),
         "author": gitlab.user(merge_request.author).username,
         "files": merge_request.latest().files.len(),
         "versions": merge_request.versions.len(),
@@ -163,6 +186,18 @@ async fn merge_request(
         body
     });
     let mut body = summary_json(&gitlab, merge_request);
+    body["pipeline"] = json!(merge_request.pipeline_status());
+    body["conflicts"] = gitlab.has_conflicts(merge_request).into();
+    body["rebasing"] = merge_request.rebase.is_some().into();
+    body["merge_error"] = json!(merge_request.merge_error);
+    body["made_to_conflict"] = merge_request.made_to_conflict.into();
+    body["made_merge_status"] = json!(merge_request.made_merge_status);
+    body["merged_by"] = json!(
+        merge_request
+            .merged
+            .as_ref()
+            .map(|it| gitlab.user(it.by).username)
+    );
     body["project"] = gitlab.project(merge_request.project).path.into();
     body["description"] = merge_request.description.into();
     body["shown_version"] = version.id.into();

@@ -31,19 +31,26 @@ function mergeRequests(state) {
       { class: 'muted' },
       project.public ? 'Everyone sees it' : `Only ${project.members.join(' and ')} can see it`,
     ),
-    table(
-      ['', 'Title', 'By', 'State', 'Files', 'Versions', 'Threads'],
-      project.merge_requests.map((it) => [
-        `!${it.iid}`,
-        h('a', { href: `#/mr/${encodeURIComponent(project.path)}/${it.iid}` }, it.title),
-        it.author,
-        it.state,
-        it.files,
-        it.versions,
-        it.threads ? `${it.threads} (${it.open_threads} open)` : '',
-      ]),
-    ),
+    project.merge_requests.length
+      ? mergeRequestTable(project)
+      : h('p', { class: 'muted' }, 'It has no merge requests.'),
   ])
+}
+
+function mergeRequestTable(project) {
+  return table(
+    ['', 'Title', 'By', 'State', 'Merging', 'Files', 'Versions', 'Threads'],
+    project.merge_requests.map((it) => [
+      `!${it.iid}`,
+      h('a', { href: `#/mr/${encodeURIComponent(project.path)}/${it.iid}` }, it.title),
+      it.author,
+      it.state,
+      it.merge_status,
+      it.files,
+      it.versions,
+      it.threads ? `${it.threads} (${it.open_threads} open)` : '',
+    ]),
+  )
 }
 
 function users(state) {
