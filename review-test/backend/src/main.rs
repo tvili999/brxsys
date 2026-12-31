@@ -3,6 +3,7 @@
 
 mod api;
 mod diff;
+mod merging;
 mod pages;
 mod projects;
 mod samples;

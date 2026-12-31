@@ -15,6 +15,7 @@ import { FilesSheet } from './FilesSheet'
 import { FileTree } from './FileTree'
 import { listed, type Thing } from './grouped'
 import { useKeptPlace } from './keepPlace'
+import { MergeDialog } from './MergeDialog'
 import { Loading } from './Notice'
 import type { Known } from './open'
 import { system } from './session'
@@ -24,6 +25,7 @@ import { useCommits } from './useCommits'
 import { DeskContext, useTalk } from './useDesk'
 import { scrollToElement, useFiles } from './useFiles'
 import { useLayout } from './useLayout'
+import { useMerging } from './useMerging'
 import { WriteSheet, type News } from './WriteSheet'
 
 type ChangesViewProps = {
@@ -39,10 +41,12 @@ type ChangesViewProps = {
   titled: boolean
   /** Told on top, and where a phone hides that. */
   news: News | null
+  lookAgain: () => void
+  showNewer: () => void
 }
 
 /** A merge request: what it is on top, its files and comments on the left, and the changes. */
-export function ChangesView({ review, files, provider, address, commit, onCommit, onConnect, titled, news }: ChangesViewProps) {
+export function ChangesView({ review, files, provider, address, commit, onCommit, onConnect, titled, news, lookAgain, showNewer }: ChangesViewProps) {
   const providerName = provider.name || provider.pkg
   const { layout, small, phone, choose } = useLayout()
   const at = useMemo(() => ({ system, provider, address }), [provider, address])
@@ -54,6 +58,7 @@ export function ChangesView({ review, files, provider, address, commit, onCommit
   const connect = useCallback((page: string) => onConnect(provider, page), [onConnect, provider])
   const talk = useTalk({ at, review, items, connect, sheet: phone })
   const { desk, grouped } = talk
+  const merging = useMerging({ at, review, knowsOfNewer: news !== null, lookAgain, showNewer })
   useKeptPlace()
 
   const [panel, setPanel] = useState<Panel>('files')
@@ -125,6 +130,8 @@ export function ChangesView({ review, files, provider, address, commit, onCommit
           review={review}
           files={showsAll ? files : null}
           providerName={providerName}
+          merging={merging}
+          small={small}
           titled={titled}
           layout={small ? null : layout}
           onLayout={choose}
@@ -191,6 +198,7 @@ export function ChangesView({ review, files, provider, address, commit, onCommit
             {writing && !writing.draft?.sent && <WriteSheet thing={writing} items={items} news={news} />}
           </>
         )}
+        <MergeDialog view={merging} review={review} commits={commits.oldestFirst?.length ?? null} drafts={desk.drafts} service={providerName} />
         {phone && commits.oldestFirst && (
           <FilesSheet open={commits.isOpen} onClose={commits.close} title="Commits">
             <CommitList oldestFirst={commits.oldestFirst} picked={shown.kind === 'commit' ? shown.commit.id : null} onPick={pickCommit} />

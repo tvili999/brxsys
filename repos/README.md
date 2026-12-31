@@ -2,7 +2,7 @@
 
 Shows a merge request's changed files in a tree, their changes, and what's said about them, all together
 or commit by commit. Users
-comment on lines or on the whole merge request, answer, and resolve, under their own name. It knows no GitLab and no GitHub: a merge request comes from a provider package, found by
+comment on lines or on the whole merge request, answer, resolve, and merge, under their own name. It knows no GitLab and no GitHub: a merge request comes from a provider package, found by
 its label, and the contract of those is in [`provider-api`](provider-api/README.md).
 
 - **In a task of the kanban**, as the tab "Changes" of tasks that have `mr` metadata: the merge request's
@@ -39,6 +39,7 @@ asked again every 30 seconds. Projects are found in the providers whose `project
 | `pageHash.ts` | What the page's address says after the `#` |
 | `discussions.ts`, `places.ts`, `grouped.ts` | Reading the discussions, and finding where each is: at its lines, or listed as outdated |
 | `kept.ts`, `drafts.ts`, `arrived.ts`, `talk.ts` | Writing: what's kept in the browser, whether a comment arrived, and sending it once |
+| `merging.ts`, `merger.ts` | Reading whether it can be merged, with the words for why not, and merging and rebasing it once |
 | `use*.ts` | What the views show and do: the merge request, its files, its discussions, the tree and the layout |
 | `Lines.tsx` | The lines. All have the same height, so only those near the window are drawn. The browser's own search finds only those. |
 | `keepPlace.ts` | What's being read stays where it is when something comes in above it |
@@ -64,6 +65,17 @@ asked again every 30 seconds. Projects are found in the providers whose `project
 - A comment goes to the version it was written on. Discussions and the version are asked for every 30
   seconds while the page is visible. New comments come in by themselves, new changes when the user says so.
 - Comments are Markdown by others: HTML in them is shown as text, and images are only links.
+
+## Merging
+
+- The button is there when the provider can merge and the user may. When it's off, the reason is beside or
+  under it, and the page asks more often while that can pass by itself.
+- **Only the version on the screen is merged.** It goes along with the call, and the provider refuses it when
+  there's a newer one.
+- **It's never unclear what happened.** Without a clear answer, the viewer looks whether it was merged, and only
+  then offers to try again. The dialog stays open until that's known.
+- The user's own rebase shows its new version by itself, as the changes are the same. Everyone else's waits
+  for a click, like any new version.
 
 ## Trying it
 

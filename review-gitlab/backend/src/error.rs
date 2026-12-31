@@ -21,6 +21,7 @@ impl Refusal {
                 error,
                 connect: None,
                 unsure: false,
+                outdated: false,
             },
         )
     }
@@ -36,6 +37,13 @@ impl Refusal {
     pub fn unsure(mut self) -> Self {
         self.1.unsure = true;
         self
+    }
+
+    pub fn outdated() -> Self {
+        let error = "There’s a newer version of this merge request, so nothing was done.";
+        let mut refusal = Self::new(StatusCode::CONFLICT, error);
+        refusal.1.outdated = true;
+        refusal
     }
 
     pub fn bad_form() -> Self {

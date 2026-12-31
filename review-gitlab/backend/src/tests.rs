@@ -4,6 +4,7 @@ mod accounts;
 mod commits;
 mod discussions;
 mod failures;
+mod merging;
 mod projects;
 mod reviews;
 mod security;

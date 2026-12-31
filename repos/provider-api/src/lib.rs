@@ -29,6 +29,10 @@ pub const COMMITS_PATH: &str = "/review/v1/commits";
 pub const COMMIT_PATH: &str = "/review/v1/commits/{commit}";
 pub const COMMIT_FILES_PATH: &str = "/review/v1/commits/{commit}/files";
 
+pub const MERGING_PATH: &str = "/review/v1/merging";
+pub const MERGE_PATH: &str = "/review/v1/merge";
+pub const REBASE_PATH: &str = "/review/v1/rebase";
+
 pub const PROJECTS_PATH: &str = "/review/v1/projects";
 pub const PROJECT_PATH: &str = "/review/v1/project";
 
@@ -56,6 +60,8 @@ pub struct Provider {
     pub discussions: bool,
     #[serde(default)]
     pub commits: bool,
+    #[serde(default)]
+    pub merging: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -278,6 +284,86 @@ pub struct Resolve {
     pub resolved: bool,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Merging {
+    pub version: String,
+    pub state: State,
+    pub me: String,
+    pub may_merge: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<Blocked>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<Pipeline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind: Option<u32>,
+    pub delete_branch: Choice,
+    pub squash: Choice,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged: Option<Merged>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Blocked {
+    pub why: Why,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    Behind,
+    Rebasing,
+    Checking,
+    PipelineRunning,
+    PipelineFailed,
+    Conflicts,
+    Draft,
+    Other,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Pipeline {
+    pub state: PipelineState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PipelineState {
+    Running,
+    Passed,
+    Failed,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub on: bool,
+    #[serde(default)]
+    pub fixed: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Merged {
+    pub by: String,
+    pub at: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Merge {
+    pub version: String,
+    pub delete_branch: bool,
+    pub squash: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Rebase {
+    pub version: String,
+}
+
 /// The body of every answer that isn't a success.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Error {
@@ -291,6 +377,8 @@ pub struct Error {
     /// then looks before it does it again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unsure: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outdated: bool,
 }
 
 #[cfg(test)]
@@ -321,6 +409,8 @@ mod tests {
             commits,
             discussions,
             new,
+            merging,
+            merge,
             projects,
             project,
             error,
@@ -334,6 +424,8 @@ mod tests {
         same::<Commits>(commits);
         same::<Discussions>(discussions);
         same::<NewDiscussion>(new);
+        same::<Merging>(merging);
+        same::<Merge>(merge);
         same::<Projects>(projects);
         same::<Project>(project);
         same::<Error>(error);
@@ -351,6 +443,13 @@ mod tests {
         let provider = json!({ "name": "Git", "addresses": [] });
         let provider: Provider = serde_json::from_value(provider).unwrap();
         assert!(!provider.commits);
+    }
+
+    #[test]
+    fn a_provider_that_says_nothing_of_merging_cant_merge() {
+        let provider = json!({ "name": "Git", "addresses": [] });
+        let provider: Provider = serde_json::from_value(provider).unwrap();
+        assert!(!provider.merging);
     }
 
     #[test]

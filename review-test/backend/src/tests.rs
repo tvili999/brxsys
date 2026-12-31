@@ -8,6 +8,7 @@ use tower::ServiceExt;
 
 use crate::samples;
 
+mod merging;
 mod projects;
 
 struct Client(axum::Router);
@@ -23,11 +24,24 @@ impl Client {
         path: &str,
         headers: &[(&str, &str)],
     ) -> (StatusCode, Vec<u8>) {
-        let mut request = Request::builder().method(method).uri(path);
+        self.send_with(method, path, headers, String::new()).await
+    }
+
+    async fn send_with(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: String,
+    ) -> (StatusCode, Vec<u8>) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json");
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        let request = request.body(Body::empty()).unwrap();
+        let request = request.body(Body::from(body)).unwrap();
         let response = self.0.clone().oneshot(request).await.unwrap();
         let status = response.status();
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
@@ -76,6 +90,7 @@ async fn answers_only_people() {
         &commit(41, "1"),
         &commit_files(41, "1"),
         "/api/account",
+        &merging::path("merging", 41),
     ] {
         let (status, _) = client.send("GET", path, &for_user).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");

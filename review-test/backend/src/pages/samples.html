@@ -14,6 +14,8 @@
       <ul id="samples"></ul>
       <p id="account"></p>
       <button type="button" id="change" hidden></button>
+      <p>What you merge or rebase here is only so for you, until this package restarts.</p>
+      <button type="button" id="undo">Undo it all</button>
     </main>
     <script type="module">
       import { call } from './page.js'
@@ -30,6 +32,11 @@
           await showAccount()
         })
       }
+
+      element('undo').onclick = () => attempt(async () => {
+        await call('DELETE', 'api/changes')
+        element('undo').textContent = 'Undone'
+      })
 
       const attempt = (what) => what().catch((err) => (element('error').textContent = err.message))
 

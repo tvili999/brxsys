@@ -61,6 +61,9 @@ export function Modal({
         event.preventDefault()
         onClose()
       }}
+      onClose={() => {
+        if (open) ref.current?.showModal()
+      }}
       onClick={(event) => {
         // The inner wrapper covers the whole box, so a click landing on the <dialog> itself is on the backdrop.
         if (event.target === event.currentTarget) onClose()

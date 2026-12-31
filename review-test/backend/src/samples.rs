@@ -7,7 +7,7 @@ mod large;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use brxsys_review_provider_api::{Commit, Commits, File, Files, Review, State};
+use brxsys_review_provider_api::{Commit, Commits, File, Files, Merged, Review, State};
 
 use commits::SampleCommit;
 
@@ -20,13 +20,16 @@ pub struct Sample {
     /// What it's there to show, for the package's own page.
     pub about: &'static str,
     title: &'static str,
-    state: State,
+    pub state: State,
     source_branch: &'static str,
     pub behaviour: Behaviour,
     changes: fn() -> Vec<File>,
     commits: fn() -> Vec<SampleCommit>,
     /// Whether it gets a new version every minute.
     moving: bool,
+    pub behind: u32,
+    pub rebased: bool,
+    pub merged: Option<Merged>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -100,7 +103,10 @@ impl Sample {
         commits.into_iter().enumerate().map(name).collect()
     }
 
-    fn version(&self) -> String {
+    pub fn version(&self) -> String {
+        if self.rebased {
+            return "2".into();
+        }
         if !self.moving {
             return "1".into();
         }
@@ -127,6 +133,9 @@ pub fn all() -> Vec<Sample> {
         changes,
         commits,
         moving: false,
+        behind: 0,
+        rebased: false,
+        merged: None,
     };
     const AUTOMATION: &str = "Run a stage’s automation when a card enters it";
     vec![
@@ -150,6 +159,10 @@ pub fn all() -> Vec<Sample> {
         },
         Sample {
             state: State::Merged,
+            merged: Some(Merged {
+                by: "Ben Example".into(),
+                at: "2026-05-04T10:00:00Z".into(),
+            }),
             ..sample(
                 43,
                 "300 files with 20,000 changed lines",
@@ -208,12 +221,15 @@ pub fn all() -> Vec<Sample> {
                 commits::of_automation,
             )
         },
-        sample(
-            49,
-            "120 commits",
-            "Write a note every hour",
-            commits::files_of_many,
-            commits::many,
-        ),
+        Sample {
+            behind: 113,
+            ..sample(
+                49,
+                "120 commits, and has to be rebased before it can be merged",
+                "Write a note every hour",
+                commits::files_of_many,
+                commits::many,
+            )
+        },
     ]
 }
