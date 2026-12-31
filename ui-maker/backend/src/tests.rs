@@ -23,6 +23,24 @@ use crate::{app, db, maker::Maker, models::Models};
 struct Provider {
     asked: Arc<Mutex<Vec<MessagesRequest>>>,
     failing: Arc<Mutex<Option<&'static str>>>,
+    /// The packages that aren't installed any more.
+    gone: Arc<Mutex<Vec<&'static str>>>,
+}
+
+async fn packages(State(provider): State<Provider>) -> Json<Vec<Value>> {
+    let gone = provider.gone.lock().await;
+    let all = [
+        ("dev_first", "tunnel", "2026-01-01T00:00:00Z"),
+        ("newer", "package", "2026-02-02T00:00:00Z"),
+        ("mute", "package", "2026-01-01T00:00:00Z"),
+        ("older", "package", "2026-01-02T00:00:00Z"),
+        ("local", "package", "2026-03-03T00:00:00Z"),
+    ];
+    let there = all.iter().filter(|(name, ..)| !gone.contains(name));
+    let package = |(name, kind, at): &(&str, &str, &str)| {
+        json!({ "name": name, "kind": kind, "installed_at": at })
+    };
+    Json(there.map(package).collect())
 }
 
 async fn messages(State(provider): State<Provider>, Json(request): Json<MessagesRequest>) -> Response {
@@ -67,29 +85,21 @@ impl Test {
         let provider = Provider::default();
         let models = |ids: &'static [&'static str]| {
             get(move || async move {
-                let model = |id| json!({ "id": id, "name": id, "efforts": ["low", "high"] });
+                let model = |id: &&str| {
+                    let name = id.to_uppercase();
+                    let small = *id == "little";
+                    json!({ "id": id, "name": name, "small": small, "efforts": ["low", "high", "new"] })
+                };
                 let models: Vec<Value> = ids.iter().map(model).collect();
                 Json(json!({ "name": "P", "models": models }))
             })
         };
         let system = Router::new()
-            .route(
-                "/api/packages",
-                get(|| async {
-                    let package = |name: &str, kind: &str, at: &str| {
-                        json!({ "name": name, "kind": kind, "installed_at": at })
-                    };
-                    Json(json!([
-                        package("dev_first", "tunnel", "2026-01-01T00:00:00Z"),
-                        package("newer", "package", "2026-02-02T00:00:00Z"),
-                        package("mute", "package", "2026-01-01T00:00:00Z"),
-                        package("older", "package", "2026-01-02T00:00:00Z"),
-                    ]))
-                }),
-            )
+            .route("/api/packages", get(packages))
             .route("/pkg/dev_first/ai/v1/models", models(&["claude-sonnet-5-5"]))
             .route("/pkg/newer/ai/v1/models", models(&["claude-sonnet-5-5"]))
             .route("/pkg/older/ai/v1/models", models(&["other", "claude-sonnet-5-5", "claude-opus-5-6"]))
+            .route("/pkg/local/ai/v1/models", models(&["little", "big"]))
             .route("/pkg/older/ai/v1/messages", post(messages))
             .with_state(provider.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -129,6 +139,17 @@ impl Test {
         let status = response.status();
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    }
+
+    async fn set(&self, method: &str, level: &str, choice: Value) -> (StatusCode, Value) {
+        self.send(method, &format!("/api/settings/{level}"), USER, choice).await
+    }
+
+    /// A level as the settings page gets it: 0 is the fast one, 1 the capable one.
+    async fn level(&self, level: usize) -> Value {
+        let (status, settings) = self.send("GET", "/api/settings", USER, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        settings["levels"][level].clone()
     }
 
     /// The agent makes a UI for `user`; returns its reference.
@@ -184,6 +205,7 @@ impl Test {
     }
 }
 
+const USER: &[(&str, &str)] = &[("x-brxsys-user", "1")];
 const AGENT: &[(&str, &str)] = &[("x-brxsys-source-pkg", "agent")];
 
 async fn start(url: &str, dir: &tempfile::TempDir) -> Router {
@@ -540,4 +562,104 @@ async fn lists_its_ui_and_its_skill() {
     let text = String::from_utf8(text.to_vec()).unwrap();
     assert!(text.starts_with("---\nname: making-uis\ndescription: \"Show the user"), "{text}");
     assert!(text.contains("\"ui\": \"ui-maker/show\"") && !text.contains("{{"), "{text}");
+}
+
+#[tokio::test]
+async fn a_chosen_model_makes_the_next_ui() {
+    let mut test = Test::new().await;
+    let first = test.make(1, "A chart", json!({})).await;
+    let ui = test.made(&first).await;
+    let choice = json!({ "provider": "older", "model": "other", "effort": "high" });
+    assert_eq!(test.set("PUT", "fast", choice).await.0, StatusCode::NO_CONTENT);
+    test.restart().await;
+    let again = test.make(1, "A chart", json!({})).await;
+    assert_eq!(test.made(&again).await, ui, "those that are there stay");
+    assert_eq!(test.as_user("1", "GET", &first, Value::Null).await.1, ui);
+    let next = test.make(1, "A table", json!({})).await;
+    test.made(&next).await;
+    let without_effort = json!({ "provider": "older", "model": "other", "effort": null });
+    test.set("PUT", "fast", without_effort).await;
+    let next = test.make(1, "A list", json!({})).await;
+    test.made(&next).await;
+    assert_eq!(test.set("DELETE", "fast", Value::Null).await.0, StatusCode::NO_CONTENT);
+    let next = test.make(1, "A map", json!({})).await;
+    test.made(&next).await;
+
+    let asked = test.provider.asked.lock().await;
+    let asked: Vec<_> = asked.iter().map(|asked| (asked.model.as_str(), asked.effort)).collect();
+    let default = ("claude-sonnet-5-5", Some(Effort::Low));
+    assert_eq!(asked, [default, ("other", Some(Effort::High)), ("other", None), default]);
+}
+
+#[tokio::test]
+async fn a_chosen_model_that_is_gone_is_not_replaced() {
+    let test = Test::new().await;
+    let choice = json!({ "provider": "older", "model": "other", "effort": "low" });
+    test.set("PUT", "fast", choice.clone()).await;
+    *test.provider.gone.lock().await = vec!["older"];
+
+    let reference = test.make(1, "A chart", json!({})).await;
+    let error = "OTHER, the model chosen for fast UIs, can't be used: there's no model provider older \
+                 now. Choose another one in the settings of the UI maker";
+    assert_eq!(test.made(&reference).await, json!({ "state": "failed", "error": error }));
+    let fast = test.level(0).await;
+    assert_eq!(fast["problem"], "there's no model provider older now");
+    assert_eq!((&fast["uses"], &fast["chosen"]["name"]), (&Value::Null, &json!("OTHER")));
+    assert_eq!(test.level(1).await["uses"]["provider"], "P", "the other level goes on");
+
+    // It can't be chosen again while it's gone, and works again once it's back.
+    assert_eq!(test.set("PUT", "fast", choice).await.0, StatusCode::BAD_REQUEST);
+    test.provider.gone.lock().await.clear();
+    test.as_user("1", "POST", &format!("{reference}/retry"), Value::Null).await;
+    assert_eq!(test.made(&reference).await["state"], "ready");
+}
+
+#[tokio::test]
+async fn the_settings_say_what_is_used() {
+    let test = Test::new().await;
+    let (_, settings) = test.send("GET", "/api/settings", USER, Value::Null).await;
+    let providers = settings["providers"].as_array().unwrap();
+    let ids: Vec<_> = providers.iter().map(|provider| provider["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["mute", "older", "newer", "local", "dev_first"]);
+    assert_eq!(providers[0]["problem"], "the model provider mute doesn't answer now");
+    assert_eq!((&providers[4]["dev"], &providers[1]["dev"]), (&json!(true), &json!(false)));
+    assert_eq!(providers[1]["models"][0]["efforts"], json!(["low", "high"]), "only known ones");
+
+    let uses = |name: &str, stands_in: bool| {
+        json!({ "provider": "P", "name": name, "effort": "low", "stands_in": stands_in })
+    };
+    assert_eq!(test.level(0).await["uses"], uses("CLAUDE-SONNET-5-5", false));
+    assert_eq!(test.level(1).await["uses"], uses("CLAUDE-OPUS-5-6", false));
+    *test.provider.gone.lock().await = vec!["older", "newer", "dev_first"];
+    assert_eq!(test.level(0).await["uses"], uses("LITTLE", true));
+    assert_eq!(test.level(1).await["uses"], uses("BIG", true));
+    assert_eq!(test.level(1).await["preferred"], "Claude Opus 5.6");
+    test.provider.gone.lock().await.push("local");
+    let fast = test.level(0).await;
+    assert_eq!(fast["problem"], "there's no model provider that can answer now");
+    assert_eq!(fast["uses"], Value::Null);
+}
+
+#[tokio::test]
+async fn only_a_user_changes_the_settings_to_what_there_is() {
+    let test = Test::new().await;
+    let choice = json!({ "provider": "older", "model": "other", "effort": "low" });
+    let for_user = [USER[0], ("x-brxsys-for-user", "1"), AGENT[0]];
+    for (headers, refused) in [(AGENT, StatusCode::UNAUTHORIZED), (&for_user, StatusCode::FORBIDDEN)] {
+        for (method, path) in [("GET", ""), ("PUT", "/fast"), ("DELETE", "/fast")] {
+            let path = format!("/api/settings{path}");
+            assert_eq!(test.send(method, &path, headers, choice.clone()).await.0, refused, "{path}");
+        }
+    }
+    for (choice, said) in [
+        (json!({ "provider": "none", "model": "other" }), "there's no model provider none now"),
+        (json!({ "provider": "mute", "model": "other" }), "the model provider mute doesn't answer now"),
+        (json!({ "provider": "older", "model": "none" }), "P doesn't offer it now"),
+        (json!({ "provider": "older", "model": "other", "effort": "max" }), "OTHER doesn't have this effort"),
+        (json!({ "provider": "older", "model": "other", "effort": "new" }), "OTHER doesn't have this effort"),
+    ] {
+        assert_eq!(test.set("PUT", "fast", choice).await, (StatusCode::BAD_REQUEST, json!({ "error": said })));
+    }
+    assert_eq!(test.set("PUT", "slow", choice).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(test.level(0).await["chosen"], Value::Null);
 }

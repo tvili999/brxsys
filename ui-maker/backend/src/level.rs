@@ -14,6 +14,13 @@ pub enum Level {
     Capable,
 }
 
+/// The model a level uses when the user chose none.
+pub struct Preferred {
+    pub id: &'static str,
+    /// For people.
+    pub name: &'static str,
+}
+
 impl Level {
     pub const ALL: [Self; 2] = [Self::Fast, Self::Capable];
 
@@ -28,11 +35,10 @@ impl Level {
         Self::ALL.into_iter().find(|level| level.as_str() == value)
     }
 
-    /// The id of the model it uses when a provider has it.
-    pub fn preferred(self) -> &'static str {
+    pub fn preferred(self) -> Preferred {
         match self {
-            Self::Fast => "claude-sonnet-5-5",
-            Self::Capable => "claude-opus-5-6",
+            Self::Fast => Preferred { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+            Self::Capable => Preferred { id: "claude-opus-5-6", name: "Claude Opus 5.6" },
         }
     }
 }

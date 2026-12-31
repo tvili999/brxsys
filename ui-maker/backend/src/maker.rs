@@ -18,6 +18,7 @@ use crate::{
     level::Level,
     models::{Models, message},
     request::Request,
+    settings::Settings,
 };
 
 /// How many times a UI that breaks is written again before it counts as failed.
@@ -35,6 +36,7 @@ type Lock = Arc<tokio::sync::Mutex<()>>;
 pub struct Maker {
     db: SqlitePool,
     models: Models,
+    pub settings: Settings,
     /// How many bytes there are of the UIs being written, by the UI's id.
     progress: Arc<Mutex<HashMap<i64, usize>>>,
     /// One for each user and key being made, so of two equal requests the second uses what the
@@ -95,6 +97,7 @@ impl Maker {
         .execute(&db)
         .await?;
         Ok(Self {
+            settings: Settings::new(db.clone(), models.clone()),
             db,
             models,
             progress: Arc::default(),
@@ -381,9 +384,10 @@ impl Maker {
             messages.push(message(Role::Assistant, html.clone()));
             messages.push(message(Role::User, said.clone()));
         }
+        let chosen = self.settings.chosen(ui.level).await.map_err(failed)?;
         let started = Instant::now();
         let progress = |bytes| self.set_progress(ui.id, Some(bytes));
-        let written = self.models.write(ui.level, messages, progress).await?;
+        let written = self.models.write(ui.level, chosen.as_ref(), messages, progress).await?;
         let took = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
         tracing::info!(ui = ui.id, level = ui.level.as_str(), model = written.model, took_ms = took, "made a UI");
         let usage = written.usage;
