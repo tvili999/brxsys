@@ -1,12 +1,17 @@
 # Making a UI for a reply
 
-`ui_create` with `{{package}}/show` shows something the user can look at and play with. Then link it
-alone on its line, as its result says.
+`ui_create` with one of these, then link it alone on its line, as its result says:
+
+- `{{package}}/show` shows something the user can look at and play with.
+- `{{package}}/ask` is answered by the user. What they send comes back as their next message.
 
 **When:** clicking, pointing or comparing beats reading. A chart whose exact values matter, a table to
 filter or sort, options side by side, a calculation with sliders. Not for what a sentence, a Markdown
 table or a Mermaid diagram shows well, and not in an automation, where nobody looks. A new one takes
-the user some seconds of waiting. It can't take an answer: ask in the reply.
+the user some seconds of waiting.
+
+**When to ask with one:** the user has several things to decide, pick, order, sort or set at once. Ask a single
+question, or one whose answer is mostly text, in the reply.
 
 **Params**
 
@@ -15,12 +20,14 @@ the user some seconds of waiting. It can't take an answer: ask in the reply.
   shape shows at once. So use the same words again for the same kind of thing. At most 4000 characters.
 - `input`: the data, an object of at most 15,000 bytes as JSON. Everything it shows has to be in here:
   it can't load anything. Leave out what it doesn't show, and sum up long lists.
+- `output`, only for `ask`, where it's required: the JSON Schema of the answer, an object with `properties`, at most
+  5000 bytes. See below.
 - `level`: `fast` when it's left out, which suits most UIs: a chart, a filterable table, a comparison, a few
   sliders. Ask for `capable` when the user wants something complex: a visualization with several linked parts,
   a simulation, an explorer of how something works, or a drawing no ordinary chart covers. It thinks better,
   but takes longer and costs more. Don't use it because the data is long.
 
-Never put a secret in either: they're stored with the conversation.
+Never put a secret in any of them: they're stored with the conversation.
 
 ```json
 {
@@ -35,6 +42,37 @@ Never put a secret in either: they're stored with the conversation.
   }
 }
 ```
+
+**An `ask`**
+
+```json
+{
+  "ui": "{{package}}/ask",
+  "params": {
+    "description": "Pick which tasks go into the next release and put them in order. Shows each one's title and size in days, and the total size of those picked.",
+    "input": { "tasks": [{ "id": 7, "title": "Dark mode", "days": 3 }, { "id": 9, "title": "Faster start", "days": 2 }] },
+    "output": {
+      "type": "object",
+      "properties": {
+        "task_ids": { "type": "array", "items": { "type": "integer" }, "minItems": 1, "uniqueItems": true, "title": "Tasks" }
+      },
+      "required": ["task_ids"],
+      "additionalProperties": false
+    }
+  }
+}
+```
+
+- The answer fits `output`, so say in it what you need: ids instead of titles, `enum` for choices, `minItems` when
+  something has to be picked. Each value needs a `type`. These rules can be used: `enum`, `properties`, `required`,
+  `additionalProperties`, `items`, `uniqueItems`, `minimum`, `maximum`, `minLength`, `maxLength`, `minItems` and
+  `maxItems`. A `title` is what the user reads when that value is wrong.
+- End your turn with the reply that shows it, and go on from the answer. The user may also write something else
+  instead: then go on from that.
+- It takes one answer. After that it stays in the chat with what they chose, and can't be changed. To ask again,
+  make another one.
+- **Never ask for a secret** (a password, a token, a key): that's refused, because you'd read the answer, and it's
+  stored. Use the UI `request` of the package `vault` for it, as its skill `vault/secrets` says.
 
 While it's made, the page shows how far it is, and when it fails, why, with a button to try again. You
 don't hear of either. When something in a UI doesn't work or looks wrong, the user can have it fixed in its
