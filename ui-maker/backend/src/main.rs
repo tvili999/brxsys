@@ -1,11 +1,14 @@
 mod db;
 mod error;
+mod level;
 mod maker;
 mod models;
 mod request;
+mod settings;
 mod shape;
 mod skills;
 mod spa;
+mod system;
 mod uis;
 mod user;
 
@@ -26,7 +29,10 @@ async fn health() -> Json<Value> {
 }
 
 fn app(maker: Maker, static_dir: Option<PathBuf>) -> Router {
-    let api = Router::new().route("/health", get(health)).merge(uis::api());
+    let api = Router::new()
+        .route("/health", get(health))
+        .merge(uis::api())
+        .merge(settings::api().with_state(maker.settings.clone()));
     // The app's own API under /api; what the agent calls at its own paths.
     let router = Router::new()
         .nest("/api", api)
@@ -79,6 +85,7 @@ async fn main() {
         .await
         .expect("failed to bind listener");
     tracing::info!(%addr, ?static_dir, "listening");
+    tokio::spawn(system::register_pages());
     axum::serve(listener, app(maker, static_dir))
         .with_graceful_shutdown(shutdown_signal())
         .await

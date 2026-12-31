@@ -15,8 +15,10 @@ use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
 use crate::{
+    level::Level,
     models::{Models, message},
     request::Request,
+    settings::Settings,
 };
 
 /// How many times a UI that breaks is written again before it counts as failed.
@@ -34,6 +36,7 @@ type Lock = Arc<tokio::sync::Mutex<()>>;
 pub struct Maker {
     db: SqlitePool,
     models: Models,
+    pub settings: Settings,
     /// How many bytes there are of the UIs being written, by the UI's id.
     progress: Arc<Mutex<HashMap<i64, usize>>>,
     /// One for each user and key being made, so of two equal requests the second uses what the
@@ -48,6 +51,7 @@ pub struct Ui {
     description: String,
     input: String,
     key: String,
+    level: Level,
     pub state: String,
     pub design_id: Option<i64>,
     pub fixes: i64,
@@ -93,6 +97,7 @@ impl Maker {
         .execute(&db)
         .await?;
         Ok(Self {
+            settings: Settings::new(db.clone(), models.clone()),
             db,
             models,
             progress: Arc::default(),
@@ -107,14 +112,15 @@ impl Maker {
         let key = request.key();
         let design = self.design_for(user, &key, 0).await?;
         let ui: Ui = sqlx::query_as(
-            "INSERT INTO uis (reference, user_id, description, input, key, state, design_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *",
+            "INSERT INTO uis (reference, user_id, description, input, key, level, state, design_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
         )
         .bind(&reference)
         .bind(user)
         .bind(&request.description)
         .bind(request.input.to_string())
         .bind(key)
+        .bind(request.level)
         .bind(if design.is_some() { "ready" } else { "making" })
         .bind(design)
         .fetch_one(&self.db)
@@ -371,26 +377,29 @@ impl Maker {
         let request = Request {
             description: ui.description.clone(),
             input: serde_json::from_str(&ui.input).unwrap_or_default(),
+            level: ui.level,
         };
         let mut messages = vec![message(Role::User, request.message())];
         if let Some(Correction { html, said, .. }) = correction {
             messages.push(message(Role::Assistant, html.clone()));
             messages.push(message(Role::User, said.clone()));
         }
+        let chosen = self.settings.chosen(ui.level).await.map_err(failed)?;
         let started = Instant::now();
         let progress = |bytes| self.set_progress(ui.id, Some(bytes));
-        let written = self.models.write(messages, progress).await?;
+        let written = self.models.write(ui.level, chosen.as_ref(), messages, progress).await?;
         let took = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
-        tracing::info!(ui = ui.id, model = written.model, took_ms = took, "made a UI");
+        tracing::info!(ui = ui.id, level = ui.level.as_str(), model = written.model, took_ms = took, "made a UI");
         let usage = written.usage;
         let tokens = |count: u64| i64::try_from(count).unwrap_or(i64::MAX);
         sqlx::query_scalar(
-            "INSERT INTO designs (user_id, key, html, provider, model, effort, input_tokens,
+            "INSERT INTO designs (user_id, key, level, html, provider, model, effort, input_tokens,
                                   output_tokens, took_ms, before_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
         .bind(ui.user_id)
         .bind(&ui.key)
+        .bind(ui.level)
         .bind(written.html)
         .bind(written.provider)
         .bind(written.model)

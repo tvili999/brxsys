@@ -6,7 +6,7 @@ use std::{env, time::Duration};
 
 use brxsys_provider_api::{
     ContentBlock, Effort, Event, LABEL, MESSAGES_PATH, MODELS_PATH, Message, MessagesRequest,
-    ModelList, Role, StopReason, Usage, VERSION, sse::Decoder,
+    Model, ModelList, Role, StopReason, Usage, VERSION, sse::Decoder,
 };
 use futures_util::future::join_all;
 use reqwest::{Method, RequestBuilder, Response};
@@ -14,10 +14,10 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::time::timeout;
 
+use crate::{level::Level, settings::Chosen};
+
 /// What a model that writes UIs is told.
 const PROMPT: &str = include_str!("prompt.md");
-/// The model used when a provider has it: quick, and good enough at this.
-const PREFERRED: &str = "claude-sonnet-5-5";
 /// The biggest a UI may be, in bytes. One that gets there won't end well.
 const MAX_HTML_BYTES: usize = 60_000;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -40,6 +40,72 @@ struct Choice {
     provider: String,
     model: String,
     effort: Option<Effort>,
+}
+
+/// A package that offers models.
+pub struct Provider {
+    /// The package's name.
+    pub id: String,
+    /// It's tunnelled in for development.
+    pub dev: bool,
+    /// Its models, or why they aren't known.
+    pub list: Result<ModelList, String>,
+}
+
+impl Provider {
+    /// Its name for people.
+    pub fn name(&self) -> &str {
+        self.list.as_ref().map_or(&self.id, |list| &list.name)
+    }
+
+    fn models(&self) -> &[Model] {
+        self.list.as_ref().map_or(&[], |list| &list.models)
+    }
+}
+
+/// The model a level uses, of those there are.
+pub struct Picked<'a> {
+    pub provider: &'a Provider,
+    pub model: &'a Model,
+    /// `None` is the model's own default.
+    pub effort: Option<Effort>,
+}
+
+/// What `level` uses: the model the user chose and no other, or else the preferred one, of the first
+/// provider that has it. Without that, one that a provider calls small for the fast level and one it
+/// doesn't for the capable one, or else any. The error says why there's none.
+pub fn pick<'a>(
+    level: Level,
+    chosen: Option<&Chosen>,
+    providers: &'a [Provider],
+) -> Result<Picked<'a>, String> {
+    if let Some(chosen) = chosen {
+        let provider = providers
+            .iter()
+            .find(|provider| provider.id == chosen.provider)
+            .ok_or_else(|| format!("there's no model provider {} now", chosen.provider))?;
+        let list = provider.list.as_ref().map_err(Clone::clone)?;
+        let model = list
+            .models
+            .iter()
+            .find(|model| model.id == chosen.model)
+            .ok_or_else(|| format!("{} doesn't offer it now", list.name))?;
+        let effort = chosen.effort.as_deref().and_then(Effort::parse);
+        let effort = effort.filter(|effort| model.efforts.contains(effort));
+        return Ok(Picked { provider, model, effort });
+    }
+    let all = || {
+        providers
+            .iter()
+            .flat_map(|provider| provider.models().iter().map(move |model| (provider, model)))
+    };
+    let (provider, model) = all()
+        .find(|(_, model)| model.id == level.preferred().id)
+        .or_else(|| all().find(|(_, model)| model.small == (level == Level::Fast)))
+        .or_else(|| all().next())
+        .ok_or("there's no model provider that can answer now")?;
+    let effort = model.efforts.contains(&Effort::Low).then_some(Effort::Low);
+    Ok(Picked { provider, model, effort })
 }
 
 /// A UI a model wrote, and what it took.
@@ -77,14 +143,16 @@ impl Models {
         }
     }
 
-    /// Has a model answer `messages` with a UI. `on_text` hears how many bytes there are so far. An
-    /// error is for the user.
+    /// Has the model of `level`, which is `chosen` if the user chose one, answer `messages` with a UI.
+    /// `on_text` hears how many bytes there are so far. An error is for the user.
     pub async fn write(
         &self,
+        level: Level,
+        chosen: Option<&Chosen>,
         messages: Vec<Message>,
         on_text: impl Fn(usize),
     ) -> Result<Written, String> {
-        let choice = self.choose().await?;
+        let choice = self.choose(level, chosen).await?;
         let (text, usage) = timeout(TOTAL_TIMEOUT, self.answer(&choice, messages, on_text))
             .await
             .map_err(|_| "the model took too long")??;
@@ -101,40 +169,42 @@ impl Models {
         })
     }
 
-    /// The preferred model, of the provider that was installed first when several have it. Without
-    /// it, a provider's small model, or else any.
-    async fn choose(&self) -> Result<Choice, String> {
+    /// The model `level` uses now, asking only the provider of the one the user chose, if they did.
+    async fn choose(&self, level: Level, chosen: Option<&Chosen>) -> Result<Choice, String> {
+        let providers = self.providers(chosen.map(|chosen| chosen.provider.as_str())).await?;
+        let picked = pick(level, chosen, &providers).map_err(|why| match chosen {
+            Some(Chosen { name, .. }) => format!(
+                "{name}, the model chosen for {} UIs, can't be used: {why}. Choose another one in the \
+                 settings of the UI maker",
+                level.as_str()
+            ),
+            None => why,
+        })?;
+        Ok(Choice {
+            provider: picked.provider.id.clone(),
+            model: picked.model.id.clone(),
+            effort: picked.effort,
+        })
+    }
+
+    /// The model providers with their models, or `only` the one of that name. Packages come before dev
+    /// tunnels, and those installed first before the others.
+    pub async fn providers(&self, only: Option<&str>) -> Result<Vec<Provider>, String> {
         let path = format!("/api/packages?label={LABEL}%3D{VERSION}");
         let mut packages: Vec<Package> = self
             .read(&path)
             .await
             .map_err(|err| format!("the model providers couldn't be listed: {err}"))?;
+        packages.retain(|package| only.is_none_or(|only| package.name == only));
         packages.sort_by_key(|package| (package.kind != "package", package.installed_at.clone()));
-        let lists = join_all(packages.iter().map(|package| async {
-            let path = format!("/pkg/{}{MODELS_PATH}", package.name);
-            self.read::<ModelList>(&path)
-                .await
-                .inspect_err(|err| tracing::warn!(provider = package.name, %err, "no models"))
-                .map(|list| (package.name.as_str(), list.models))
-                .ok()
-        }))
-        .await;
-        let all: Vec<_> = lists
-            .iter()
-            .flatten()
-            .flat_map(|(provider, models)| models.iter().map(move |model| (*provider, model)))
-            .collect();
-        let (provider, model) = all
-            .iter()
-            .find(|(_, model)| model.id == PREFERRED)
-            .or_else(|| all.iter().find(|(_, model)| model.small))
-            .or(all.first())
-            .ok_or("there's no model provider that can answer now")?;
-        Ok(Choice {
-            provider: (*provider).to_owned(),
-            model: model.id.clone(),
-            effort: model.efforts.contains(&Effort::Low).then_some(Effort::Low),
-        })
+        let providers = packages.into_iter().map(|Package { name, kind, .. }| async move {
+            let list = self.read(&format!("/pkg/{name}{MODELS_PATH}")).await.map_err(|err| {
+                tracing::warn!(provider = name, err, "no models");
+                format!("the model provider {name} doesn't answer now")
+            });
+            Provider { id: name, dev: kind != "package", list }
+        });
+        Ok(join_all(providers).await)
     }
 
     async fn answer(
