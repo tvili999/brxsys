@@ -4,6 +4,7 @@ packages:
   - system/frontend
   - demo-app/frontend
   - file-viewer/frontend
+  - ui-maker/frontend
   - kanban/frontend
   - wiki/frontend
   - agent/frontend
