@@ -4,9 +4,13 @@ mod maker;
 mod models;
 mod request;
 mod shape;
+mod skills;
 mod spa;
 mod uis;
 mod user;
+
+#[cfg(test)]
+mod tests;
 
 use std::{env, net::SocketAddr, path::PathBuf};
 
@@ -27,6 +31,7 @@ fn app(maker: Maker, static_dir: Option<PathBuf>) -> Router {
     let router = Router::new()
         .nest("/api", api)
         .merge(uis::router())
+        .merge(skills::router())
         .with_state(maker);
 
     // In dev, Vite serves the frontend and proxies /api here.
