@@ -6,8 +6,9 @@ import type { Language } from './recognition'
 import { LANGUAGE_NAMES } from './sentences'
 
 /** A sentence that's ready to be heard. `play` resolves when it's over, also when it's aborted, and
- * rejects when it can't be heard. */
-export type Clip = { play: (signal: AbortSignal) => Promise<void> }
+ * rejects when it can't be heard; `onStart` tells when it begins to sound. Played again after it was
+ * aborted, it goes on from there, or from its start where that's not possible. */
+export type Clip = { play: (signal: AbortSignal, onStart: () => void) => Promise<void> }
 
 /** How long the browser may take to list its voices, to start speaking, and for a sentence at most. */
 const VOICES_MS = 2_000
@@ -39,10 +40,11 @@ export async function browserClip(text: string, language: Language): Promise<Cli
       `This browser has no ${LANGUAGE_NAMES[language]} voice. Choose another one in the agent’s settings, under “Spoken answers”.`,
     )
   }
-  return { play: (signal) => utter(text, voice, signal) }
+  // Paused, browsers' voices often don't go on: it's said again.
+  return { play: (signal, onStart) => utter(text, voice, signal, onStart) }
 }
 
-function utter(text: string, voice: SpeechSynthesisVoice, signal: AbortSignal): Promise<void> {
+function utter(text: string, voice: SpeechSynthesisVoice, signal: AbortSignal, onStart: () => void): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return resolve()
     const { speechSynthesis } = window
@@ -68,6 +70,7 @@ function utter(text: string, voice: SpeechSynthesisVoice, signal: AbortSignal): 
     utterance.onstart = () => {
       window.clearTimeout(timer)
       timer = window.setTimeout(stop, spokenMs(text))
+      onStart()
     }
     utterance.onend = () => end()
     utterance.onerror = ({ error }) => {
@@ -83,6 +86,9 @@ function utter(text: string, voice: SpeechSynthesisVoice, signal: AbortSignal): 
 const WAV_HEADER_BYTES = 44
 /** How long the browser may take to let the page make sounds. */
 const RESUME_MS = 2_000
+
+/** How much of a sentence is heard again when it goes on after a pause, in seconds: a word or so. */
+const AGAIN_S = 0.3
 
 const isRunning = (context: AudioContext) => context.state === 'running'
 
@@ -116,26 +122,35 @@ export class Player {
     if (file.byteLength <= WAV_HEADER_BYTES) return { play: async () => {} }
     const context = this.context ?? this.unlock()
     const buffer = await context.decodeAudioData(file)
-    return { play: (signal) => this.play(context, buffer, signal) }
+    let from = 0
+    return {
+      play: async (signal, onStart) => {
+        from = Math.max(0, (await this.play(context, buffer, from, signal, onStart)) - AGAIN_S)
+      },
+    }
   }
 
-  private async play(context: AudioContext, buffer: AudioBuffer, signal: AbortSignal) {
+  /** Plays it from a place on, in seconds, and gives where it got to. */
+  private async play(context: AudioContext, buffer: AudioBuffer, from: number, signal: AbortSignal, onStart: () => void) {
     if (!isRunning(context)) {
       const waited = new Promise((resolve) => window.setTimeout(resolve, RESUME_MS))
       await Promise.race([context.resume(), waited])
       if (!signal.aborted && !isRunning(context)) throw new Error(BLOCKED)
     }
-    if (signal.aborted) return
+    if (signal.aborted) return from
     const source = context.createBufferSource()
     source.buffer = buffer
     source.connect(context.destination)
+    const began = context.currentTime
     await new Promise<void>((resolve) => {
       source.onended = () => resolve()
       signal.addEventListener('abort', () => {
         source.stop()
         resolve()
       }, { once: true })
-      source.start()
+      source.start(0, from)
+      onStart()
     })
+    return from + context.currentTime - began
   }
 }

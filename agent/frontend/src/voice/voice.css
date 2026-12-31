@@ -195,6 +195,11 @@
   line-height: 23px;
 }
 
+/* A tap on it interrupts it. */
+.voice-reply--speaking {
+  cursor: pointer;
+}
+
 .voice-reply p {
   margin: 0 0 10px;
   white-space: pre-line;
@@ -335,10 +340,6 @@
   .voice-heard {
     max-height: 22px;
     margin-bottom: 8px;
-  }
-
-  .voice-footer .bx-check-row-description {
-    display: none;
   }
 }
 

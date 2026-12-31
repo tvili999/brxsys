@@ -22,7 +22,9 @@
 //!   goes on with the topics that were still open;
 //! - `speaking_started`: a page began to read the answer of the call `call` aloud, in `language`, with
 //!   the `voice` (null for the browser's). Then `speaking_ended`, with that event as `speaking`: the
-//!   `text` that was read, and what cut it off (`by`, see [`Cut`]), if anything did.
+//!   `text` that was read, and what cut it off (`by`, see [`Cut`]), if anything did. Between the two,
+//!   `speaking_paused` tells of each time it paused at a sound, once that's over: for how long (`ms`),
+//!   what was `heard` meanwhile, and what cut it off (`by`), unless it went on.
 //!
 //! The text a call writes goes to the pages as it comes, between the events, and is stored when the
 //! call is over.
@@ -328,14 +330,12 @@ enum By {
 enum Cut {
     /// The user talked.
     Speech,
-    /// They clicked, to talk.
+    /// They clicked, tapped or pressed a key, to talk.
     Click,
     /// The draft was sent, or is about to be.
     Sent,
     /// They turned the spoken answers off.
     Off,
-    /// They took off the headphones, or said that they did.
-    Headphones,
     /// The panel was closed.
     Left,
     /// The answer itself was cancelled, or failed.
@@ -1587,6 +1587,7 @@ pub fn router() -> Router<AppState> {
         .route("/sessions/{id}/voice/draft", put(edit))
         .route("/sessions/{id}/voice/send", post(send))
         .route("/sessions/{id}/voice/speaking", post(speaking))
+        .route("/sessions/{id}/voice/speaking/{key}/pauses", post(speaking_paused))
         .route("/sessions/{id}/voice/speaking/{key}/end", post(speaking_ended))
 }
 
@@ -1955,6 +1956,69 @@ async fn speaking(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The event with which reading an answer aloud started, by the page's key for it.
+async fn speaking_of(db: &SqlitePool, id: i64, key: &str) -> Result<i64, ApiError> {
+    let started: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM voice_events
+         WHERE session_id = ? AND key = ? AND kind = 'speaking_started'",
+    )
+    .bind(id)
+    .bind(key)
+    .fetch_optional(db)
+    .await?;
+    started.ok_or(ApiError::NotFound)
+}
+
+#[derive(Deserialize)]
+struct SpeakingPaused {
+    /// Which pause of that answer it was: sent again, it's kept once.
+    number: u32,
+    ms: u32,
+    heard: String,
+    by: Option<Cut>,
+    waited: u32,
+}
+
+/// Keeps a pause in reading an answer aloud, once it's over.
+async fn speaking_paused(
+    user: User,
+    State(state): State<AppState>,
+    Path((id, key)): Path<(i64, String)>,
+    Json(body): Json<SpeakingPaused>,
+) -> Result<StatusCode, ApiError> {
+    if body.heard.len() > MAX_MESSAGE_LEN {
+        return Err(ApiError::BadRequest(format!(
+            "what was heard must be at most {MAX_MESSAGE_LEN} bytes"
+        )));
+    }
+    let voice = voice_of(&state, user, id).await?;
+    let started = speaking_of(&state.db, id, &key).await?;
+    let mut data = json!({
+        "speaking": started, "number": body.number, "ms": body.ms, "heard": body.heard,
+        "waited": body.waited,
+    });
+    if let Some(by) = body.by {
+        data["by"] = json!(by);
+    }
+    // Held from the check on, as for its end.
+    let mut running = voice.running.lock().await;
+    let kept: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM voice_events
+         WHERE session_id = ? AND id > ? AND kind = 'speaking_paused'
+         AND json_extract(data, '$.speaking') = ? AND json_extract(data, '$.number') = ?)",
+    )
+    .bind(id)
+    .bind(started)
+    .bind(started)
+    .bind(body.number)
+    .fetch_one(&state.db)
+    .await?;
+    if !kept {
+        voice.record(&state.db, &mut running, Entry::new("speaking_paused", data)).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Deserialize)]
 struct SpeakingEnded {
     text: String,
@@ -1977,15 +2041,7 @@ async fn speaking_ended(
         )));
     }
     let voice = voice_of(&state, user, id).await?;
-    let started: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM voice_events
-         WHERE session_id = ? AND key = ? AND kind = 'speaking_started'",
-    )
-    .bind(id)
-    .bind(&key)
-    .fetch_optional(&state.db)
-    .await?;
-    let started = started.ok_or(ApiError::NotFound)?;
+    let started = speaking_of(&state.db, id, &key).await?;
     let mut data = json!({ "speaking": started, "text": body.text, "waited": body.waited });
     if let Some(by) = body.by {
         data["by"] = json!(by);
