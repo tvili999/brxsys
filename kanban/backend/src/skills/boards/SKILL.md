@@ -27,21 +27,27 @@ that still has tasks). The error text says what to fix.
    `tasks` (cards, by column and position).
 3. `GET $K/tasks?q=<text or #id>&limit=20` searches titles across boards. Done tasks come last.
 4. `GET $K/tasks/<id>` returns everything about a task: its description (Markdown), column and
-   board, type, parent, `subtasks`, `depends_on` and `blocks`, `comments`, `attachments` and
-   `flag` (why an automation flagged it, or null).
+   board, type, parent, `subtasks`, `depends_on` and `blocks`, `comments`, `attachments`,
+   `metadata` (values by name, see below) and `flag` (why an automation flagged it, or null).
 5. `GET $K/events?task_id=<id>` (or `board_id=`, `limit=` up to 500) shows who did what, newest
    first. Page back through a long history with `before=<the last event's id>`.
 
 ## Changing things
 
 - Create a task: `POST $K/tasks` with `{"board_id": 1, "title": "...", "description": "..."}`.
-  Optional: `column_id` (default: the first column), `type_id`, and `parent_id` for a subtask.
+  Optional: `column_id` (default: the first column), `type_id`, `parent_id` for a subtask, and
+  `metadata`, e.g. `{"branch": "12-search"}`.
 - Edit a task: `PATCH $K/tasks/<id>` with any of `title`, `description`, `type_id` and
   `parent_id` (null makes it a task of its own again).
 - Move a task: `POST $K/tasks/<id>/move` with `{"column_id": 3, "index": 0}`. Index 0 is the
   top, and an index past the end puts it at the bottom. A column on another board moves the task
   to that board.
 - Comment: `POST $K/tasks/<id>/comments` with `{"body": "..."}`. The body is Markdown.
+- Attach a value to a task under a name, e.g. the address of its merge request:
+  `PUT $K/tasks/<id>/metadata/<name>` with `{"value": "..."}` adds or replaces it, and `DELETE`
+  removes it. The task's page shows these, with `http(s)` addresses as links. The kanban gives no
+  name a meaning; other packages may. Use it for what others look up by name, and comments for
+  what people should read.
 
 The full list (boards, columns, types, folders, dependencies, attachments and settings) is in
 `reference/api.md`; read it before doing anything else.
@@ -54,7 +60,7 @@ The full list (boards, columns, types, folders, dependencies, attachments and se
   says so); start it with `POST $K/tasks/<id>/runs`, made with `brx_request`. A move into a done
   column deletes the task's automation sessions. See the `{{package}}/pipelines` skill.
 - **Deletes are final.** Deleting a board deletes its tasks, comments and files. Deleting a task
-  deletes its comments and files. Ask the user before deleting anything you didn't create.
+  deletes its comments, files and metadata. Ask the user before deleting anything you didn't create.
 - **The boards are the team's.** To try something out, make a board of your own, e.g.
   `POST $K/boards` with `{"name": "test-<something>"}`, and delete it when you're done. Never test
   on boards people work on.

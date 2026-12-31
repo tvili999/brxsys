@@ -9,6 +9,7 @@ import { Description } from './Description'
 import { DetailsPanel } from './DetailsPanel'
 import { FilesPanel } from './FilesPanel'
 import { Header } from './Header'
+import { MetadataPanel } from './MetadataPanel'
 import { MoveDialog } from './MoveDialog'
 import { FlagNotice, WaitingNotice } from './Notices'
 import { PipelinePanel } from './PipelinePanel'
@@ -87,6 +88,7 @@ function LoadedPage({ page, boards, me, live, tab, onTab, picked, onPick, onBack
         <aside className="task-rail" aria-label="Details">
           <DetailsPanel page={page} links={links} board={board?.name ?? task.board_name} onOpen={onOpen} onMove={() => setDialog('move')} />
           <DependenciesPanel task={task} links={links} onOpen={onOpen} />
+          <MetadataPanel page={page} />
           <PipelinePanel task={task} pipeline={pipeline} onEdit={() => onPipeline(task.board_id, task.column_id)} />
           <FilesPanel page={page} />
           <Button size="sm" variant="ghost" icon={<Trash2 />} className="rail-delete" onClick={() => setDialog('delete')}>

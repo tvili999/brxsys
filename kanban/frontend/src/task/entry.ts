@@ -55,6 +55,9 @@ type Said = Pick<Entry, 'look' | 'text'> & { who?: string; pick?: Picked }
 const text = (value: unknown) => (typeof value === 'string' && value ? value : null)
 const number = (value: unknown) => (typeof value === 'number' ? value : null)
 
+/** A value short enough for a line. */
+const cut = (value: string) => (value.length > 80 ? `${value.slice(0, 80)}…` : value)
+
 /** The automation of a column, as the one who did something. */
 const automation = (run: Run | undefined) => (run ? `${run.column_name} automation` : 'Automation')
 
@@ -134,6 +137,15 @@ function sayTask(event: BoardEvent, data: Data, known: Known, run: Run | undefin
       if (other === null) return null
       return { look: 'linked', text: event.kind === 'task.dependency_added' ? ` made it wait on #${other}` : ` stopped it waiting on #${other}` }
     }
+    case 'task.metadata_set': {
+      const name = text(data.name)
+      const after = text(data.after)
+      const before = text(data.before)
+      if (!name || !after) return null
+      return { look: 'edited', text: before ? ` changed ${name} from “${cut(before)}” to “${cut(after)}”` : ` set ${name} to “${cut(after)}”` }
+    }
+    case 'task.metadata_removed':
+      return text(data.name) ? { look: 'deleted', text: ` removed ${data.name}` } : null
     case 'task.flagged': {
       const flag = text(data.flag)
       if (!flag) return null

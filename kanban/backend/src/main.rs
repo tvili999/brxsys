@@ -8,6 +8,7 @@ mod db;
 mod error;
 mod events;
 mod folders;
+mod metadata;
 mod patch;
 mod pipelines;
 mod scripts;
