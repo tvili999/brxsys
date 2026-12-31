@@ -566,7 +566,7 @@ async fn ensure_subagent(state: &AppState, caller: &Caller<'_>, id: i64) -> Resu
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::Instant;
 
     use axum::{body::Body, http::Request, http::StatusCode};
@@ -595,6 +595,7 @@ mod tests {
         let caller = Caller {
             session,
             user: 1,
+            unattended: false,
             provider: "fake",
             model: "fake-1",
             effort: None,
@@ -612,7 +613,7 @@ mod tests {
         }
     }
 
-    async fn start(agent: &Agent, parent: i64, prompt: &str) -> Result<i64, String> {
+    pub(crate) async fn start(agent: &Agent, parent: i64, prompt: &str) -> Result<i64, String> {
         let input = json!({ "title": "job", "prompt": prompt, "model": "fake-1" });
         let started = tool(agent, parent, "start", input).await?;
         assert_eq!(started["model"], "fake-1");
