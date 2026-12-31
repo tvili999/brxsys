@@ -137,6 +137,7 @@ impl Kanban {
                 Scripts::at(&format!("{url}/scripts")),
                 "kanban".into(),
             )),
+            views: Default::default(),
         };
         let mut kanban = Self {
             app: crate::api::router(state.clone()),

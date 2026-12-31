@@ -143,6 +143,29 @@ export type UiResizeMessage = { type: typeof UI_RESIZE; width?: number; height: 
 export type UiAnswerRequest = { type: typeof UI_ANSWER; id: string; result: unknown }
 export type UiAnswerAnswer = { type: typeof UI_ANSWER; id: string; error?: string }
 
+// Views of a task: a package's page shown as a tab of a task (see kanban/task-view-api). The
+// embedding frame is the kanban's page.
+
+/** The `name` of a view's iframe starts with this: how a page knows it's shown in a task. */
+export const TASK_VIEW_FRAME_NAME = 'brxsys-task-view'
+/**
+ * View page → kanban, with a `MessagePort`: asks which task it's shown in. Answered on the port with
+ * the same type and `context`. The port stays open, for `TASK_VIEW_CHANGED`.
+ */
+export const TASK_VIEW_CONTEXT = 'brxsys:task-view-context'
+/** Kanban → view page, on the context request's port: the task changed; the whole `context` again. */
+export const TASK_VIEW_CHANGED = 'brxsys:task-view-changed'
+
+export type TaskViewContext = {
+  task: { id: number; board_id: number; title: string }
+  /** The task's values of the names the view `needs`, and no others. */
+  metadata: Record<string, string>
+}
+
+export type TaskViewContextRequest = { type: typeof TASK_VIEW_CONTEXT; id: string }
+export type TaskViewContextAnswer = { type: typeof TASK_VIEW_CONTEXT; id: string; context: TaskViewContext }
+export type TaskViewChangedMessage = { type: typeof TASK_VIEW_CHANGED; context: TaskViewContext }
+
 export type ModalOpenRequest = {
   type: typeof MODAL_OPEN
   id: string

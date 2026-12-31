@@ -23,6 +23,17 @@ A package of your own would say in a skill which UIs it has and when to use them
   [its README](../client/README.md#uis-in-the-agents-chat). The list is described in
   `agent/tool-api`.
 
+## A tab in the kanban's tasks
+
+A task with metadata named `demo` gets a tab of the app, which shows the task's title and that value
+as they change. The parts:
+
+- `manifest.json` has the label `brxsys.task-view`, which is how the kanban finds it.
+- `backend/src/task_view.rs` lists the view (`/task-view/v1/views`), with the metadata it needs.
+- `frontend/src/TaskViewPage.tsx` is its page, with `getTaskView()` of `@brxsys/client`.
+
+The contract is in [`kanban/task-view-api`](../kanban/task-view-api/README.md).
+
 ## Running it
 
 `docker-compose.yml` runs it in development, with hot reload, and tunnels it into a running system

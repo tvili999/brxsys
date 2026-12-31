@@ -8,13 +8,15 @@ type Props = {
   page: LoadedTask
   /** Whether changes show up live. */
   live: boolean
+  /** Whether narrow windows show the title here, in place of the header. */
+  titled: boolean
   onBack: () => void
   onMove: () => void
   onDelete: () => void
 }
 
 /** The bar above the task: back to its board, and what can be done with the whole task. */
-export function TopBar({ page: { task, fail }, live, onBack, onMove, onDelete }: Props) {
+export function TopBar({ page: { task, fail }, live, titled, onBack, onMove, onDelete }: Props) {
   const copyLink = useCopyLink(fail)
   return (
     <div className="task-top">
@@ -24,6 +26,7 @@ export function TopBar({ page: { task, fail }, live, onBack, onMove, onDelete }:
         <span className="task-back-sep">/</span>
         <strong>#{task.id}</strong>
       </button>
+      {titled && <h1 className="task-top-title">{task.title}</h1>}
       <div className="task-top-actions">
         <Pill className="task-top-wide" tone={live ? 'green' : 'neutral'} dot title={live ? 'Changes show up live' : 'Reconnecting'}>
           {live ? 'Live' : 'Offline'}

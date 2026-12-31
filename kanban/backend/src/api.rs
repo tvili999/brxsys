@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use crate::{
     AppState, attachments, automations, boards, comments, events, folders, metadata, pipelines,
-    settings, tasks, types,
+    settings, task_views, tasks, types,
 };
 
 pub fn router(state: AppState) -> Router {
@@ -22,6 +22,7 @@ pub fn router(state: AppState) -> Router {
         .merge(settings::router())
         .merge(pipelines::router())
         .merge(automations::router())
+        .merge(task_views::router())
         .with_state(state)
 }
 
@@ -79,6 +80,7 @@ mod tests {
                     Scripts::at("http://127.0.0.1:9"),
                     "kanban".into(),
                 )),
+                views: Default::default(),
             };
             Self {
                 app: super::router(state.clone()),
@@ -166,6 +168,26 @@ mod tests {
         let request = Request::builder().uri("/tree").body(Body::empty()).unwrap();
         let response = api.app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn the_stream_tells_when_the_task_views_change() {
+        let api = Api::new().await;
+        let views = || api.ok(Method::GET, "/task-views", Value::Null);
+        // Not known yet, which isn't the same as none.
+        assert_eq!(views().await, Value::Null);
+        let request = Request::get("/events/stream")
+            .header("x-brxsys-user", "1")
+            .body(Body::empty())
+            .unwrap();
+        let response = api.app.clone().oneshot(request).await.unwrap();
+        let mut stream = response.into_body().into_data_stream();
+        let ready = stream.next().await.unwrap().unwrap();
+        assert!(ready.starts_with(b"event: ready"));
+        api.state.views.set(vec![]);
+        let told = stream.next().await.unwrap().unwrap();
+        assert!(told.starts_with(b"event: views"), "{told:?}");
+        assert_eq!(views().await, json!([]));
     }
 
     #[tokio::test]

@@ -236,22 +236,27 @@ async fn list(
 }
 
 /// Every event as it happens, as server-sent events: `event` with the event as JSON, and
-/// `resync` when this watcher fell behind and missed some (reload then). Each connection starts
-/// with `ready`, so a page loads after it and misses nothing in between.
+/// `resync` when this watcher fell behind and missed some (reload then); and `views` when the tabs
+/// that other packages add to tasks changed. Each connection starts with `ready`, so a page loads
+/// after it and misses nothing in between.
 async fn stream_events(
     _: User,
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<sse::Event, Infallible>>> {
-    let events = stream::unfold(state.events.subscribe(), |mut events| async move {
-        let message = match events.recv().await {
-            Ok(event) => sse::Event::default()
-                .event("event")
-                .json_data(&event)
-                .unwrap_or_else(|_| sse::Event::default().event("resync").data("")),
-            Err(RecvError::Lagged(_)) => sse::Event::default().event("resync").data(""),
-            Err(RecvError::Closed) => return None,
+    let sources = (state.events.subscribe(), state.views.subscribe());
+    let events = stream::unfold(sources, |(mut events, mut views)| async move {
+        let message = tokio::select! {
+            event = events.recv() => match event {
+                Ok(event) => sse::Event::default()
+                    .event("event")
+                    .json_data(&event)
+                    .unwrap_or_else(|_| sse::Event::default().event("resync").data("")),
+                Err(RecvError::Lagged(_)) => sse::Event::default().event("resync").data(""),
+                Err(RecvError::Closed) => return None,
+            },
+            Ok(()) = views.changed() => sse::Event::default().event("views").data(""),
         };
-        Some((Ok(message), events))
+        Some((Ok(message), (events, views)))
     });
     let ready = stream::once(async { Ok(sse::Event::default().event("ready").data("")) });
     Sse::new(stream::StreamExt::chain(ready, events))

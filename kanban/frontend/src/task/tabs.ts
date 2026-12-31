@@ -1,5 +1,5 @@
 import type { Run } from '../api'
-import { TABS, type Tab } from '../route'
+import type { Tab } from '../route'
 
 /** The place a key goes to from `at` among `count` tabs, as tabs work: round with the arrows, or to
  * an end. Null for other keys. */
@@ -11,10 +11,10 @@ export function placeForKey(at: number, count: number, key: string): number | nu
   return null
 }
 
-/** The task page's tab a key goes to from `current`, if any. */
-export function tabForKey(current: Tab, key: string): Tab | null {
-  const next = placeForKey(TABS.indexOf(current), TABS.length, key)
-  return next === null ? null : TABS[next]
+/** The one of the task's `tabs` a key goes to from `current`, if any. */
+export function tabForKey(tabs: Tab[], current: Tab, key: string): Tab | null {
+  const next = placeForKey(tabs.indexOf(current), tabs.length, key)
+  return next === null ? null : tabs[next]
 }
 
 /** What the Execution tab's dot says of the latest run (they're listed newest first), if anything.

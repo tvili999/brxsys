@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react'
 import type { Run, RunStep } from '../api'
 import { attemptsOf } from './pipelineRun'
 import { RunPipeline } from './RunPipeline'
+import { scrollIntoRow } from './scrollIntoRow'
 import { knownPick, pickRun, pickStep, runLabel, shownRun, shownStep, type Picked } from './shown'
 import { StepView } from './StepView'
 import { formatMoment } from './times'
@@ -66,15 +67,10 @@ const RUN_LOOKS = {
 
 function RunCards({ runs, shown, onPick }: { runs: Run[]; shown: Run; onPick: (run: Run) => void }) {
   const list = useRef<HTMLUListElement>(null)
-  // The one shown may be off to the side, e.g. an older one from a link. Only the list scrolls to
-  // it: `scrollIntoView` would move the page too.
+  // The one shown may be off to the side, e.g. an older one from a link.
   useEffect(() => {
     const card = list.current?.querySelector('[aria-pressed="true"]')
-    if (!list.current || !card) return
-    const view = list.current.getBoundingClientRect()
-    const box = card.getBoundingClientRect()
-    if (box.left < view.left) list.current.scrollLeft += box.left - view.left
-    else if (box.right > view.right) list.current.scrollLeft += box.right - view.right
+    if (list.current && card) scrollIntoRow(list.current, card)
   }, [shown.id])
   return (
     <ul className="run-cards" aria-label="Runs, newest first" ref={list}>

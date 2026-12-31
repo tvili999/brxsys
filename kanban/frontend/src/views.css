@@ -1,0 +1,152 @@
+/* Other packages' pages, as tabs of a task (see task/ViewFrame.tsx). */
+
+/* As high as the window under the tabs, once the page is scrolled to them. */
+.view-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: max(300px, calc(100dvh - 130px));
+}
+
+.view-frame iframe {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+
+.view-frame-cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--bx-text-2);
+  font-size: var(--bx-text-small);
+}
+
+.view-frame > .bx-empty {
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+
+/* A drag on the frame scrolls the frame: some of the page stays beside it to take hold of. */
+@media (hover: none), (pointer: coarse) {
+  .view-frame {
+    height: max(160px, calc(100dvh - 190px));
+  }
+}
+
+/* A wide tab has the whole page: only the way back, the title and the tabs stay. The rest is hidden
+   rather than gone, as something may be half written in it. */
+.app:has(.task-page--wide) .kb-sidebar,
+.task-page--wide .parent-chip,
+.task-page--wide .task-rail,
+.task-page--wide .task-main > :not(.task-tabs) {
+  display: none;
+}
+
+.task-page.task-page--wide {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+
+.task-page--wide .task-header {
+  margin: 8px 0 18px;
+}
+
+.task-page--wide .task-columns,
+.task-page--wide .task-main,
+.task-page--wide .task-tabs,
+.task-page--wide .task-tabpanel--view {
+  flex: 1;
+  min-height: 0;
+}
+
+.task-page--wide .task-columns,
+.task-page--wide .task-main {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* A window too low for it scrolls. */
+.task-page--wide .task-columns {
+  min-height: 240px;
+}
+
+.task-page--wide .task-tabs {
+  gap: 12px;
+}
+
+.task-page--wide .view-frame {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+.task-top-title {
+  display: none;
+}
+
+/* The way back, the number and the title in one line. */
+@media (width < 960px) {
+  .task-page--wide .task-header,
+  .task-page--wide .task-top-wide,
+  .task-page--wide .task-back-sep {
+    display: none;
+  }
+
+  .task-page--wide .task-top {
+    justify-content: flex-start;
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+
+  .task-page--wide .task-back {
+    flex: none;
+  }
+
+  .task-page--wide .task-back strong {
+    color: var(--bx-text-3);
+  }
+
+  /* Still what the button is called. */
+  .task-page--wide .task-back-board {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .task-top-title {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    font-size: 16px;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .task-page--wide .menu-item--phone {
+    display: flex;
+  }
+}
+
+/* To the screen's edges. */
+@media (width < 640px) {
+  .app:has(.task-page--wide) {
+    padding-bottom: 0;
+  }
+
+  .task-page--wide .task-tabpanel--view {
+    margin: 0 -8px;
+  }
+}
