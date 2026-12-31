@@ -197,6 +197,7 @@ mod tests {
             let store = Arc::new(Store::open(dir.path()).await.unwrap());
             let state = AppState {
                 store: Ok(store.clone()),
+                own_package: Some("vault".into()),
             };
             Self {
                 app: app(state, None),
@@ -264,6 +265,7 @@ mod tests {
             kind,
             value: value.map(str::to_owned),
             file: None,
+            totp: None,
         };
         let mut key = field("key", Kind::File, None);
         key.file = Some(NewFile {
@@ -413,10 +415,24 @@ mod tests {
     async fn answers_with_values_are_not_cached() {
         let api = Api::new().await;
         api.save("github", true).await;
-        let entry = api.store.find(Some(User(1)), "github").await.unwrap();
-        for field in &entry.body.fields {
-            let path = format!("/api/entries/{}/fields/{}", entry.id, field.id);
-            let request = Request::get(path).header("x-brxsys-user", "1");
+        let otp = json!([{ "name": "otp", "kind": "totp", "value": "JBSWY3DPEHPK3PXP" }]);
+        let otp = json!({ "name": "otp", "shared": true, "fields": otp });
+        let (status, _) = api.call(USER, "POST", "/api/entries", otp).await;
+        assert_eq!(status, 201);
+        let entries = api.store.list(None).await.unwrap();
+        let fields = entries.iter().flat_map(|entry| {
+            let ids = entry.body.fields.iter().map(|field| &field.id);
+            ids.map(|field| format!("/api/entries/{}/fields/{field}", entry.id))
+        });
+        let otp = api.store.find(None, "otp").await.unwrap();
+        let setup_key = format!(
+            "/api/entries/{}/fields/{}/setup-key",
+            otp.id, otp.body.fields[0].id
+        );
+        for path in fields.chain([setup_key]) {
+            let request = Request::get(path)
+                .header("x-brxsys-user", "1")
+                .header("x-brxsys-source-pkg", "vault");
             let request = request.body(Body::empty()).unwrap();
             let response = api.app.clone().oneshot(request).await.unwrap();
             assert_eq!(response.status(), 200);

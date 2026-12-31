@@ -28,7 +28,7 @@ export function useVault() {
   const newestLoad = useRef(0)
   const openFolders = useOpenFolders()
 
-  const load = useCallback(() => {
+  const reload = useCallback(() => {
     const number = ++newestLoad.current
     const loading = Promise.all([
       api<Entry[]>('entries'),
@@ -43,10 +43,14 @@ export function useVault() {
         setTemporary(temporary)
         setNow(Date.now())
         setError(null)
+        return entries
       },
-      (err: unknown) => setError(errorMessage(err)),
+      (err: unknown) => {
+        setError(errorMessage(err))
+      },
     )
   }, [])
+  const load = useCallback(() => reload().then(() => {}), [reload])
   useEffect(() => void load(), [load])
 
   useEffect(() => {
@@ -97,6 +101,13 @@ export function useVault() {
       setEntries((entries) => entries?.filter(({ id }) => id !== deleted.id) ?? null)
       void load()
       show(LIST)
+    },
+    /** After something of it wasn't found: that can also be only a field, which is gone from `entries` then. */
+    leaveIfGone: async (entry: Entry): Promise<boolean> => {
+      const current = await reload()
+      if (!current || current.some(({ id }) => id === entry.id)) return false
+      setView((view) => (view.kind === 'entry' && view.id === entry.id ? LIST : view))
+      return true
     },
     temporaryGone: (entry: TemporaryEntry) => {
       setTemporary((entries) => entries.filter(({ id }) => id !== entry.id))

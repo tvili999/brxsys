@@ -140,6 +140,7 @@ function TemporaryItem({
               path={`temporary/${entry.id}`}
               field={field}
               onError={(err) => (err === null ? setError(null) : fail(err, setError))}
+              onGone={() => onGone(entry)}
             />
           ),
         }))}

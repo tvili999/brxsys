@@ -328,6 +328,7 @@ mod tests {
                 kind: Kind::Secret,
                 value: Some("hunter2".into()),
                 file: None,
+                totp: None,
             },
             DraftField {
                 id: None,
@@ -339,6 +340,7 @@ mod tests {
                     content_type: "text/plain".into(),
                     content: b"a key".to_vec(),
                 }),
+                totp: None,
             },
         ]
     }

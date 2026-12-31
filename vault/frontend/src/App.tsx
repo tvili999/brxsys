@@ -31,6 +31,11 @@ export default function App() {
           onBack={vault.showList}
           onEdit={() => vault.editEntry(entry.id)}
           onDeleted={() => vault.deleted(entry)}
+          onGone={() =>
+            void vault.leaveIfGone(entry).then((isGone) => {
+              if (isGone) toast({ tone: 'blue', message: `${entry.name} is gone: it was deleted elsewhere.` })
+            })
+          }
         />
       ) : (
         <>

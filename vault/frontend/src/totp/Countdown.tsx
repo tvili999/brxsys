@@ -18,7 +18,7 @@ export function Countdown({ secondsLeft, period }: { secondsLeft: number; period
         />
       </svg>
       <span aria-hidden>{secondsLeft} s</span>
-      <span className="bx-visually-hidden">{secondsLeft} seconds left</span>
+      <span className="bx-visually-hidden">{secondsLeft} {secondsLeft === 1 ? 'second' : 'seconds'} left</span>
     </span>
   )
 }

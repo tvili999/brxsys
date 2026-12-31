@@ -20,10 +20,12 @@ use serde_json::json;
 
 use crate::{
     AppState,
-    error::ApiError,
+    error::{ApiError, SecretJson},
     patch::Patch,
+    setup_key_input,
     store::{Draft, DraftField, Entry, Field, FileInfo, Kind, NewFile, Store},
-    user::User,
+    totp::SetupKey,
+    user::{User, UserOnOwnPage},
 };
 
 pub const MAX_NAME: usize = 64;
@@ -47,6 +49,7 @@ pub fn router() -> Router<AppState> {
         .route("/entries/move", post(move_to_folder))
         .route("/entries/{id}", axum::routing::put(update).delete(delete))
         .route("/entries/{id}/fields/{field}", get(field))
+        .route("/entries/{id}/fields/{field}/setup-key", get(setup_key))
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 
@@ -144,9 +147,9 @@ async fn list(State(state): State<AppState>, user: User) -> Result<Json<Vec<Entr
 async fn create(
     State(state): State<AppState>,
     user: User,
-    input: Result<Json<EntryInput>, JsonRejection>,
+    input: Result<SecretJson<EntryInput>, ApiError>,
 ) -> Result<(StatusCode, Json<EntryView>), ApiError> {
-    let Json(input) = input?;
+    let SecretJson(input) = input?;
     let entry = store(&state)?.save(user, None, input.check()?).await?;
     tracing::info!(user = user.0, name = entry.name, "created an entry");
     Ok((StatusCode::CREATED, Json(view(entry, false))))
@@ -156,11 +159,11 @@ async fn update(
     State(state): State<AppState>,
     user: User,
     Path(id): Path<String>,
-    input: Result<Json<EntryInput>, JsonRejection>,
+    input: Result<SecretJson<EntryInput>, ApiError>,
 ) -> Result<Json<EntryView>, ApiError> {
     let store = store(&state)?;
     store.ensure_editable(user, &id).await?;
-    let Json(input) = input?;
+    let SecretJson(input) = input?;
     let entry = store.save(user, Some(&id), input.check()?).await?;
     tracing::info!(user = user.0, name = entry.name, "changed an entry");
     // Whether it's overridden is up to the list.
@@ -212,24 +215,57 @@ async fn field(
 ) -> Result<Response, ApiError> {
     let store = store(&state)?;
     let entry = store.get(user, &id).await?;
-    let field = entry
-        .body
-        .fields
-        .into_iter()
-        .find(|field| field.id == field_id)
-        .ok_or(ApiError::NotFound)?;
-    field.ensure_readable()?;
+    let field = entry.body.into_readable_field(&field_id)?;
     tracing::info!(
         user = user.0,
         entry = entry.name,
         field = field.name,
         "read a field"
     );
+    if let Some(totp) = field.totp {
+        return Ok(Json(totp.current_code()).into_response());
+    }
     if let Some(file) = field.file {
         let content = store.file(&file).await?;
         return Ok(download(file, content));
     }
     Ok(Json(json!({ "value": field.value.unwrap_or_default() })).into_response())
+}
+
+#[derive(Serialize)]
+pub struct SetupKeyView {
+    setup_key: SetupKey,
+}
+
+impl SetupKeyView {
+    pub fn of(field: &Field) -> Result<Self, ApiError> {
+        match &field.totp {
+            Some(totp) => Ok(Self {
+                setup_key: totp.key.clone(),
+            }),
+            None => Err(ApiError::Missing(format!(
+                "{} has no setup key",
+                field.name
+            ))),
+        }
+    }
+}
+
+async fn setup_key(
+    State(state): State<AppState>,
+    UserOnOwnPage(user): UserOnOwnPage,
+    Path((id, field_id)): Path<(String, String)>,
+) -> Result<Json<SetupKeyView>, ApiError> {
+    let entry = store(&state)?.get(user, &id).await?;
+    let field = entry.body.into_readable_field(&field_id)?;
+    let view = SetupKeyView::of(&field)?;
+    tracing::info!(
+        user = user.0,
+        entry = entry.name,
+        field = field.name,
+        "read a setup key"
+    );
+    Ok(Json(view))
 }
 
 /// A file field's contents, as it was uploaded.
@@ -301,6 +337,10 @@ impl FieldInput {
             value,
             file,
         }
+    }
+
+    pub fn is_one_time_code(&self) -> bool {
+        self.kind == Kind::Totp
     }
 
     /// A new secret field.
@@ -382,12 +422,21 @@ pub fn check_content(
                 MAX_VALUE / 1024
             )));
         }
+        let (value, totp) = match (field.kind, field.value) {
+            (Kind::Totp, Some(entered)) => {
+                let totp = setup_key_input::parse(&entered)
+                    .map_err(|refused| bad(format!("{name} {refused}")))?;
+                (None, Some(totp))
+            }
+            (_, value) => (value, None),
+        };
         fields.push(DraftField {
             id: field.id,
             name,
             kind: field.kind,
-            value: field.value,
+            value,
             file,
+            totp,
         });
     }
     Ok((description, fields))

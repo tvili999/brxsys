@@ -27,7 +27,7 @@ pub async fn register_pages() {
     let (Some(url), Some(token), Some(package)) = (
         non_empty("BRXSYS_URL"),
         non_empty("BRXSYS_TOKEN"),
-        non_empty("BRXSYS_PKG_NAME"),
+        own_package(),
     ) else {
         tracing::warn!(
             "BRXSYS_URL, BRXSYS_TOKEN or BRXSYS_PKG_NAME isn't set; not registering pages"
@@ -66,6 +66,10 @@ pub async fn register_pages() {
             }
         }
     }
+}
+
+pub fn own_package() -> Option<String> {
+    non_empty("BRXSYS_PKG_NAME")
 }
 
 fn non_empty(name: &str) -> Option<String> {

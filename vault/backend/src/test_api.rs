@@ -12,9 +12,10 @@ pub struct TestApi {
 
 impl TestApi {
     pub fn new(routes: Router<AppState>, store: Arc<Store>) -> Self {
-        let app = Router::new()
-            .nest("/api", routes)
-            .with_state(AppState { store: Ok(store) });
+        let app = Router::new().nest("/api", routes).with_state(AppState {
+            store: Ok(store),
+            own_package: Some("vault".into()),
+        });
         Self { app }
     }
 
