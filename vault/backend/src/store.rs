@@ -380,6 +380,35 @@ impl Store {
         Ok(())
     }
 
+    pub async fn move_all_to_folder(
+        &self,
+        user: User,
+        ids: &HashSet<String>,
+        folder: Option<i64>,
+    ) -> Result<(), ApiError> {
+        let mut tx = begin_writing(&self.entries).await?;
+        if let Some(folder) = folder {
+            ensure_target_exists(&mut tx, folder).await?;
+        }
+        let moved = sqlx::query(
+            "UPDATE entries SET folder_id = ?
+             WHERE id IN (SELECT value FROM json_each(?)) AND (owner IS NULL OR owner = ?)",
+        )
+        .bind(folder)
+        .bind(serde_json::to_string(ids).map_err(ApiError::internal)?)
+        .bind(user.0)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if moved != ids.len() as u64 {
+            return Err(ApiError::Missing(
+                "one of the secrets isn't there any more, so nothing was moved".into(),
+            ));
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Deletes an entry `user` sees, and its files.
     pub async fn delete(&self, user: User, id: &str) -> Result<(), ApiError> {
         let entry = self.get(user, id).await?;

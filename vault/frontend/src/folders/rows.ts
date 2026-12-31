@@ -1,13 +1,15 @@
 const ROW = '[data-tree-row]'
+const CHECK = '[data-tree-check]'
 
 export const folderRow = (id: number) => `folder-${id}`
 export const secretRow = (id: string) => `secret-${id}`
 
 const rowsOf = (tree: HTMLElement) => [...tree.querySelectorAll<HTMLElement>(ROW)]
 
-export function focusRow(tree: HTMLElement, row: string | null) {
+export function focusRow(tree: HTMLElement, ...wanted: (string | null)[]) {
   const rows = rowsOf(tree)
-  const target = rows.find((element) => element.dataset.treeRow === row) ?? rows[0]
+  const shown = wanted.map((row) => rows.find((element) => element.dataset.treeRow === row))
+  const target = shown.find((element) => element !== undefined) ?? rows[0]
   if (!target) return
   target.focus({ preventScroll: true })
   scrollFrameTo(target)
@@ -15,14 +17,19 @@ export function focusRow(tree: HTMLElement, row: string | null) {
 
 function scrollFrameTo(element: HTMLElement) {
   const { top, bottom } = element.getBoundingClientRect()
+  const visibleBottom = window.innerHeight - heightCoveredBelow()
   if (top < 0) window.scrollBy(0, top)
-  else if (bottom > window.innerHeight) window.scrollBy(0, bottom - window.innerHeight)
+  else if (bottom > visibleBottom) window.scrollBy(0, bottom - visibleBottom)
+}
+
+function heightCoveredBelow() {
+  return Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0
 }
 
 export function moveWithKey(tree: HTMLElement, key: string): boolean {
   const focused = document.activeElement
-  if (!(focused instanceof HTMLElement) || !focused.matches(ROW)) return false
-  const target = keyTarget(tree, focused, key)
+  if (!(focused instanceof HTMLElement)) return false
+  const target = focused.matches(ROW) ? keyTarget(tree, focused, key) : checkTarget(tree, focused, key)
   if (!target) return false
   if (target === 'toggle') {
     focused.click()
@@ -31,6 +38,14 @@ export function moveWithKey(tree: HTMLElement, key: string): boolean {
   target.focus({ preventScroll: true })
   scrollFrameTo(target)
   return true
+}
+
+function checkTarget(tree: HTMLElement, focused: HTMLElement, key: string): HTMLElement | undefined {
+  const checks = [...tree.querySelectorAll<HTMLElement>(CHECK)]
+  const at = checks.indexOf(focused)
+  if (at < 0) return undefined
+  if (key === 'ArrowDown') return checks[at + 1]
+  if (key === 'ArrowUp') return checks[at - 1]
 }
 
 function keyTarget(tree: HTMLElement, focused: HTMLElement, key: string): HTMLElement | 'toggle' | undefined {

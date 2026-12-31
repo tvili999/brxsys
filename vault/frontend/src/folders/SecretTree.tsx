@@ -1,17 +1,21 @@
-import { cx } from '@brxsys/ui-kit'
+import { Checkbox, cx } from '@brxsys/ui-kit'
 import { ChevronRight, Folder, FolderOpen, KeyRound } from '@brxsys/ui-kit/icons'
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import type { Entry } from '../api'
 import { ScopePill } from '../ScopePill'
 import { folderRow, moveWithKey, secretRow } from './rows'
 import type { FolderNode, Tree } from './tree'
+import type { Drag } from './useDrag'
 import './tree.css'
 
 type Actions = {
   isOpen: (folder: FolderNode) => boolean
   onToggle: (folder: FolderNode) => void
   onOpenSecret: (entry: Entry) => void
+  isSelected: (entry: Entry) => boolean
+  onSelect: (entry: Entry) => void
   folderMenu: (folder: FolderNode) => ReactNode
+  drag: Drag
 }
 
 const indented = (depth: number) => ({ '--depth': depth }) as CSSProperties
@@ -44,7 +48,7 @@ function Level({
         <FolderItem key={folderRow(folder.id)} folder={folder} depth={depth} {...actions} />
       ))}
       {entries.map((entry) => (
-        <SecretItem key={secretRow(entry.id)} entry={entry} depth={depth} onOpen={actions.onOpenSecret} />
+        <SecretItem key={secretRow(entry.id)} entry={entry} depth={depth} {...actions} />
       ))}
     </>
   )
@@ -55,11 +59,19 @@ function FolderItem({ folder, depth, ...actions }: { folder: FolderNode; depth: 
   const isEmpty = folder.folders.length + folder.entries.length === 0
   return (
     <li>
-      <div className="tree-row">
+      <div
+        className={cx(
+          'tree-row',
+          actions.drag.isDragged(folder) && 'tree-row--dragged',
+          actions.drag.isOver(folder) && 'tree-row--drop',
+        )}
+        style={indented(depth)}
+        {...actions.drag.folderSource(folder)}
+        {...actions.drag.target(folder)}
+      >
         <button
           type="button"
           className="tree-button tree-folder"
-          style={indented(depth)}
           data-tree-row={folderRow(folder.id)}
           aria-expanded={open}
           title={folder.path}
@@ -92,16 +104,31 @@ function FolderItem({ folder, depth, ...actions }: { folder: FolderNode; depth: 
   )
 }
 
-function SecretItem({ entry, depth, onOpen }: { entry: Entry; depth: number; onOpen: (entry: Entry) => void }) {
+function SecretItem({ entry, depth, ...actions }: { entry: Entry; depth: number } & Actions) {
+  const selected = actions.isSelected(entry)
   return (
     <li>
-      <div className="tree-row">
+      <div
+        className={cx(
+          'tree-row',
+          selected && 'tree-row--selected',
+          actions.drag.isDragged(entry) && 'tree-row--dragged',
+        )}
+        style={indented(depth)}
+        {...actions.drag.secretSource(entry)}
+      >
+        <Checkbox
+          className="tree-check"
+          aria-label={`Select ${entry.name}`}
+          data-tree-check
+          checked={selected}
+          onChange={() => actions.onSelect(entry)}
+        />
         <button
           type="button"
           className={cx('tree-button tree-secret', entry.overridden && 'tree-secret--overridden')}
-          style={indented(depth)}
           data-tree-row={secretRow(entry.id)}
-          onClick={() => onOpen(entry)}
+          onClick={() => actions.onOpenSecret(entry)}
         >
           <span className="tree-name">
             <span className="tree-chevron" />

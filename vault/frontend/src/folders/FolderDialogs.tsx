@@ -1,8 +1,9 @@
 import { Banner, Button, Field, Input, Modal } from '@brxsys/ui-kit'
-import { Folder, FolderInput, FolderPlus, House, Pencil, Trash2 } from '@brxsys/ui-kit/icons'
-import { useId, useState, type CSSProperties } from 'react'
+import { FolderInput, FolderPlus, Pencil, Trash2 } from '@brxsys/ui-kit/icons'
+import { useId, useState } from 'react'
 import { IGNORED } from '../inputs'
-import { canMoveInto, folderChoices, type FolderNode, type Tree } from './tree'
+import { FolderChoices } from './FolderChoices'
+import { canMoveInto, type FolderNode, type Tree } from './tree'
 import type { FolderDialogs as Dialogs } from './useFolderDialogs'
 
 export function FolderDialogs({ dialogs, tree }: { dialogs: Dialogs; tree: Tree }) {
@@ -99,7 +100,6 @@ function NameForm({
 
 function MoveDialog({ dialogs, folder, tree }: { dialogs: Dialogs; folder: FolderNode | null; tree: Tree }) {
   const current = folder && (tree.byId.get(folder.id) ?? folder)
-  const choices = [{ folder: null, depth: 0 }, ...folderChoices(tree)]
   return (
     <Modal
       open={folder !== null}
@@ -117,23 +117,12 @@ function MoveDialog({ dialogs, folder, tree }: { dialogs: Dialogs; folder: Folde
       {current && (
         <div className="folder-dialog-content">
           {dialogs.error && <Banner title="Couldn’t move it">{dialogs.error}</Banner>}
-          <ul className="folder-choices" aria-label="Where to">
-            {choices.map(({ folder: target, depth }) => (
-              <li key={target?.id ?? 'top'}>
-                <button
-                  type="button"
-                  className="folder-choice"
-                  style={{ '--depth': depth } as CSSProperties}
-                  title={target?.path}
-                  disabled={dialogs.busy || !canMoveInto(current, target)}
-                  onClick={() => void dialogs.move(current, target)}
-                >
-                  {target ? <Folder aria-hidden /> : <House aria-hidden />}
-                  <span className="folder-choice-name">{target?.name ?? 'Top level'}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <FolderChoices
+            tree={tree}
+            topLabel="Top level"
+            canPick={(target) => !dialogs.busy && canMoveInto(current, target)}
+            onPick={(target) => void dialogs.move(current, target)}
+          />
         </div>
       )}
     </Modal>
