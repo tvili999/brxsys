@@ -21,6 +21,7 @@ use serde_json::json;
 use crate::{
     AppState,
     error::ApiError,
+    patch::Patch,
     store::{Draft, DraftField, Entry, Field, FileInfo, Kind, NewFile, Store},
     user::User,
 };
@@ -55,6 +56,7 @@ pub struct EntryView {
     shared: bool,
     /// A shared entry the user has a personal one of the same name for, which is used instead.
     overridden: bool,
+    folder_id: Option<i64>,
     description: String,
     fields: Vec<FieldView>,
     created_at: String,
@@ -87,6 +89,7 @@ pub fn view(entry: Entry, overridden: bool) -> EntryView {
         name: entry.name,
         shared: entry.owner.is_none(),
         overridden,
+        folder_id: entry.folder_id,
         description: entry.body.description,
         fields: field_views(entry.body.fields),
         created_at: entry.created_at,
@@ -225,6 +228,8 @@ struct EntryInput {
     name: String,
     shared: bool,
     #[serde(default)]
+    folder_id: Patch<i64>,
+    #[serde(default)]
     description: String,
     fields: Vec<FieldInput>,
 }
@@ -292,6 +297,7 @@ impl EntryInput {
         Ok(Draft {
             name,
             shared: self.shared,
+            folder_id: self.folder_id,
             description,
             fields,
         })

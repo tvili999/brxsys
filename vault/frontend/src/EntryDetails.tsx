@@ -8,20 +8,22 @@ import {
   IconButton,
   Modal,
 } from '@brxsys/ui-kit'
-import { ArrowLeft, Check, Copy, Download, Eye, EyeOff, Info, Pencil, Trash2 } from '@brxsys/ui-kit/icons'
+import { ArrowLeft, Check, Copy, Download, Eye, EyeOff, Folder, Info, Pencil, Trash2 } from '@brxsys/ui-kit/icons'
 import { useEffect, useState } from 'react'
 import { api, downloadFile, errorMessage, fieldValue, type Entry, type Field } from './api'
-import { ScopePill } from './App'
 import { copyValue } from './clipboard'
+import { ScopePill } from './ScopePill'
 
 /** An entry: its fields, with secrets hidden until revealed. */
 export function EntryDetails({
   entry,
+  folderPath,
   onBack,
   onEdit,
   onDeleted,
 }: {
   entry: Entry
+  folderPath?: string
   onBack: () => void
   onEdit: () => void
   onDeleted: () => void
@@ -67,6 +69,12 @@ export function EntryDetails({
           </div>
         }
       />
+      {folderPath && (
+        <p className="entry-folder">
+          <Folder aria-hidden />
+          <span aria-label={`Folder: ${folderPath}`}>{folderPath}</span>
+        </p>
+      )}
       {entry.overridden && (
         <Banner tone="neutral" icon={<Info />} title="Your personal entry of this name is used instead" />
       )}
