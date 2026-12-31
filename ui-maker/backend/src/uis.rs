@@ -38,6 +38,7 @@ pub fn api() -> Router<Maker> {
         .route("/uis/{reference}/retry", post(retry))
         .route("/uis/{reference}/fix", post(fix))
         .route("/uis/{reference}/back", post(back))
+        .route("/uis/{reference}/answered", post(answered))
 }
 
 async fn list() -> Json<Vec<UiDefinition>> {
@@ -114,6 +115,8 @@ enum View {
         /// How many bytes there are of the fix the user asked for, while it's written.
         #[serde(skip_serializing_if = "Option::is_none")]
         fixing: Option<usize>,
+        /// The user answered it, and that's kept here.
+        answered: bool,
         /// Why the last fix failed.
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<String>,
@@ -145,6 +148,7 @@ async fn view(
                 html,
                 can_go_back: before_id.is_some(),
                 fixing: ui.fixing.then(|| maker.written(&ui)),
+                answered: ui.answered,
                 error: ui.error,
             }
         }
@@ -216,9 +220,9 @@ async fn fix(
     Ok(StatusCode::ACCEPTED)
 }
 
+/// Which code the user went back from, or answered.
 #[derive(Deserialize)]
-struct Back {
-    /// The code to go back from.
+struct Shown {
     design: i64,
 }
 
@@ -226,9 +230,21 @@ async fn back(
     user: User,
     State(maker): State<Maker>,
     Path(reference): Path<String>,
-    Json(back): Json<Back>,
+    Json(shown): Json<Shown>,
 ) -> Result<StatusCode, ApiError> {
     let ui = owned(&maker, user, &reference).await?;
-    maker.go_back(&ui, back.design).await?;
+    maker.go_back(&ui, shown.design).await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+/// The chat took the user's answer. The answer itself is only kept there.
+async fn answered(
+    user: User,
+    State(maker): State<Maker>,
+    Path(reference): Path<String>,
+    Json(shown): Json<Shown>,
+) -> Result<StatusCode, ApiError> {
+    let ui = owned(&maker, user, &reference).await?;
+    maker.answered(&ui, shown.design).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

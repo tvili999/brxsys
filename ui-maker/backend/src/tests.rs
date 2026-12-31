@@ -203,6 +203,12 @@ impl Test {
         assert_eq!(status, StatusCode::ACCEPTED);
         self.made(reference).await
     }
+
+    async fn answer(&self, reference: &str, design: &Value) {
+        let path = format!("{reference}/answered");
+        let (status, _) = self.as_user("1", "POST", &path, json!({ "design": design })).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
 }
 
 const USER: &[(&str, &str)] = &[("x-brxsys-user", "1")];
@@ -286,7 +292,7 @@ async fn only_its_user_sees_a_ui_and_only_the_agent_makes_one() {
     let reference = test.make(1, "A chart", json!({ "n": 1 })).await;
     let ui = test.made(&reference).await;
     let report = json!({ "design": ui["design"], "error": "x", "wrong": "x", "errors": [] });
-    for (method, path) in [("GET", ""), ("POST", "/broken"), ("POST", "/retry"), ("POST", "/fix"), ("POST", "/back")] {
+    for (method, path) in [("GET", ""), ("POST", "/broken"), ("POST", "/retry"), ("POST", "/fix"), ("POST", "/back"), ("POST", "/answered")] {
         let path = format!("{reference}{path}");
         let (status, _) = test.as_user("2", method, &path, report.clone()).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
@@ -547,6 +553,64 @@ async fn a_ui_that_breaks_while_it_is_fixed_gets_the_fix() {
     test.report(&reference, &ui["design"], "from another tab").await;
     assert_eq!(test.made(&reference).await["html"], "<p>design 2</p>");
     assert_eq!(test.asked().await, 2);
+}
+
+#[tokio::test]
+async fn an_answered_ui_stays_as_it_is() {
+    let mut test = Test::new().await;
+    let answered = test.make(1, "A form", json!({ "n": 1 })).await;
+    let first = test.made(&answered).await;
+    assert_eq!(first["answered"], false);
+    let open = test.make(1, "A form", json!({ "n": 2 })).await;
+    let other = test.make(1, "Another", json!({ "n": 2 })).await;
+    let other = test.made(&other).await;
+
+    test.answer(&answered, &other["design"]).await;
+    assert_eq!(test.made(&answered).await, first, "it never showed that one");
+    test.answer(&answered, &first["design"]).await;
+    let kept = test.made(&answered).await;
+    assert_eq!((&kept["design"], &kept["answered"]), (&first["design"], &json!(true)));
+
+    test.report(&answered, &first["design"], "x").await;
+    assert_eq!(test.fixed(&answered, "x", &[]).await, kept);
+    assert_eq!(test.asked().await, 2);
+    // What's done in another UI with the same design doesn't change it either.
+    let fixed = test.fixed(&open, "x", &[]).await;
+    assert_ne!(fixed["design"], first["design"]);
+    assert_eq!(test.made(&answered).await, kept);
+
+    // Going back in the other one leaves one that was answered with the fix.
+    let later = test.make(1, "A form", json!({ "n": 3 })).await;
+    test.answer(&later, &fixed["design"]).await;
+    let later_kept = test.made(&later).await;
+    assert_eq!(test.go_back(&open, &fixed["design"]).await, first);
+    assert_eq!(test.go_back(&later, &fixed["design"]).await, later_kept);
+    test.restart().await;
+    assert_eq!(test.made(&later).await, later_kept);
+    test.answer(&later, &first["design"]).await;
+    assert_eq!(test.made(&later).await, later_kept, "it's answered once");
+}
+
+#[tokio::test]
+async fn answering_ends_what_was_being_written() {
+    let test = Test::new().await;
+    let reference = test.make(1, "A form", json!({ "n": 1 })).await;
+    let ui = test.made(&reference).await;
+    test.fail(Some("hangs")).await;
+    let body = json!({ "design": ui["design"], "wrong": "", "errors": [] });
+    test.as_user("1", "POST", &format!("{reference}/fix"), body).await;
+    test.answer(&reference, &ui["design"]).await;
+    let kept = test.made(&reference).await;
+    assert_eq!((&kept["design"], &kept["answered"]), (&ui["design"], &json!(true)));
+
+    // It broke in another tab, and is answered in the one where it works.
+    test.fail(None).await;
+    let reference = test.make(1, "A list", json!({ "n": 1 })).await;
+    let ui = test.made(&reference).await;
+    test.report(&reference, &ui["design"], "x").await;
+    test.answer(&reference, &ui["design"]).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(test.made(&reference).await["design"], ui["design"]);
 }
 
 #[tokio::test]
