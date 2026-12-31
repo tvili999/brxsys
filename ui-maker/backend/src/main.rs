@@ -1,3 +1,5 @@
+mod db;
+mod maker;
 mod models;
 mod request;
 mod shape;
@@ -10,13 +12,17 @@ use serde_json::{Value, json};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
+use crate::{maker::Maker, models::Models};
+
 async fn health() -> Json<Value> {
     Json(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }))
 }
 
-fn app(static_dir: Option<PathBuf>) -> Router {
+fn app(maker: Maker, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new().route("/health", get(health));
-    let router = Router::new().nest("/api", api);
+    let router = Router::new()
+        .nest("/api", api)
+        .with_state(maker);
 
     // In dev, Vite serves the frontend and proxies /api here.
     let router = match static_dir {
@@ -51,12 +57,19 @@ async fn main() {
         .parse()
         .expect("LISTEN_ADDR must be a valid socket address");
     let static_dir = env::var_os("STATIC_DIR").map(PathBuf::from);
+    let data_dir = PathBuf::from(env::var_os("DATA_DIR").unwrap_or_else(|| "/data".into()));
+    let db = db::open(&data_dir.join("ui-maker.db"))
+        .await
+        .expect("failed to open the database");
+    let maker = Maker::start(db, Models::from_env())
+        .await
+        .expect("failed to read the database");
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .expect("failed to bind listener");
     tracing::info!(%addr, ?static_dir, "listening");
-    axum::serve(listener, app(static_dir))
+    axum::serve(listener, app(maker, static_dir))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");
