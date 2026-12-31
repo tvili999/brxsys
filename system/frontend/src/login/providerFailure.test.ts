@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { providerFailureText } from './providerFailure'
+import { ApiError } from '../api'
+import { failureOf, providerFailureText } from './providerFailure'
 
 const withPassword = { providerName: 'Authentik', passwordInstead: true }
 const withoutPassword = { providerName: 'Authentik', passwordInstead: false }
@@ -18,9 +19,10 @@ describe('providerFailureText', () => {
     )
   })
 
-  it('names both reasons why a sign-in under way is not found', () => {
+  it('names the reasons why a sign-in under way is not found', () => {
     const { nextStep } = providerFailureText('expired', withPassword)
     expect(nextStep).toContain('took too long')
+    expect(nextStep).toContain('interrupted')
     expect(nextStep).toContain('another browser')
     expect(nextStep).toContain('Start again')
   })
@@ -35,5 +37,19 @@ describe('providerFailureText', () => {
     expect(providerFailureText('admin_not_connected', withPassword).nextStep).toContain(
       'connects Authentik in Settings > Account',
     )
+  })
+})
+
+describe('failureOf', () => {
+  it('takes the failure that the system names', () => {
+    expect(failureOf(new ApiError(409, 'refused', 'belongs_to_another_user'))).toBe(
+      'belongs_to_another_user',
+    )
+  })
+
+  it('says that the system is away for everything else', () => {
+    expect(failureOf(new TypeError('Failed to fetch'))).toBe('system_unreachable')
+    expect(failureOf(new ApiError(500, 'internal error'))).toBe('system_unreachable')
+    expect(failureOf(new ApiError(400, 'refused', 'something_new'))).toBe('system_unreachable')
   })
 })

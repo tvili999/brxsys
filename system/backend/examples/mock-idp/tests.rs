@@ -16,7 +16,7 @@ use reqwest::Url;
 use serde_json::Value;
 use tower::ServiceExt;
 
-use crate::{Idp, app, codes::challenge_of, settings::Settings};
+use super::{Idp, app, codes::challenge_of, settings::Settings};
 
 const RETURN_ADDRESS: &str = "https://brx.example.com/login/callback?from=idp";
 const ISSUER: &str = "http://localhost:8930/application/o/brxsys/";

@@ -137,6 +137,32 @@ cd system && docker compose up -d
 | `SNAPSHOT_LIMIT` | `5` | Snapshots kept per package. |
 | `HOST_DATA_DIR` | detected | The data dir's path on the host, for package bind mounts. |
 
+### Logging in with an identity provider
+
+People can log in with their account at an OpenID Connect provider, such as Authentik, Keycloak or
+Authelia, next to the password login. Set it up on the server. Without these variables nothing changes,
+and with only some of them the system doesn't start and says which one is missing:
+
+| Variable | |
+|---|---|
+| `OIDC_ISSUER` | The provider's issuer, exactly as it writes it, such as `https://auth.example.com/application/o/brxsys/`. |
+| `OIDC_CLIENT_ID` | The id of the system's application at the provider. |
+| `OIDC_CLIENT_SECRET` | Its secret. |
+| `OIDC_NAME` | The provider's name, for the button on the login page. |
+| `OIDC_GROUP` | Optional: the group whose members can log in. Without it, only connected accounts can. |
+
+1. At the provider, make an application with a client secret, and with
+   `https://<your system>/login/callback` as its return address (redirect URI). Limit it to the same group.
+   The provider has to send the groups as `groups` in the ID token.
+2. Set the variables and restart the system.
+3. Sign in with the admin's password, and connect the admin's account in **Settings > Account**. Until
+   then, accounts that the system doesn't know are refused.
+
+Members of the group then get a user of their own at their first login. **Every user can do everything in
+the system**, so the group should only have people you trust with it. The group is checked at every login:
+someone who left it can't log in again, but a login lasts up to 7 days, and API tokens stay valid until
+they're revoked.
+
 ### A mock identity provider
 
 `system/backend/examples/mock-idp` is a small OpenID Connect provider that behaves like Authentik, to
@@ -151,8 +177,7 @@ Its page, http://mock-idp.localhost:8930, shows the people who can log in and th
 and switches failures on and off. **Reset** forgets the requests and turns the failures off. That address
 leads to it from the browser and from the system's container alike.
 
-The settings that go with it, for the system. It doesn't read them yet, as logging in with a provider is
-still being built:
+The settings that go with it, for the system, for example in `system/.env`:
 
 | Variable | Value |
 |---|---|

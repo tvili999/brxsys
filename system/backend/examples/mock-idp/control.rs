@@ -8,7 +8,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use crate::{
+use super::{
     Idp,
     failures::Failure,
     people::PEOPLE,

@@ -1,4 +1,5 @@
-import { Avatar, Card, CardHeader, List, ListItem } from '@brxsys/ui-kit'
+import { Avatar, Banner, Card, CardHeader, List, ListItem } from '@brxsys/ui-kit'
+import { providerFailureText } from '../login/providerFailure'
 import type { Account } from './account'
 import { ConnectAccount } from './ConnectAccount'
 import { ConnectedAccount } from './ConnectedAccount'
@@ -13,6 +14,13 @@ type Props = {
 
 export function AccountView({ account, connection, returnAddress }: Props) {
   const { username, provider } = account
+  const failure =
+    provider &&
+    connection.connectFailure &&
+    providerFailureText(connection.connectFailure, {
+      providerName: provider.name,
+      passwordInstead: false,
+    })
   return (
     <>
       <Card>
@@ -31,6 +39,7 @@ export function AccountView({ account, connection, returnAddress }: Props) {
             title={provider.name}
             description={`Sign in to brxsys with your account at ${provider.name}.`}
           />
+          {failure && <Banner title={failure.title}>{failure.nextStep}</Banner>}
           {account.connection ? (
             <ConnectedAccount
               connection={account.connection}

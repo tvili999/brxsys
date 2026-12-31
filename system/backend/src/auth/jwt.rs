@@ -3,7 +3,7 @@ use std::time::Duration;
 use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode, get_current_timestamp,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::users::User;
 
@@ -22,6 +22,20 @@ pub struct Claims {
     pub pkg: Option<String>,
     pub iat: u64,
     pub exp: u64,
+}
+
+#[derive(Serialize)]
+struct Sealed<'a, T> {
+    aud: &'a str,
+    exp: u64,
+    #[serde(flatten)]
+    content: &'a T,
+}
+
+#[derive(Deserialize)]
+struct Opened<T> {
+    #[serde(flatten)]
+    content: T,
 }
 
 pub struct Jwt {
@@ -71,6 +85,30 @@ impl Jwt {
         encode(&Header::new(Algorithm::HS256), &claims, &self.encoding)
     }
 
+    pub fn seal<T: Serialize>(
+        &self,
+        audience: &str,
+        content: &T,
+        lifetime: Duration,
+    ) -> Result<String, jsonwebtoken::errors::Error> {
+        let sealed = Sealed {
+            aud: audience,
+            exp: get_current_timestamp() + lifetime.as_secs(),
+            content,
+        };
+        encode(&Header::new(Algorithm::HS256), &sealed, &self.encoding)
+    }
+
+    pub fn open<T: DeserializeOwned>(&self, audience: &str, sealed: &str) -> Option<T> {
+        let mut validation = Validation::new(Algorithm::HS256);
+        validation.set_audience(&[audience]);
+        validation.set_required_spec_claims(&["aud", "exp"]);
+        validation.leeway = 0;
+        decode::<Opened<T>>(sealed, &self.decoding, &validation)
+            .map(|data| data.claims.content)
+            .ok()
+    }
+
     pub fn verify(&self, token: &str) -> Option<Claims> {
         decode(token, &self.decoding, &self.validation)
             .map(|data| data.claims)
@@ -82,4 +120,50 @@ pub fn generate_secret() -> Vec<u8> {
     let mut secret = vec![0; SECRET_LEN];
     getrandom::fill(&mut secret).expect("failed to read OS randomness");
     secret
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    const LIFETIME: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn what_is_sealed_opens_only_for_its_audience() {
+        let jwt = Jwt::new(b"test secret");
+        let sealed = jwt.seal("a", &json!({ "key": "value" }), LIFETIME).unwrap();
+        assert_eq!(jwt.open::<Value>("a", &sealed).unwrap()["key"], "value");
+        assert!(jwt.open::<Value>("b", &sealed).is_none());
+        assert!(Jwt::new(b"other").open::<Value>("a", &sealed).is_none());
+    }
+
+    #[test]
+    fn what_is_sealed_runs_out() {
+        let jwt = Jwt::new(b"test secret");
+        let sealed_until = |exp| {
+            let sealed = Sealed {
+                aud: "a",
+                exp,
+                content: &json!({}),
+            };
+            encode(&Header::new(Algorithm::HS256), &sealed, &jwt.encoding).unwrap()
+        };
+        let now = get_current_timestamp();
+        assert!(jwt.open::<Value>("a", &sealed_until(now + 60)).is_some());
+        assert!(jwt.open::<Value>("a", &sealed_until(now - 1)).is_none());
+    }
+
+    #[test]
+    fn a_login_token_and_something_sealed_never_pass_for_each_other() {
+        let jwt = Jwt::new(b"test secret");
+        let claims = json!({ "sub": "1", "username": "admin", "iat": 0 });
+        let sealed = jwt.seal("a", &claims, LIFETIME).unwrap();
+        assert!(jwt.verify(&sealed).is_none());
+
+        let login = jwt.issue_scoped(1, "admin", "a").unwrap();
+        assert!(jwt.verify(&login).is_some());
+        assert!(jwt.open::<Value>("a", &login).is_none());
+    }
 }

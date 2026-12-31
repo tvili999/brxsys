@@ -5,6 +5,8 @@ use axum::{
 };
 use serde::Serialize;
 
+use crate::auth::oidc::ProviderFailure;
+
 /// Error type for API handlers, rendered as `{ "error": "..." }`.
 /// Internal errors are logged and hidden from the client.
 #[derive(Debug)]
@@ -22,6 +24,7 @@ pub enum ApiError {
     TooManyRequests(String),
     /// The package requests permissions the caller didn't grant.
     PermissionsRequired(Vec<String>),
+    ProviderLogin(ProviderFailure),
     Internal(String),
 }
 
@@ -49,15 +52,27 @@ impl From<std::io::Error> for ApiError {
     }
 }
 
+impl From<ProviderFailure> for ApiError {
+    fn from(failure: ProviderFailure) -> Self {
+        Self::ProviderLogin(failure)
+    }
+}
+
 #[derive(Serialize)]
 struct ErrorBody {
     error: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     permissions: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<ProviderFailure>,
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let failure = match self {
+            Self::ProviderLogin(failure) => Some(failure),
+            _ => None,
+        };
         let (status, error, permissions) = match self {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized".into(), None),
             Self::InvalidCredentials => (
@@ -76,6 +91,7 @@ impl IntoResponse for ApiError {
                 "the package requests permissions that were not granted".into(),
                 Some(permissions),
             ),
+            Self::ProviderLogin(failure) => (failure.status(), failure.message().into(), None),
             Self::Internal(err) => {
                 tracing::error!(%err, "internal error");
                 (
@@ -85,6 +101,11 @@ impl IntoResponse for ApiError {
                 )
             }
         };
-        (status, Json(ErrorBody { error, permissions })).into_response()
+        let body = ErrorBody {
+            error,
+            permissions,
+            failure,
+        };
+        (status, Json(body)).into_response()
     }
 }

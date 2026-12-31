@@ -1,5 +1,6 @@
 pub mod api_tokens;
 mod jwt;
+pub mod oidc;
 mod opaque;
 pub mod package_tokens;
 mod password;
@@ -9,7 +10,7 @@ use std::fmt;
 use axum::{
     Json, Router,
     extract::{FromRequestParts, State},
-    http::{header::AUTHORIZATION, request::Parts},
+    http::{HeaderMap, header::AUTHORIZATION, request::Parts},
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
@@ -34,8 +35,9 @@ pub async fn seed_admin(db: &SqlitePool, username: &str, password: &str) -> Resu
         .map_err(|err| err.to_string())
 }
 
-pub fn router() -> Router<AppState> {
+pub fn router(oidc: oidc::Oidc) -> Router<AppState> {
     Router::new()
+        .merge(oidc::router().with_state(oidc))
         .route("/login", post(login))
         .route("/me", get(me))
         .route("/package-token", post(package_token))
@@ -122,7 +124,7 @@ impl fmt::Display for Caller {
 }
 
 /// The token in an `Authorization: Bearer <token>` header.
-pub fn bearer_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -191,6 +193,13 @@ struct LoginResponse {
     user: users::User,
 }
 
+impl LoginResponse {
+    fn new(jwt: &Jwt, user: users::User) -> Result<Self, ApiError> {
+        let token = jwt.issue(&user).map_err(ApiError::internal)?;
+        Ok(Self { token, user })
+    }
+}
+
 async fn login(
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
@@ -200,8 +209,7 @@ async fn login(
     let valid = password::verify(req.password, hash).await;
     let user = user.filter(|_| valid).ok_or(ApiError::InvalidCredentials)?;
 
-    let token = state.jwt.issue(&user).map_err(ApiError::internal)?;
-    Ok(Json(LoginResponse { token, user }))
+    LoginResponse::new(&state.jwt, user).map(Json)
 }
 
 /// Re-reads the user, so a token for a deleted user stops working here.
@@ -210,6 +218,33 @@ async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<Json<users:
         .await?
         .map(Json)
         .ok_or(ApiError::Unauthorized)
+}
+
+fn is_api_token(headers: &HeaderMap) -> bool {
+    bearer_token(headers).is_some_and(|token| token.starts_with(api_tokens::PREFIX))
+}
+
+pub struct ShellUser(pub AuthUser);
+
+impl ShellUser {
+    async fn authenticate(headers: &HeaderMap, state: &impl AuthState) -> Result<Self, ApiError> {
+        let token = bearer_token(headers).ok_or(ApiError::Unauthorized)?;
+        match Caller::from_token(state, token).await? {
+            None => Err(ApiError::Unauthorized),
+            Some(Caller::User(user)) if !is_api_token(headers) => Ok(Self(user)),
+            Some(_) => Err(ApiError::Forbidden(
+                "only a person signed in to the shell can do this".into(),
+            )),
+        }
+    }
+}
+
+impl<S: AuthState> FromRequestParts<S> for ShellUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        Self::authenticate(&parts.headers, state).await
+    }
 }
 
 /// A signed-in user, in the shell or in a package's page, who can open packages' pages. A personal
@@ -225,7 +260,7 @@ impl<S: AuthState> FromRequestParts<S> for PageUser {
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
         let caller = Caller::from_request_parts(parts, state).await?;
-        if bearer_token(&parts.headers).is_some_and(|token| token.starts_with(api_tokens::PREFIX)) {
+        if is_api_token(&parts.headers) {
             return Err(ApiError::Forbidden(
                 "an API token can't open a package's page; call the package with it instead".into(),
             ));

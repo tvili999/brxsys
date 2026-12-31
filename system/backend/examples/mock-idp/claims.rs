@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::{codes::Login, random_text, settings::CLIENT_ID};
+use super::{codes::Login, random_text, settings::CLIENT_ID};
 
 pub const TOKEN_SECONDS: u64 = 3600;
 

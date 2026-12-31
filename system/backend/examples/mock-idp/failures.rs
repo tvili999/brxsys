@@ -9,7 +9,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Idp, claims::TOKEN_SECONDS, random_text};
+use super::{Idp, claims::TOKEN_SECONDS, random_text};
 
 const LATE_BY: Duration = Duration::from_secs(5);
 

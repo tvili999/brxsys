@@ -1,12 +1,21 @@
 import { useState } from 'react'
 import type { ProviderFailure } from '../login/providerFailure'
 import type { LeaveForProvider } from '../login/useLogin'
+import { accountErrorText } from './account'
 
-type Options = { leaveForProvider: LeaveForProvider; disconnect: () => Promise<void> }
+type Options = {
+  leaveForProvider: LeaveForProvider
+  disconnect: () => Promise<void>
+  startFailure?: ProviderFailure | null
+}
 
-export function useAccountConnection({ leaveForProvider, disconnect }: Options) {
+export function useAccountConnection({
+  leaveForProvider,
+  disconnect,
+  startFailure = null,
+}: Options) {
   const [connecting, setConnecting] = useState(false)
-  const [connectFailure, setConnectFailure] = useState<ProviderFailure | null>(null)
+  const [connectFailure, setConnectFailure] = useState(startFailure)
   const [asking, setAsking] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
   const [disconnectError, setDisconnectError] = useState<string | null>(null)
@@ -41,7 +50,7 @@ export function useAccountConnection({ leaveForProvider, disconnect }: Options) 
       await disconnect()
       setAsking(false)
     } catch (err) {
-      setDisconnectError(err instanceof Error ? err.message : String(err))
+      setDisconnectError(accountErrorText(err))
     } finally {
       setDisconnecting(false)
     }
