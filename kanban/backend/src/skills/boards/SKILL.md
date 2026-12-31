@@ -29,7 +29,9 @@ that still has tasks). The error text says what to fix.
 4. `GET $K/tasks/<id>` returns everything about a task: its description (Markdown), column and
    board, type, parent, `subtasks`, `depends_on` and `blocks`, `comments`, `attachments`,
    `metadata` (values by name, see below) and `flag` (why an automation flagged it, or null).
-5. `GET $K/events?task_id=<id>` (or `board_id=`, `limit=` up to 500) shows who did what, newest
+5. `POST /task-lookup/v1/tasks` (not under `/api`) finds tasks by a metadata value, e.g. the one of a
+   merge request. See **Metadata** in `reference/api.md`.
+6. `GET $K/events?task_id=<id>` (or `board_id=`, `limit=` up to 500) shows who did what, newest
    first. Page back through a long history with `before=<the last event's id>`.
 
 ## Changing things

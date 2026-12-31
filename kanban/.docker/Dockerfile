@@ -37,6 +37,7 @@ RUN case "${TARGETARCH}" in \
  && echo "${arch}-unknown-linux-musl" > /rust-target \
  && rustup target add "$(cat /rust-target)"
 COPY agent/tool-api/ /src/agent/tool-api/
+COPY kanban/task-lookup-api/ /src/kanban/task-lookup-api/
 COPY kanban/task-view-api/ /src/kanban/task-view-api/
 COPY kanban/backend/ /src/kanban/backend/
 WORKDIR /src/kanban/backend
