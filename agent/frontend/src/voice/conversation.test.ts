@@ -1,14 +1,20 @@
 import type { ListenOptions, SpeechEvent } from '@brxsys/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChosenRecognizer } from '../api'
+import type { ChosenRecognizer, VoiceEvent, VoicePreferences, VoiceStreamEvent } from '../api'
 
 const voice = vi.hoisted(() => ({
   recognizer: vi.fn(),
   heard: vi.fn(async () => {}),
   turn: vi.fn(async () => {}),
   cancel: vi.fn(async () => {}),
-  // Nothing comes, for as long as the panel is open.
-  events: () => new Promise(() => {}),
+  cancelAction: vi.fn(async () => {}),
+  send: vi.fn(async () => null),
+  preferences: vi.fn(),
+  speak: vi.fn(),
+  speaking: vi.fn(async (_session: number, _start: object) => {}),
+  speakingEnded: vi.fn(async (_session: number, _key: string, _end: object) => {}),
+  // What `tell` says, for as long as the panel is open.
+  events: vi.fn(),
 }))
 const listen = vi.hoisted(() => vi.fn())
 vi.mock('../api', () => ({ api: { voice }, ApiError: class extends Error {}, isTransient: () => false }))
@@ -16,6 +22,7 @@ vi.mock('../session', () => ({ session: { token: async () => 'token' } }))
 vi.mock('@brxsys/client', () => ({ listen }))
 
 const { VoiceConversation } = await import('./conversation')
+type VoiceConversationType = InstanceType<typeof VoiceConversation>
 
 const chosen = (languages: string[]): ChosenRecognizer => ({
   provider: 'stt', model: 'm', ready: { id: 'm', name: 'M', languages, interim: false }, problem: null,
@@ -24,6 +31,9 @@ const chosen = (languages: string[]): ChosenRecognizer => ({
 /** What the page listens with now, as the client gives it. */
 let line: ListenOptions
 const stop = vi.fn(() => line.onEnd(null))
+const mute = vi.fn()
+/** Sends the page something on the conversation's stream. */
+let tell: (event: VoiceStreamEvent) => void
 const say = (event: SpeechEvent) => line.onEvent(event)
 const phrase = (text: string, end: number, last = true): SpeechEvent => ({ type: 'phrase', text, start: end - 500, end, took: 300, last })
 
@@ -44,7 +54,19 @@ beforeEach(() => {
   }))
   listen.mockImplementation((options: ListenOptions) => {
     line = options
-    return { stop, abort: () => options.onEnd(null) }
+    return { stop, mute, abort: () => options.onEnd(null) }
+  })
+  voice.events.mockImplementation(async function* () {
+    const waiting: VoiceStreamEvent[] = []
+    let wake = () => {}
+    tell = (event) => {
+      waiting.push(event)
+      wake()
+    }
+    for (;;) {
+      while (waiting.length > 0) yield waiting.shift()
+      await new Promise<void>((resolve) => (wake = resolve))
+    }
   })
 })
 afterEach(() => {
@@ -147,5 +169,222 @@ describe('with the browser’s recognizer', () => {
     expect(voice.turn).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(200)
     expect(voice.turn).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('reading the answers aloud', () => {
+  /** What the browser's voice is saying: `end` when it's over. */
+  type Utterance = { text: string; voice: { name: string }; onstart?: () => void; onend?: (() => void) | null }
+  let saying: Utterance[]
+  const cancelSpeech = vi.fn(() => void (saying = []))
+  const voices = (...langs: string[]) => langs.map((lang) => ({ lang, name: lang, default: false, localService: true }))
+  /** What providers' voices play. */
+  let playing: { onended?: () => void; stop: () => void; text: string }[]
+
+  const settle = () => vi.advanceTimersByTimeAsync(1)
+  const at = new Date().toISOString()
+  let id = 0
+  type New<T> = T extends unknown ? Omit<T, 'id' | 'at'> : never
+  const event = async (event: New<VoiceEvent>) => {
+    tell({ type: 'event', id: ++id, at, ...event } as VoiceStreamEvent)
+    await settle()
+    return id
+  }
+  const prefer = (changes: Partial<VoicePreferences> = {}) =>
+    voice.preferences.mockResolvedValue({ language: null, audio_notice_seen: true, speak: true, voices: { hu: null, en: null }, ...changes })
+  /** The user said something here, and the model answers it, with the call that's returned. */
+  const ask = async (key?: string) => {
+    if (!key) {
+      say(phrase('hi', Date.now()))
+      await settle()
+      key = (voice.heard.mock.calls.at(-1) as unknown as [number, { key: string }])[1].key
+    }
+    const through = await event({ kind: 'heard', key, text: 'hi' })
+    return event({ kind: 'call_started', purpose: 'reply', through, provider: 'p', model: 'm', effort: null })
+  }
+  const write = async (call: number, text: string) => {
+    tell({ type: 'text', call, text, whole: false })
+    await settle()
+  }
+  const finish = (call: number, text: string) =>
+    event({ kind: 'call_finished', call, purpose: 'reply', text, served_by: { provider: 'p', model: 'm' }, usage: null })
+  const start = async () => {
+    const conversation = await talk(chosen(['en', 'hu']))
+    say({ type: 'ready' })
+    conversation.setSpeak(true)
+    await settle()
+    saying = []
+    return conversation
+  }
+  const texts = () => saying.map(({ text }) => text)
+  const endSentence = async () => {
+    saying.shift()!.onend?.()
+    await settle()
+  }
+  const ends = () => voice.speakingEnded.mock.calls.map(([, , end]) => end)
+
+  beforeEach(() => {
+    saying = []
+    playing = []
+    id = 0
+    prefer()
+    vi.stubGlobal('SpeechSynthesisUtterance', class { text: string; constructor(text: string) { this.text = text } })
+    vi.stubGlobal('AudioContext', class {
+      state = 'running'
+      resume = async () => {}
+      close = async () => {}
+      decodeAudioData = async (file: ArrayBuffer) => new TextDecoder().decode(file).trim()
+      createBufferSource() {
+        const source = { buffer: '', text: '', connect: () => {}, stop: () => void (playing = []), start: () => {
+          source.text = source.buffer
+          playing.push(source)
+        } }
+        return source
+      }
+    })
+    Object.assign(window, {
+      speechSynthesis: {
+        getVoices: () => voices('en-US', 'hu_HU'),
+        speak: (utterance: Utterance) => {
+          saying.push(utterance)
+          utterance.onstart?.()
+        },
+        cancel: cancelSpeech,
+      },
+    })
+  })
+
+  it('is silent until it’s turned on, and then reads what’s being written', async () => {
+    const conversation = await talk(chosen(['en', 'hu']))
+    const call = await ask()
+    await write(call, 'It is one. And ')
+    expect(texts()).toEqual([])
+    conversation.setSpeak(true)
+    await settle()
+    expect(texts()).toContain('It is one.')
+    expect(conversation.getView().state.calls.reply?.text).toBe('It is one. And ')
+    conversation.setSpeak(false)
+    expect(cancelSpeech).toHaveBeenCalledTimes(1)
+    await settle()
+    expect(ends()).toEqual([expect.objectContaining({ by: 'off', text: 'It is one.' })])
+  })
+
+  it('reads sentence by sentence, in the language of the answer, and hears nothing meanwhile', async () => {
+    const conversation = await start()
+    const call = await ask()
+    await write(call, 'Ez az első. Ez ')
+    expect(mute).toHaveBeenLastCalledWith(true)
+    expect(saying.map(({ text, voice }) => [text, voice.name])).toEqual([['Ez az első.', 'hu_HU']])
+    expect(conversation.getView().speaking).toBe(true)
+    await finish(call, 'Ez az első. Ez a második?')
+    expect(texts()).toEqual(['Ez az első.'])
+    await endSentence()
+    expect(texts()).toEqual(['Ez a második?'])
+    await endSentence()
+    // The room may still echo.
+    await vi.advanceTimersByTimeAsync(300)
+    expect(mute).toHaveBeenLastCalledWith(true)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(mute).toHaveBeenLastCalledWith(false)
+    expect(conversation.getView().speaking).toBe(false)
+    expect(voice.speaking).toHaveBeenCalledWith(1, expect.objectContaining({ call, language: 'hu', voice: null }))
+    expect(ends()).toEqual([expect.objectContaining({ text: 'Ez az első. Ez a második?', by: undefined })])
+  })
+
+  it.each([
+    ['speech', () => say({ type: 'speech_started', at: Date.now() })],
+    ['click', (conversation: VoiceConversationType) => conversation.interrupt()],
+    ['sent', (conversation: VoiceConversationType) => conversation.send()],
+    ['off', (conversation: VoiceConversationType) => conversation.setSpeak(false)],
+    ['left', (conversation: VoiceConversationType) => void conversation.close()],
+  ] satisfies [string, (conversation: VoiceConversationType) => void][])('stops at once: %s', async (by, stopIt) => {
+    const conversation = await start()
+    const call = await ask()
+    await write(call, 'One of the two. Then ')
+    expect(texts()).toHaveLength(1)
+    stopIt(conversation)
+    expect(texts()).toEqual([])
+    await finish(call, 'One of the two. Then the other.')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(texts()).toEqual([])
+    expect(ends()).toEqual([expect.objectContaining({ by, text: 'One of the two.' })])
+    expect(conversation.getView().speaking).toBe(false)
+  })
+
+  it('listens while it speaks with headphones, until they’re taken off', async () => {
+    const conversation = await start()
+    conversation.setHeadphones(true)
+    mute.mockClear()
+    await write(await ask(), 'One of the two. Then ')
+    expect(texts()).toHaveLength(1)
+    expect(mute).not.toHaveBeenCalledWith(true)
+    conversation.setHeadphones(false)
+    expect(texts()).toEqual([])
+    await write(await ask(), 'And that is it. Then ')
+    expect(mute).toHaveBeenLastCalledWith(true)
+  })
+
+  it('leaves the answers to what was said on another page to that one', async () => {
+    await start()
+    await write(await ask('theirs'), 'One of the two. Then ')
+    expect(texts()).toEqual([])
+  })
+
+  it('says it when there’s no voice for the language, and stays silent', async () => {
+    const conversation = await start()
+    window.speechSynthesis.getVoices = () => voices('en-US') as unknown as SpeechSynthesisVoice[]
+    const call = await ask()
+    await finish(call, 'Ez az első. Ez a második.')
+    expect(texts()).toEqual([])
+    expect(conversation.getView().speechProblem).toContain('no Hungarian voice')
+    expect(mute).not.toHaveBeenCalledWith(true)
+    await finish(await ask(), 'This is the next.')
+    expect(texts()).toEqual(['This is the next.'])
+    expect(conversation.getView().speechProblem).toBeNull()
+  })
+
+  it('asks a provider for the next sentence while one plays, and says it when it can’t', async () => {
+    prefer({ voices: { hu: null, en: { provider: 'tts', voice: 'amy' } } })
+    voice.speak.mockImplementation(async (_: string, text: string) => new TextEncoder().encode(text.padEnd(60)).buffer)
+    const conversation = await start()
+    const call = await ask()
+    await finish(call, 'This is one. That is two. And this is three.')
+    expect(playing.map(({ text }) => text)).toEqual(['This is one.'])
+    expect(voice.speak.mock.calls.map(([language, text]) => [language, text])).toEqual([['en', 'This is one.'], ['en', 'That is two.']])
+    expect(saying).toEqual([])
+    voice.speak.mockRejectedValue(new Error('unknown voice'))
+    playing.shift()!.onended!()
+    await settle()
+    expect(playing.map(({ text }) => text)).toEqual(['That is two.'])
+    playing.shift()!.onended!()
+    await settle()
+    expect(conversation.getView()).toMatchObject({ speechProblem: 'unknown voice' })
+    expect(saying).toEqual([])
+    expect(ends()).toEqual([expect.objectContaining({ by: 'failed', error: 'unknown voice', text: 'This is one. That is two.' })])
+    await vi.advanceTimersByTimeAsync(500)
+    expect(mute).toHaveBeenLastCalledWith(false)
+  })
+
+  it('stops the browser’s recognizer before it speaks, and starts it after', async () => {
+    const recognition = { start: vi.fn(), stop: vi.fn(), abort: vi.fn() } as Record<string, (event?: unknown) => void>
+    Object.assign(window, { SpeechRecognition: function () { return recognition } })
+    vi.stubGlobal('navigator', { userAgent: '' })
+    vi.stubGlobal('document', new EventTarget())
+    const conversation = await talk(null)
+    conversation.setSpeak(true)
+    saying = []
+    recognition.onresult({ results: [{ 0: { transcript: 'hi' }, isFinal: true }] })
+    await settle()
+    const [, { key }] = voice.heard.mock.calls.at(-1) as unknown as [number, { key: string }]
+    await finish(await ask(key), 'This is one.')
+    expect(recognition.stop).toHaveBeenCalledTimes(1)
+    expect(texts()).toEqual([])
+    recognition.onend()
+    await settle()
+    expect(texts()).toEqual(['This is one.'])
+    expect(recognition.start).toHaveBeenCalledTimes(1)
+    await endSentence()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(recognition.start).toHaveBeenCalledTimes(2)
   })
 })

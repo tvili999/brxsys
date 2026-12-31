@@ -306,6 +306,20 @@ export type ChosenRecognizer = RecognizerChoice & { ready: RecognizerModel | nul
 /** What a call of the voice model is for: answering the user, or rewriting the draft. */
 export type VoicePurpose = 'reply' | 'draft'
 
+/** A text-to-speech provider with the voices that are ready; their languages are ISO 639-1 codes. */
+export type VoiceProvider = {
+  id: string
+  name: string
+  dev: boolean
+  voices: { id: string; name: string; languages: string[] }[]
+}
+
+/** A voice of a text-to-speech provider, by its package's name. */
+export type VoiceChoice = { provider: string; voice: string }
+
+/** What cut off an answer that was read aloud (see `Cut` in `voice.rs`). */
+export type VoiceCut = 'speech' | 'click' | 'sent' | 'off' | 'headphones' | 'left' | 'cancelled' | 'next' | 'failed'
+
 /** What stopped the voice model's action. */
 export type VoiceStop = 'user' | 'speech' | 'edit' | 'left' | 'restart'
 
@@ -345,6 +359,10 @@ export type VoiceEvent = { id: number; at: string } & (
   /** The draft, as the user or a send left it, and the last phrase that's in it. */
   | { kind: 'edited'; text: string; through: number }
   | { kind: 'sent'; text: string; through: number; action?: number }
+  /** The call's answer is read aloud (`voice` is null for the browser's), then how that ended: it's
+   * `by` nothing when it was read to its end. Both came `waited` ms after they happened. */
+  | { kind: 'speaking_started'; call: number; language: 'hu' | 'en'; voice: VoiceChoice | null; waited: number }
+  | { kind: 'speaking_ended'; speaking: number; text: string; by?: VoiceCut; error?: string; waited: number }
 )
 
 /** How a phrase was heard, for the debug view. Its times are in ms back from when the phrase's final
@@ -379,7 +397,14 @@ export type VoiceStreamEvent =
   | { type: 'ready'; now: string }
 
 /** What the user chose in the voice panel, on all their devices. */
-export type VoicePreferences = { language: 'hu' | 'en' | null; audio_notice_seen: boolean }
+export type VoicePreferences = {
+  language: 'hu' | 'en' | null
+  audio_notice_seen: boolean
+  /** Whether the answers are read aloud. */
+  speak: boolean
+  /** With what, by language; null for the browser's voice. */
+  voices: Record<'hu' | 'en', VoiceChoice | null>
+}
 
 /** A sound of the user's own: its id (another once it's replaced) and its file's name. */
 export type CustomSound = { id: number; name: string }
@@ -663,8 +688,22 @@ export const api = {
     /** The one chosen in the settings; null for the browser's own. */
     recognizer: () => request<ChosenRecognizer | null>('voice/recognizer'),
     preferences: () => request<VoicePreferences>('voice/preferences'),
-    prefer: (changes: { language?: 'hu' | 'en'; audio_notice_seen?: boolean }) =>
+    /** Changes what's given, also of the voices. */
+    prefer: (changes: Partial<Omit<VoicePreferences, 'voices'> & { voices: Partial<VoicePreferences['voices']> }>) =>
       request<VoicePreferences>('voice/preferences', { method: 'PATCH', json: changes }),
+    /** The text-to-speech providers with voices that are ready, for the settings. */
+    voices: () => request<VoiceProvider[]>('voice/voices'),
+    /** A sentence in the voice the user chose for the language, as a WAV file. */
+    speak: async (language: 'hu' | 'en', text: string, signal: AbortSignal) =>
+      (await call('voice/speak', { method: 'POST', json: { language, text }, signal })).arrayBuffer(),
+    /** A call's answer began to be read aloud, `waited` ms ago; sent again with the same key, it's kept
+     * once. */
+    speaking: (
+      sessionId: number,
+      start: { key: string; call: number; language: 'hu' | 'en'; voice: VoiceChoice | null; waited: number },
+    ) => sendKept(`sessions/${sessionId}/voice/speaking`, 'POST', start),
+    speakingEnded: (sessionId: number, key: string, end: { text: string; by?: VoiceCut; error?: string; waited: number }) =>
+      sendKept(`sessions/${sessionId}/voice/speaking/${key}/end`, 'POST', end),
   },
 
   /** The sounds the user chose; each change gives them as they are after it. */

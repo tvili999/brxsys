@@ -18,7 +18,10 @@
 //!   [`By`]), `action_failed` (with the `error`) or `sent`;
 //! - `edited`: the user changed the draft by hand to `text`, which has the phrases up to `through`;
 //! - `sent`: the draft `text` was sent to the session, with the phrases up to `through` in it, by the
-//!   user or by the `action`. What was said after those belongs to the next draft.
+//!   user or by the `action`. What was said after those belongs to the next draft;
+//! - `speaking_started`: a page began to read the answer of the call `call` aloud, in `language`, with
+//!   the `voice` (null for the browser's). Then `speaking_ended`, with that event as `speaking`: the
+//!   `text` that was read, and what cut it off (`by`, see [`Cut`]), if anything did.
 //!
 //! The text a call writes goes to the pages as it comes, between the events, and is stored when the
 //! call is over.
@@ -63,7 +66,7 @@ use crate::{
     providers::ServedBy,
     queue, runs,
     sessions::{self, MAX_MESSAGE_LEN, Message, ModelChoice},
-    settings,
+    settings, tts,
     user::User,
 };
 
@@ -190,6 +193,30 @@ enum By {
     Left,
     /// The agent restarted.
     Restart,
+}
+
+/// What cut off an answer that was read aloud.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Cut {
+    /// The user talked.
+    Speech,
+    /// They clicked, to talk.
+    Click,
+    /// The draft was sent, or is about to be.
+    Sent,
+    /// They turned the spoken answers off.
+    Off,
+    /// They took off the headphones, or said that they did.
+    Headphones,
+    /// The panel was closed.
+    Left,
+    /// The answer itself was cancelled, or failed.
+    Cancelled,
+    /// The next answer came.
+    Next,
+    /// The voice failed; there's an `error` then.
+    Failed,
 }
 
 /// The voice conversations that go on, by session. Kept in memory: a restart cuts off their calls.
@@ -1249,6 +1276,8 @@ pub fn router() -> Router<AppState> {
         .route("/sessions/{id}/voice/turn", post(turn))
         .route("/sessions/{id}/voice/draft", put(edit))
         .route("/sessions/{id}/voice/send", post(send))
+        .route("/sessions/{id}/voice/speaking", post(speaking))
+        .route("/sessions/{id}/voice/speaking/{key}/end", post(speaking_ended))
 }
 
 /// The voice conversation of a session of the user's.
@@ -1570,6 +1599,107 @@ async fn send(
     Ok(Json(voice.send(&state, &mut running, Sender { user, model }).await?))
 }
 
+#[derive(Deserialize)]
+struct Speaking {
+    /// The page's own id for it: sent again after a lost answer, it's kept once.
+    key: String,
+    /// The call whose answer is read.
+    call: i64,
+    language: String,
+    voice: Option<tts::VoiceChoice>,
+    /// How long ago it was, in ms: the connection may have been lost since.
+    waited: u32,
+}
+
+/// Keeps that a page began to read an answer aloud.
+async fn speaking(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<Speaking>,
+) -> Result<StatusCode, ApiError> {
+    if body.key.is_empty() || body.key.len() > MAX_KEY_LEN {
+        return Err(ApiError::BadRequest(format!("a key must be 1-{MAX_KEY_LEN} bytes")));
+    }
+    check_language(&body.language)?;
+    let voice = voice_of(&state, user, id).await?;
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM voice_events
+         WHERE session_id = ? AND id = ? AND kind = 'call_started')",
+    )
+    .bind(id)
+    .bind(body.call)
+    .fetch_one(&state.db)
+    .await?;
+    if !known {
+        return Err(ApiError::NotFound);
+    }
+    let data = json!({ "language": body.language, "voice": body.voice, "waited": body.waited });
+    let new = Entry {
+        key: Some(&body.key),
+        ..Entry::of_call("speaking_started", body.call, data)
+    };
+    let mut running = voice.running.lock().await;
+    voice.record(&state.db, &mut running, new).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct SpeakingEnded {
+    text: String,
+    by: Option<Cut>,
+    error: Option<String>,
+    waited: u32,
+}
+
+/// Keeps how reading an answer aloud ended, by the key it was started with.
+async fn speaking_ended(
+    user: User,
+    State(state): State<AppState>,
+    Path((id, key)): Path<(i64, String)>,
+    Json(body): Json<SpeakingEnded>,
+) -> Result<StatusCode, ApiError> {
+    let error = body.error.as_deref();
+    if body.text.len() + error.map_or(0, str::len) > MAX_MESSAGE_LEN {
+        return Err(ApiError::BadRequest(format!(
+            "what was read must be at most {MAX_MESSAGE_LEN} bytes"
+        )));
+    }
+    let voice = voice_of(&state, user, id).await?;
+    let started: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM voice_events
+         WHERE session_id = ? AND key = ? AND kind = 'speaking_started'",
+    )
+    .bind(id)
+    .bind(&key)
+    .fetch_optional(&state.db)
+    .await?;
+    let started = started.ok_or(ApiError::NotFound)?;
+    let mut data = json!({ "speaking": started, "text": body.text, "waited": body.waited });
+    if let Some(by) = body.by {
+        data["by"] = json!(by);
+    }
+    if let Some(error) = error {
+        data["error"] = json!(error);
+    }
+    // Held from the check on, so that it's kept once, also when it's sent again.
+    let mut running = voice.running.lock().await;
+    let kept: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM voice_events
+         WHERE session_id = ? AND id > ? AND kind = 'speaking_ended'
+         AND json_extract(data, '$.speaking') = ?)",
+    )
+    .bind(id)
+    .bind(started)
+    .bind(started)
+    .fetch_one(&state.db)
+    .await?;
+    if !kept {
+        voice.record(&state.db, &mut running, Entry::new("speaking_ended", data)).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Gives a session made for a voice conversation the title it would have got from its first
 /// message.
 async fn name_session(db: &SqlitePool, id: i64, text: &str) -> Result<(), ApiError> {
@@ -1585,21 +1715,49 @@ async fn name_session(db: &SqlitePool, id: i64, text: &str) -> Result<(), ApiErr
 }
 
 /// What the user chose in the panel, on all their devices.
-#[derive(Serialize, FromRow, Default)]
+#[derive(Serialize)]
 struct Preferences {
+    #[serde(flatten)]
+    own: Own,
+    /// What reads the answers aloud, by language; null for the browser's voice.
+    voices: tts::Choices,
+}
+
+#[derive(Serialize, FromRow, Default)]
+struct Own {
     /// The language they speak: `hu` or `en`; null until they choose.
     language: Option<String>,
     /// Whether they were told where the audio goes.
     audio_notice_seen: bool,
+    /// Whether the answers are read aloud.
+    speak: bool,
 }
 
 #[derive(Deserialize)]
 struct Prefer {
     language: Option<String>,
     audio_notice_seen: Option<bool>,
+    speak: Option<bool>,
+    #[serde(default)]
+    voices: tts::Choices,
 }
 
-fn check_language(language: &str) -> Result<(), ApiError> {
+async fn load_preferences(db: &SqlitePool, user: User) -> Result<Preferences, ApiError> {
+    let own: Option<Own> = sqlx::query_as(
+        "SELECT language, audio_notice_seen, speak FROM voice_preferences WHERE user_id = ?",
+    )
+    .bind(user.0)
+    .fetch_optional(db)
+    .await?;
+    let chosen = tts::choices(db, user).await?;
+    let browser = LANGUAGES.iter().map(|(code, _)| ((*code).to_owned(), None));
+    Ok(Preferences {
+        own: own.unwrap_or_default(),
+        voices: browser.chain(chosen).collect(),
+    })
+}
+
+pub fn check_language(language: &str) -> Result<(), ApiError> {
     if LANGUAGES.iter().any(|(code, _)| *code == language) {
         return Ok(());
     }
@@ -1610,16 +1768,10 @@ async fn preferences(
     user: User,
     State(state): State<AppState>,
 ) -> Result<Json<Preferences>, ApiError> {
-    let row = sqlx::query_as(
-        "SELECT language, audio_notice_seen FROM voice_preferences WHERE user_id = ?",
-    )
-    .bind(user.0)
-    .fetch_optional(&state.db)
-    .await?;
-    Ok(Json(row.unwrap_or_default()))
+    Ok(Json(load_preferences(&state.db, user).await?))
 }
 
-/// Changes what's given; the rest stays.
+/// Changes what's given; the rest stays, also the voices of the languages that aren't given.
 async fn prefer(
     user: User,
     State(state): State<AppState>,
@@ -1628,20 +1780,40 @@ async fn prefer(
     if let Some(language) = &body.language {
         check_language(language)?;
     }
-    let row = sqlx::query_as(
-        "INSERT INTO voice_preferences (user_id, language, audio_notice_seen)
-         VALUES (?1, ?2, COALESCE(?3, 0))
+    tts::check(state.providers.system_api(), &body.voices).await?;
+    let mut tx = state.db.begin().await?;
+    sqlx::query(
+        "INSERT INTO voice_preferences (user_id, language, audio_notice_seen, speak)
+         VALUES (?1, ?2, COALESCE(?3, 0), COALESCE(?4, 0))
          ON CONFLICT (user_id) DO UPDATE SET
              language = COALESCE(?2, language),
-             audio_notice_seen = COALESCE(?3, audio_notice_seen)
-         RETURNING language, audio_notice_seen",
+             audio_notice_seen = COALESCE(?3, audio_notice_seen),
+             speak = COALESCE(?4, speak)",
     )
     .bind(user.0)
     .bind(body.language)
     .bind(body.audio_notice_seen)
-    .fetch_one(&state.db)
+    .bind(body.speak)
+    .execute(&mut *tx)
     .await?;
-    Ok(Json(row))
+    for (language, choice) in body.voices {
+        let query = match choice {
+            None => sqlx::query("DELETE FROM voice_choices WHERE user_id = ? AND language = ?")
+                .bind(user.0)
+                .bind(language),
+            Some(choice) => sqlx::query(
+                "INSERT OR REPLACE INTO voice_choices (user_id, language, provider, voice)
+                 VALUES (?, ?, ?, ?)",
+            )
+            .bind(user.0)
+            .bind(language)
+            .bind(choice.provider)
+            .bind(choice.voice),
+        };
+        query.execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(Json(load_preferences(&state.db, user).await?))
 }
 
 #[cfg(test)]

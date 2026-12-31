@@ -7,6 +7,7 @@ const LANE_NAMES: Record<Lane, string> = {
   voice: 'Voice',
   text: 'Text',
   reply: 'Reply',
+  spoken: 'Spoken',
   draft: 'Draft',
   actions: 'Actions',
 }
@@ -99,7 +100,7 @@ export function Timeline({
 
   const [left, right] = [view.left - MARGIN, view.left + view.width + MARGIN]
   const marks = marksOf(axis, start, left, right)
-  const lanes: Record<Lane, ReactNode[]> = { voice: [], text: [], reply: [], draft: [], actions: [] }
+  const lanes: Record<Lane, ReactNode[]> = { voice: [], text: [], reply: [], spoken: [], draft: [], actions: [] }
   // Backwards, as an action ends where the next one starts.
   let nextAction = Infinity
   for (let index = entries.length - 1; index >= 0; index--) {

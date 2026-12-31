@@ -45,6 +45,9 @@ export type ListenOptions = {
 }
 
 export type Listening = {
+  /** Muted, it hears only silence, and stays connected: for while the page itself makes sounds. What was
+   * said before still comes. */
+  mute: (muted: boolean) => void
   /** Lets go of the microphone, and ends once what was said until now came as phrases. */
   stop: () => void
   /** Ends at once: what isn't recognized yet is lost. */
@@ -55,6 +58,7 @@ export type Listening = {
 export function listen({ url, token, start, onEvent, onEnd }: ListenOptions): Listening {
   let ended = false
   let stopping = false
+  let muted = false
   let microphone: Microphone | null = null
   let socket: WebSocket | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -77,6 +81,8 @@ export function listen({ url, token, start, onEvent, onEnd }: ListenOptions): Li
 
   const onSound = (sound: Int16Array<ArrayBuffer>) => {
     if (ended || stopping || sound.length === 0) return
+    // Silence rather than nothing: the times count from the first sample.
+    if (muted) sound.fill(0)
     samples += sound.length
     began = Date.now() - (samples * 1000) / SAMPLE_RATE
     if (socket?.readyState === WebSocket.OPEN) {
@@ -138,6 +144,9 @@ export function listen({ url, token, start, onEvent, onEnd }: ListenOptions): Li
   )
 
   return {
+    mute: (on) => {
+      muted = on
+    },
     stop: () => {
       if (ended || stopping) return
       stopping = true

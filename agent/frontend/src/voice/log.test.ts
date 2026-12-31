@@ -102,6 +102,23 @@ describe('entries', () => {
     expect(restarted[1].bars[0].to).toBe(T + 1_500)
   })
 
+  it('follows an answer that’s read aloud, and what cut it off', () => {
+    const speaking = (id: number, ms: number): VoiceEvent => ({
+      id, at: at(ms), kind: 'speaking_started', call: 1, language: 'hu', voice: { provider: 'tts', voice: 'anna' }, waited: 100,
+    })
+    const events: VoiceEvent[] = [started(1, 0), speaking(2, 1_100)]
+    expect(entriesOf(events)[1]).toMatchObject({ status: 'running', text: 'Hungarian, anna of tts', bars: [{ from: T + 1_000, to: null }] })
+    const ended = (end: object) =>
+      entriesOf([...events, { id: 3, at: at(3_000), kind: 'speaking_ended', speaking: 2, text: 'Szia.', waited: 0, ...end }])[1]
+    expect(ended({})).toMatchObject({ status: 'done', timing: '2.0 s', text: 'Szia.', bars: [{ lane: 'spoken', look: 'call', to: T + 3_000 }] })
+    expect(ended({ by: 'speech' })).toMatchObject({ status: 'cancelled', timing: '2.0 s, cut off, as the user talked' })
+    expect(ended({ by: 'failed', error: 'gone' })).toMatchObject({ status: 'failed', text: 'gone: Szia.' })
+    // Its page was gone before it could tell the end.
+    const [, lost, next] = entriesOf([...events, speaking(3, 9_100)])
+    expect(lost).toMatchObject({ status: 'cancelled', bars: [{ to: T + 1_000 }] })
+    expect(next).toMatchObject({ status: 'running' })
+  })
+
   it('doesn’t take a call that a restart cut off for a long one', () => {
     const [entry] = entriesOf([started(1, 0), first(2, 900, 1), failed(3, 3_600_000, 1)])
     expect(entry).toMatchObject({ status: 'failed', timing: 'first text after 0.9 s', text: 'overloaded' })

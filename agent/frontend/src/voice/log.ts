@@ -1,12 +1,13 @@
 /** What the debug view shows, made from the voice conversation's events: an entry for each phrase,
- * turn, call and action, with its bars on the timeline, and the timeline's axis. All times are by the
+ * turn, call, spoken answer and action, with its bars on the timeline, and the timeline's axis. All times are by the
  * clock of the events, in ms. */
 
-import type { VoiceEvent, VoicePurpose, VoiceStop, VoiceTiming } from '../api'
+import type { VoiceCut, VoiceEvent, VoicePurpose, VoiceStop, VoiceTiming } from '../api'
 import type { Phrase } from './conversation'
 import { timingOf, type Hearing } from './hearing'
+import { LANGUAGE_NAMES } from './sentences'
 
-export const LANES = ['voice', 'text', 'reply', 'draft', 'actions'] as const
+export const LANES = ['voice', 'text', 'reply', 'spoken', 'draft', 'actions'] as const
 export type Lane = (typeof LANES)[number]
 
 /** From when to when; null while it still goes on. */
@@ -23,7 +24,7 @@ export type Bar = Span & {
 export type Entry = {
   /** Stays the same while it goes on: a phrase's is by its key, the others' by their event. */
   id: string
-  kind: 'phrase' | 'turn' | VoicePurpose | 'action' | 'edit' | 'send'
+  kind: 'phrase' | 'turn' | VoicePurpose | 'spoken' | 'action' | 'edit' | 'send'
   label: string
   at: number
   status: 'running' | 'done' | 'cancelled' | 'failed'
@@ -196,6 +197,41 @@ function actionEntry(action: Action): Entry {
   }
 }
 
+type Speaking = { started: ActionEvent<'speaking_started'>; end: ActionEvent<'speaking_ended'> | null }
+
+const CUTS: Record<VoiceCut, string> = {
+  speech: 'cut off, as the user talked',
+  click: 'cut off by the user',
+  sent: 'cut off, as the draft is sent',
+  off: 'cut off, as it was turned off',
+  headphones: 'cut off, as the headphones were taken off',
+  left: 'cut off, as the panel was closed',
+  cancelled: 'cut off, as the answer was',
+  next: 'cut off by the next answer',
+  failed: 'failed',
+}
+
+/** An answer that's read aloud. One whose end never came (its page was gone) is `lost`. */
+function speakingEntry(speaking: Speaking, lost = false): Entry {
+  const { started, end } = speaking
+  const from = Date.parse(started.at) - started.waited
+  const to = end ? Math.max(from, Date.parse(end.at) - end.waited) : lost ? from : null
+  const status = !end ? (lost ? 'cancelled' : 'running') : !end.by ? 'done' : end.by === 'failed' ? 'failed' : 'cancelled'
+  const how = !end ? (lost ? 'its end isn’t known' : 'being read') : `${seconds(to! - from)}${end.by ? `, ${CUTS[end.by]}` : ''}`
+  const voice = started.voice ? `${started.voice.voice} of ${started.voice.provider}` : 'the browser’s voice'
+  return {
+    id: `event-${started.id}`,
+    kind: 'spoken',
+    label: 'Spoken',
+    at: from,
+    status,
+    timing: how,
+    text: [end?.error, end?.text ?? `${LANGUAGE_NAMES[started.language]}, ${voice}`].filter(Boolean).join(': '),
+    bars: [{ lane: 'spoken', look: status === 'cancelled' || status === 'failed' ? status : 'call', from, to }],
+    source: speaking,
+  }
+}
+
 /** Which phrases a turn has: the ones said since the last. */
 function turnText(from: number, to: number): string {
   if (from > to) return 'Asks the model again'
@@ -216,6 +252,8 @@ export function entriesOf(events: readonly VoiceEvent[]): Entry[] {
     known.action = { ...known.action, ...changes }
     entries[known.index] = actionEntry(known.action)
   }
+  /** The answer read last, while its end is still to come. */
+  let speaking: { index: number; started: Speaking['started'] } | null = null
   let phrases = 0
   let turned = 0
   let lastFinal = 0
@@ -263,6 +301,16 @@ export function entriesOf(events: readonly VoiceEvent[]): Entry[] {
         entries.push(actionEntry(action))
         break
       }
+      case 'speaking_started':
+        if (speaking) entries[speaking.index] = speakingEntry({ started: speaking.started, end: null }, true)
+        speaking = { index: entries.length, started: event }
+        entries.push(speakingEntry({ started: event, end: null }))
+        break
+      case 'speaking_ended':
+        if (speaking?.started.id !== event.speaking) break
+        entries[speaking.index] = speakingEntry({ started: speaking.started, end: event })
+        speaking = null
+        break
       case 'action_counting':
         goOn(event.action, { counting: event })
         break

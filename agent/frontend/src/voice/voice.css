@@ -11,6 +11,11 @@
   font-size: var(--bx-text-h3);
 }
 
+.voice-toggle--on {
+  background: var(--bx-accent-soft);
+  color: var(--bx-accent-text);
+}
+
 .voice-languages {
   display: inline-flex;
   flex: none;
@@ -204,7 +209,7 @@
   color: var(--bx-accent-text);
 }
 
-.voice-listening--stopped {
+.voice-listening--button {
   cursor: pointer;
 }
 
@@ -252,6 +257,10 @@
   .voice-heard {
     max-height: 22px;
     margin-bottom: 8px;
+  }
+
+  .voice-footer .bx-check-row-description {
+    display: none;
   }
 }
 
