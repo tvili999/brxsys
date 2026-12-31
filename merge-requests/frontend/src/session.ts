@@ -1,0 +1,50 @@
+import { createSession, type Grant } from '@brxsys/client'
+import { PROVIDER_LABEL } from './contract'
+import type { System } from './open'
+
+/** This page's session: the signed-in user's token, from the frame embedding the page. */
+export const session = createSession()
+
+/** Gives the provider's page its token, when it's shown to connect an account. */
+export const frameHost = session.frameHost()
+
+/** The user's tokens for the providers' packages, while they last. */
+const grants = new Map<string, { token: string; until: number }>()
+/** A token isn't used in its last moments. */
+const MARGIN_MS = 30_000
+
+async function tokenFor(pkg: string): Promise<string> {
+  const known = grants.get(pkg)
+  if (known && known.until > Date.now()) return known.token
+  const response = await session.fetch('/api/auth/package-token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ package: pkg }),
+  })
+  if (!response.ok) throw new Error(`no token for ${pkg}: ${response.status}`)
+  const { token, expires_in } = (await response.json()) as Grant
+  grants.set(pkg, { token, until: Date.now() + expires_in * 1000 - MARGIN_MS })
+  return token
+}
+
+/** The system, asked from the browser: the providers answer only the user's own calls. */
+export const system: System = {
+  async providers() {
+    if (!(await session.token())) return null
+    const response = await session.fetch(`/api/packages?label=${encodeURIComponent(PROVIDER_LABEL)}`)
+    if (!response.ok) throw new Error(`the packages can't be listed: ${response.status}`)
+    return ((await response.json()) as { name: string }[]).map(({ name }) => name)
+  },
+  async ask(pkg, path, timeoutMs) {
+    const signal = AbortSignal.timeout(timeoutMs)
+    const ask = async () => {
+      const headers = { Authorization: `Bearer ${await tokenFor(pkg)}` }
+      return fetch(`/pkg/${pkg}${path}`, { headers, signal })
+    }
+    const response = await ask()
+    if (response.status !== 401) return response
+    // The token ended early, e.g. because the system restarted: once more with a new one.
+    grants.delete(pkg)
+    return ask()
+  },
+}

@@ -1,0 +1,14 @@
+# Review test
+
+A review provider with sample data: made-up merge requests at `https://git.example.com/`, to try the
+`merge-requests` package with, and to copy when writing a provider. The contract is in
+[`merge-requests/provider-api`](../merge-requests/provider-api/README.md).
+
+Its page lists the addresses of the samples, with what each is there to show: a usual merge request,
+every kind of file, 300 files with 20,000 changed lines, one without changes, one that gets a new
+version every minute, one that answers slowly, one whose host can't be reached, and one that needs a
+connected account. Connecting is a button, and the same page disconnects again. Any other number is a
+merge request that isn't there, and stopping the package is a provider that can't be reached.
+
+`docker-compose.yml` tunnels it into a running system as `dev_review-test`. `scripts/build-brx.sh
+review-test` builds the package.
