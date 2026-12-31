@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./icons": "./src/icons.ts",
-    "./styles.css": "./src/styles/index.css"
+    "./styles.css": "./src/styles/index.css",
+    "./standalone.css": "./dist/standalone.css"
   },
   "sideEffects": [
     "**/*.css",
@@ -16,6 +17,7 @@
   ],
   "scripts": {
     "dev": "vite",
+    "build": "vite build --config vite.standalone.config.ts",
     "typecheck": "tsc -b",
     "lint": "oxlint",
     "test": "vitest run --root ."
