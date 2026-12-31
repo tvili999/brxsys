@@ -27,7 +27,7 @@ function provider(ids: string[]) {
         return Response.json({ ...listed(name.split('/')[1]), added: 1, removed: 2 })
       },
     },
-    provider: { pkg: 'git', name: 'Git', addresses: [], discussions: false, commits: true },
+    provider: { pkg: 'git', name: 'Git', addresses: [], projects: false, discussions: false, commits: true },
     address: 'https://git.example.com/1',
   }
   const counted = () => world.asked.filter((name) => /^commits\/\w+$/.test(name)).map((name) => name.split('/')[1])

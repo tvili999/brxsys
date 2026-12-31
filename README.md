@@ -53,8 +53,8 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
 | `environment-remote/` | Environment provider: existing machines over SSH. |
 | `kanban/` | Shared boards of folders, columns and tasks. A column can have a pipeline that runs agent sessions or scripts when a task enters it. |
 | `wiki/` | One shared tree of Markdown pages, nested as deep as you like. Every change is kept as a version that names who made it, and the agent session if it was one. Search finds pages by their words, and by meaning with a model of an embedding provider. See its [README](wiki/README.md). |
-| `repos/` | A merge request's changed files and their changes, in a tab of the kanban's tasks or on its own page. The merge requests come from provider packages ([`repos/provider-api`](repos/provider-api/README.md)). See its [README](repos/README.md). |
-| `review-gitlab/` | Merge requests from GitLab servers for `repos`, each user with their own token. See its [README](review-gitlab/README.md). |
+| `repos/` | Each user's favorite projects from all their git hosts, and a merge request's changed files and their changes, in a tab of the kanban's tasks or on its own page. The merge requests come from provider packages ([`repos/provider-api`](repos/provider-api/README.md)). See its [README](repos/README.md). |
+| `review-gitlab/` | Merge requests and projects from GitLab servers for `repos`, each user with their own token. See its [README](review-gitlab/README.md). |
 | `review-test/` | A review provider with sample data, to try `repos` with and to copy when writing one. See its [README](review-test/README.md). |
 | `scripts/` | Scripts in `/shared/scripts/<name>/` (a `script.yml` and its files), each run in a fresh container, on demand or on a cron schedule. |
 | `vault/` | Credentials (logins, tokens, API keys, SSH keys), encrypted, readable by the agent and VMs without putting them in the chat. |
@@ -192,7 +192,7 @@ Checks: `cargo test` and `cargo clippy --all-targets` in `backend/`; `npx tsc -b
 | `brxsys.ai-ui` | UIs the agent shows in its replies: a page inline or as a block, which can take an answer. See `agent/tool-api`, and [`client`](client/README.md#uis-in-the-agents-chat) for the page. | `demo-app`, `vault` |
 | `brxsys.task-view` | Pages shown as tabs of the kanban's tasks, on those that have the metadata they need. See [`kanban/task-view-api`](kanban/task-view-api/README.md). | `demo-app`, `repos` |
 | `brxsys.task-lookup` | Finding the kanban's tasks by a value in their metadata, asked as the signed-in user. See [`kanban/task-lookup-api`](kanban/task-lookup-api/README.md). | `kanban` |
-| `brxsys.review-provider` | Merge requests for `repos`, asked by its page as the signed-in user. See [`repos/provider-api`](repos/provider-api/README.md). | `review-gitlab`, `review-test` |
+| `brxsys.review-provider` | Merge requests and projects for `repos`, asked by its page as the signed-in user. See [`repos/provider-api`](repos/provider-api/README.md). | `review-gitlab`, `review-test` |
 | `brxsys.environment-provider` | Environments for the environment core. See [`environment/provider-api`](environment/provider-api/README.md). | `environment-incus`, `environment-remote` |
 | `brxsys.embedding-provider` | Embedding models for other packages: `GET` models, `POST` texts to get their vectors. See `provider-embeddings/provider-api`. | `provider-embeddings` |
 | `brxsys.stt-provider` | Speech to text for other packages: `GET` models, and a WebSocket that takes the audio as it's spoken and answers with its phrases, of one voice only if it's given a sample. See `provider-stt/provider-api`. | `provider-stt` |

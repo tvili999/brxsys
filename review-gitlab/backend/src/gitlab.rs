@@ -228,6 +228,11 @@ struct Answer {
     body: Vec<u8>,
 }
 
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub more: bool,
+}
+
 #[derive(Deserialize)]
 pub struct User {
     pub id: u64,
@@ -318,6 +323,27 @@ impl Session<'_> {
             }
         }
         Err(Failure::TooLarge)
+    }
+
+    pub async fn first_page<T: DeserializeOwned>(&self, url: &Url) -> Result<Page<T>, Failure> {
+        let mut url = url.clone();
+        url.query_pairs_mut()
+            .append_pair("per_page", &PER_PAGE.to_string());
+        let answer = self.send(Call::read(url)).await?;
+        let items: Vec<T> = read(&answer.body)?;
+        let more = match answer.headers.get("x-next-page") {
+            Some(next) => !next.is_empty(),
+            None => items.len() == PER_PAGE,
+        };
+        Ok(Page { items, more })
+    }
+
+    pub async fn count(&self, url: &Url) -> Result<Option<u32>, Failure> {
+        let mut url = url.clone();
+        url.query_pairs_mut().append_pair("per_page", "1");
+        let answer = self.send(Call::read(url)).await?;
+        let total = answer.headers.get("x-total");
+        Ok(total.and_then(|total| total.to_str().ok()?.parse().ok()))
     }
 
     /// Tries again what can pass by itself. A change is tried again only when the server surely

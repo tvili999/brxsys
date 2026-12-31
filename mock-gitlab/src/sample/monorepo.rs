@@ -89,7 +89,8 @@ pub fn monorepo() -> (Project, Vec<MergeRequest>) {
     merge_requests.extend(waiting);
     let project = Project {
         id: ID,
-        path: PATH,
+        path: PATH.to_owned(),
+        former_paths: vec![],
         public: false,
         members: vec![(ANNA, DEVELOPER), (BEN, DEVELOPER)],
         description: "Over 1,000 commits and 100 branches",

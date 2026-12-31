@@ -20,6 +20,7 @@ use brxsys_review_provider_api::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    projects,
     samples::{self, ADDRESS, Behaviour, HOST, Sample},
     user::User,
 };
@@ -57,6 +58,7 @@ pub fn router() -> Router {
         .route(COMMITS_PATH, get(commits))
         .route(COMMIT_PATH, get(commit))
         .route(COMMIT_FILES_PATH, get(commit_files))
+        .merge(projects::router())
         .route("/api/health", get(StatusCode::OK))
         .route("/api/samples", get(list))
         .route("/api/account", get(account).put(connect).delete(disconnect))
@@ -67,6 +69,7 @@ async fn provider(_user: User) -> Json<Provider> {
     Json(Provider {
         name: "Example Git".into(),
         addresses: vec![ADDRESS.into()],
+        projects: true,
         discussions: false,
         commits: true,
     })

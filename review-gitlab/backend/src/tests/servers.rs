@@ -27,7 +27,9 @@ async fn everyone_can_change_the_servers() {
     let addresses = json!(["https://gitlab.example.com/", "https://example.com/gitlab/"]);
     assert_eq!(
         provider,
-        json!({ "name": "GitLab", "addresses": addresses, "discussions": true, "commits": true })
+        json!({
+            "name": "GitLab", "addresses": addresses, "projects": true, "discussions": true, "commits": true,
+        })
     );
 
     let form = json!({ "name": " Work ", "address": "https://git.example.org" });

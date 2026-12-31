@@ -54,7 +54,7 @@ export function ConnectPage() {
           </p>
         )}
         <p className="connect-about">
-          The merge request is there. It’s read with your token, and your comments are posted as you. You do this once.
+          What’s there is read with your token, and your comments are posted as you. You do this once.
         </p>
         {connected ? (
           <p role="status">Your account is connected.</p>

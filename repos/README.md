@@ -10,14 +10,30 @@ its label, and the contract of those is in [`provider-api`](provider-api/README.
 - **On its own page**, by typing the address. The page's address has it after the `#`, with
   the picked commit, so both can be linked.
 
-The page asks the providers from the browser, as the signed-in user. The backend only serves the
-page and lists the tab.
+The page itself opens with the user's favorite projects from all their git hosts: how many merge
+requests are open in each, and when something last happened there.
+
+The page asks the providers from the browser, as the signed-in user. The backend serves the
+page, lists the tab, and keeps each user's favorite projects.
+
+## Favorite projects
+
+They're in `repos.db` in the package's data, so a user has the same ones on every device. A favorite is the
+project's address, with the name it had last. The backend never sees a token and asks no host: when the
+page finds a project under another address, it tells the backend (`/api/favorites/known`). Only the one
+project that changes is sent, never the whole list, so two open tabs don't undo each other's changes.
+
+The numbers are from the providers, two projects at once for each host. The browser keeps the last ones
+and shows them until the new ones arrive. While a host can't be reached, its projects stay, and it's
+asked again every 30 seconds. Projects are found in the providers whose `projects` is true.
 
 ## Where things are in `frontend/src`
 
 | | |
 |---|---|
 | `open.ts`, `contract.ts` | Choosing the provider of an address, asking it, and checking what it answers |
+| `home.ts`, `favorites.ts`, `hosts.ts`, `numbers.ts` | The favorite projects: the list and its changes, whose host each is at, and their numbers |
+| `picker.ts`, `projects.ts` | The projects to choose from, host by host, and reading what a provider says of them |
 | `diff.ts`, `tree.ts`, `files.ts` | Reading diffs, building the tree, and what's shown of each file |
 | `commits.ts`, `message.ts`, `commitLog.ts` | Reading the commits, their messages as Markdown, and asking for their files and line counts |
 | `pageHash.ts` | What the page's address says after the `#` |

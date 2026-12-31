@@ -24,6 +24,8 @@ services:
       timeout: 5s
       start_period: 10s
       start_interval: 2s
+    volumes:
+      - data:/data
     networks:
       - default
       - brxsys
@@ -49,3 +51,6 @@ services:
 networks:
   brxsys:
     external: true
+
+volumes:
+  data:

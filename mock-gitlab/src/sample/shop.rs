@@ -22,7 +22,8 @@ pub fn shop() -> (Project, Vec<MergeRequest>) {
     after_the_merge_requests(&mut history);
     let project = Project {
         id: ID,
-        path: SHOP,
+        path: SHOP.to_owned(),
+        former_paths: vec![],
         public: false,
         members: vec![(ANNA, MAINTAINER), (BEN, DEVELOPER)],
         description: "The web shop",

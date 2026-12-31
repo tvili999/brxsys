@@ -4,6 +4,7 @@
 mod api;
 mod diff;
 mod pages;
+mod projects;
 mod samples;
 mod system;
 mod user;

@@ -5,6 +5,11 @@ import type { System } from './open'
 /** This page's session: the signed-in user's token, from the frame embedding the page. */
 export const session = createSession()
 
+export function signedInUser(): number {
+  const state = session.getState()
+  return state.status === 'ready' ? state.grant.user.id : 0
+}
+
 /** Gives the provider's page its token, when it's shown to connect an account. */
 export const frameHost = session.frameHost()
 
@@ -35,8 +40,9 @@ export const system: System = {
     if (!response.ok) throw new Error(`the packages can't be listed: ${response.status}`)
     return ((await response.json()) as { name: string }[]).map(({ name }) => name)
   },
-  async ask(pkg, path, timeoutMs, change) {
-    const signal = AbortSignal.timeout(timeoutMs)
+  async ask(pkg, path, timeoutMs, change, given) {
+    const late = AbortSignal.timeout(timeoutMs)
+    const signal = given ? AbortSignal.any([late, given]) : late
     const ask = async () => {
       const headers = new Headers({ Authorization: `Bearer ${await tokenFor(pkg)}` })
       if (change?.body !== undefined) headers.set('Content-Type', 'application/json')

@@ -48,6 +48,8 @@ All are under `/review/v1/`, and take and answer JSON.
 | `POST discussions/<id>/comments?url=<address>` with `{ "body": "…" }`: a reply | The comment |
 | `PUT discussions/<id>/comments/<id>?url=<address>` with `{ "body": "…" }`: one's own | The comment |
 | `DELETE discussions/<id>/comments/<id>?url=<address>`: one's own | Nothing. With its last comment, the discussion is gone too. |
+| `GET projects?host=<address>&search=<text>` | The user's projects at one of the provider's `addresses` |
+| `GET project?url=<address>` | One project, with its number of open reviews |
 
 `url` is an address as people copy it, so it can go on after the review's own: `…/41/diffs?view=inline#note_7`
 is the review of `…/41`. Unknown fields are ignored on both sides.
@@ -55,13 +57,14 @@ is the review of `…/41`. Unknown fields are ignored on both sides.
 ### The provider
 
 ```json
-{ "name": "GitLab", "addresses": ["https://gitlab.example.com/"], "discussions": true, "commits": true }
+{ "name": "GitLab", "addresses": ["https://gitlab.example.com/"], "projects": true, "discussions": true, "commits": true }
 ```
 
 - `name` is shown as in "Open in GitLab".
 - `addresses` are what the addresses it can handle start with, down to a path if the service has one
   (`https://example.com/gitlab/`). When several providers have a fitting one, the longest wins, then
   the package that comes first by name. The scheme and the port must be the same.
+- `projects` is left out by a provider that can't list the user's projects. Its projects can't be favorites then.
 - `discussions` is left out by a provider that only shows changes. It's never asked for them then.
 - `commits` is left out by one that can't show the changes of a single commit. The viewer only has all
   the changes together then.
@@ -232,6 +235,50 @@ A new one says where it is and its text:
   already, don't carry it out: answer an error with `unsure`. A key whose comment surely wasn't written
   can come again. Refuse a `POST` without a key, with a `400`.
 
+### The projects
+
+```json
+{
+  "projects": [
+    {
+      "name": "shop",
+      "group": "example/web",
+      "url": "https://gitlab.example.com/example/web/shop",
+      "active_at": "2026-05-04T09:30:00.000Z"
+    }
+  ],
+  "more": true
+}
+```
+
+- `host` is one of the provider's `addresses`, exactly as it says it. The page asks for each by itself, so
+  that one that's down, slow or not connected holds up none of the others. Its problem is an error answer,
+  as everywhere.
+- They're the ones the user works on, not everything they could see, the most recently active first.
+- `search` is what the user typed, and is left out without anything. Look for it in the names and the
+  groups.
+- `more` says that there are others, which the user can find with a search. About 100 are enough.
+
+One of them, by its address:
+
+```json
+{
+  "name": "shop",
+  "group": "example/web",
+  "url": "https://gitlab.example.com/example/web/shop",
+  "active_at": "2026-05-04T09:30:00.000Z",
+  "open_reviews": 8
+}
+```
+
+- **`url` is what the project is known by**, so it has one form, without a slash at its end. When
+  the project was renamed or moved, answer for its former address too, with the new one in `url`. The
+  favorite follows it.
+- `group` is where the project is, and can be empty.
+- `active_at` is when something last happened in it, in RFC 3339. `open_reviews` counts the open ones,
+  drafts too. Leave out what isn't known.
+- A project that isn't there, or that the user can't see, is a `404`.
+
 ### Errors
 
 Any status that isn't a success, with a sentence that the viewer shows:
@@ -299,3 +346,9 @@ The viewer takes the message only from the iframe it shows, on the system's orig
 | `may.comment` | Not in an archived project. When `discussion_locked`, only members. | Not in an archived repository. When `locked`, only collaborators. |
 | `may.resolve` | Developers, and who opened it | `viewerCanResolve` of a thread, in GraphQL |
 | `base` | The project's `web_url` | `https://github.com` |
+| The user's projects | `GET /projects` with `membership`, `order_by=last_activity_at`, `search` and `search_namespaces` | `GET /user/repos` with `sort=pushed`. It has no search, so filter all its pages, or use `GET /search/repositories` with `user:` and `org:`. |
+| A project's `name`, `group` | `name`, `namespace.full_path` | `name`, `owner.login` |
+| Its `url` | The instance's address and `path_with_namespace` | `html_url` |
+| Its `active_at` | `last_activity_at` | `pushed_at` |
+| Its `open_reviews` | `X-Total` of `GET …/merge_requests?state=opened&per_page=1` | `total_count` of `GET /search/issues?q=repo:… is:pr is:open`. `open_issues_count` counts the issues too. |
+| A former address | Redirects to the project by its id | Redirects to the repository by its id |
