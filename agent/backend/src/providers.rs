@@ -632,6 +632,7 @@ mod tests {
             messages: vec![],
             tools: vec![],
             session: None,
+            branch_of: None,
         };
 
         // The first run hits the limit: its error is the route's.
