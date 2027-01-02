@@ -272,6 +272,8 @@ export type PackageUi = {
   path: string
   /** The ways it can be shown, at least one. */
   display: ('inline' | 'block')[]
+  /** What its package knows it by, if it gave something back when it was told of the UI. */
+  reference: string | null
   /** Whether the user answers it. */
   answers: boolean
   /** What they answered, and when; null until they do. */

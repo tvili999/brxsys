@@ -642,6 +642,23 @@ pub(crate) mod tests {
                     }
                 }),
             )
+            // As with the check, only `value` prepares.
+            .route(
+                "/pkg/showy/ai/v1/ui/value/prepare",
+                post(|Json(check): Json<Value>| async move {
+                    match check["params"]["name"].as_str().unwrap_or_default() {
+                        "unready" => {
+                            let error = Json(json!({ "error": "not now" }));
+                            (StatusCode::BAD_REQUEST, error).into_response()
+                        }
+                        "wordy" => Json(json!({ "reference": "x".repeat(501) })).into_response(),
+                        name => {
+                            let reference = format!("{name} for user {}", check["user"]);
+                            Json(json!({ "reference": reference })).into_response()
+                        }
+                    }
+                }),
+            )
             .route(
                 "/pkg/fake/ai/v1/models",
                 get(|| async {

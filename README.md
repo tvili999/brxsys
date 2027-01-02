@@ -13,6 +13,7 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
               │      │       provider-anthropic, provider-ollama
               │      ├────▶ environment                 (label brxsys.ai-tools)
               │      ├────▶ kanban, scripts, vault      (label brxsys.ai-skills)
+              │      ├────▶ ui-maker, vault             (label brxsys.ai-ui)
               │      ├────▶ provider-stt                (label brxsys.stt-provider)
               │      └────▶ provider-tts                (label brxsys.tts-provider)
               ├──▶ environment ──▶ environment-incus,   (label brxsys.environment-provider)
@@ -56,6 +57,7 @@ browser ──▶ system (:8080)  shell UI, login, tokens, file store, notificat
 | `repos/` | Each user's favorite projects from all their git hosts, a project's merge requests with their tasks, and a merge request's changed files and their changes, in a tab of the kanban's tasks or on its own page. The merge requests come from provider packages ([`repos/provider-api`](repos/provider-api/README.md)). See its [README](repos/README.md). |
 | `review-gitlab/` | Merge requests and projects from GitLab servers for `repos`, each user with their own token. See its [README](review-gitlab/README.md). |
 | `review-test/` | A review provider with sample data, to try `repos` with and to copy when writing one. See its [README](review-test/README.md). |
+| `ui-maker/` | UIs made to order in the agent's chat: the agent describes one and gives its data, a model writes it, and it runs in a sandboxed frame in the reply. See its [README](ui-maker/README.md). |
 | `scripts/` | Scripts in `/shared/scripts/<name>/` (a `script.yml` and its files), each run in a fresh container, on demand or on a cron schedule. |
 | `vault/` | Credentials (logins, tokens, API keys, SSH keys), encrypted, readable by the agent and VMs without putting them in the chat. |
 | `file-viewer/` | Previews files for the other packages: images, video/audio (streamed), PDFs, text. See its [README](file-viewer/README.md). |
@@ -268,10 +270,10 @@ Checks: `cargo test` and `cargo clippy --all-targets` in `backend/`; `npx tsc -b
 
 | Label | API | Implemented by |
 |---|---|---|
-| `brxsys.ai-provider` | Models for the agent: `GET` models, `POST` messages as SSE. See `agent/provider-api`. | `provider-claude-code`, `provider-anthropic`, `provider-ollama` |
+| `brxsys.ai-provider` | Models for the agent and `ui-maker`: `GET` models, `POST` messages as SSE. See `agent/provider-api`. | `provider-claude-code`, `provider-anthropic`, `provider-ollama` |
 | `brxsys.ai-tools` | Tools for the agent, seen as `<package>_<tool>`. See `agent/tool-api`. | `environment`, `wiki` |
-| `brxsys.ai-skills` | Skills (`SKILL.md`) for the agent, seen as `<package>/<skill>`. See `agent/tool-api`. | `agent`, `kanban`, `scripts`, `vault`, `wiki` |
-| `brxsys.ai-ui` | UIs the agent shows in its replies: a page inline or as a block, which can take an answer. See `agent/tool-api`, and [`client`](client/README.md#uis-in-the-agents-chat) for the page. | `demo-app`, `vault` |
+| `brxsys.ai-skills` | Skills (`SKILL.md`) for the agent, seen as `<package>/<skill>`. See `agent/tool-api`. | `agent`, `kanban`, `scripts`, `ui-maker`, `vault`, `wiki` |
+| `brxsys.ai-ui` | UIs the agent shows in its replies: a page inline or as a block, which can take an answer. See `agent/tool-api`, and [`client`](client/README.md#uis-in-the-agents-chat) for the page. | `demo-app`, `ui-maker`, `vault` |
 | `brxsys.task-view` | Pages shown as tabs of the kanban's tasks, on those that have the metadata they need. See [`kanban/task-view-api`](kanban/task-view-api/README.md). | `demo-app`, `repos` |
 | `brxsys.task-lookup` | Finding the kanban's tasks by a value in their metadata, asked as the signed-in user. See [`kanban/task-lookup-api`](kanban/task-lookup-api/README.md). | `kanban` |
 | `brxsys.review-provider` | Merge requests and projects for `repos`, asked by its page as the signed-in user. See [`repos/provider-api`](repos/provider-api/README.md). | `review-gitlab`, `review-test` |
