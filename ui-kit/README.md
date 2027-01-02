@@ -16,9 +16,40 @@ import { Button, Card, CardHeader } from '@brxsys/ui-kit'
 import { Plus } from '@brxsys/ui-kit/icons' // lucide icons
 ```
 
-The kit ships TypeScript and CSS sources with no build step; the consuming app's Vite build compiles them. In Vite, set `resolve.dedupe: ['react', 'react-dom']` so the kit and the app share one React.
+The kit ships TypeScript and CSS sources, and needs no build step for this; the consuming app's Vite build compiles them. In Vite, set `resolve.dedupe: ['react', 'react-dom']` so the kit and the app share one React.
 
 For Docker builds the project needs the repo root as its context. See `system/.docker/` for the dev (bind-mount) and release (multi-stage) setup.
+
+## Use it without a bundler
+
+```sh
+pnpm --filter @brxsys/ui-kit build
+```
+
+This makes `dist/standalone.css` (`@brxsys/ui-kit/standalone.css`): the styles as one file with the fonts in it, which loads nothing, so it also works in a sandboxed frame without a network. Modals, toasts and Mermaid diagrams aren't in it, because they need the components' scripts. `data-theme="dark"` on `<html>` works here too.
+
+A page writes the markup the components would. Radio buttons and a slider, for example:
+
+```html
+<label class="bx-check-row">
+  <input type="radio" name="keep" class="bx-radio" checked />
+  <span class="bx-check-row-text">
+    <span class="bx-check-row-title">A week</span>
+    <span class="bx-check-row-description">Enough to undo a bad update.</span>
+  </span>
+</label>
+
+<label class="bx-slider-field">
+  <span class="bx-slider-head">
+    <span class="bx-check-row-title">Memory</span>
+    <span class="bx-slider-value" aria-hidden="true">4 GB</span>
+  </span>
+  <span class="bx-check-row-description">The package restarts when it needs more.</span>
+  <input type="range" class="bx-slider" min="1" max="16" value="4" />
+</label>
+```
+
+The slider fills up to its thumb by itself; only the text in `bx-slider-value` needs a script. A disabled one also gets `bx-check-row--disabled` or `bx-slider-field--disabled` on its label.
 
 ## What's inside
 
@@ -27,7 +58,7 @@ For Docker builds the project needs the repo root as its context. See `system/.d
 - `src/components/`:
   - buttons: `Button`, `IconButton`, `LinkButton`;
   - status: `Pill`, `Chip`, `NavItem`, `Avatar`, `IconCircle`, `Brand`;
-  - forms: `Field`, `Input`, `CopyField`, `Select`, `Toggle`, `Checkbox`;
+  - forms: `Field`, `Input`, `CopyField`, `Select`, `Toggle`, `Checkbox`, `Radio`, `Slider`;
   - layout: `Container`, `PageHeader`, `Card`, `Stat`, `Meter`;
   - lists: `List`, `DescriptionList`, `Table`, `Steps`;
   - feedback: `Modal`, `Banner`, `EmptyState`, `CodeBlock`, toasts via `ToastProvider` / `useToast`;

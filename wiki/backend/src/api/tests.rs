@@ -142,13 +142,16 @@ impl Api {
 
     /// Makes everything recorded so far older, as if this time had passed.
     async fn pass(&self, time: &str) {
-        sqlx::query(
+        for older in [
             "UPDATE versions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '-' || ?)",
-        )
-        .bind(time)
-        .execute(&self.state.db)
-        .await
-        .unwrap();
+            "UPDATE pages SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', deleted_at, '-' || ?)",
+        ] {
+            sqlx::query(older)
+                .bind(time)
+                .execute(&self.state.db)
+                .await
+                .unwrap();
+        }
     }
 
     /// The names in the files dir: stored files and any temp files left behind.
@@ -683,6 +686,7 @@ async fn deleting_hides_the_subpages_and_restoring_brings_them_back() {
         api.call(BOB, Method::POST, &path, Value::Null).await
     };
     delete(old).await;
+    api.pass("1 second").await;
     delete(b).await;
     assert_eq!(api.tree().await, ["a@0", "c@0"]);
     assert_eq!(
