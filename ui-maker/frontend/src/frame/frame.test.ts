@@ -34,6 +34,18 @@ describe('the document of a generated UI', () => {
     expect(page.split('\n')[Number(line) - 1]).toContain('<p id="mine">')
   })
 
+  it('has what the user is asked for, and their answer, before the generated code', () => {
+    expect(page).not.toContain('<script>window.ask')
+    const output = { type: 'object', title: '</script>' }
+    const asking = frameDocument({ html: '<p id="mine">', input: {}, ask: { output, answer: { a: 1 } }, styles: '', theme: '' })
+    const [, json] = /<script>window\.ask = (.*)<\/script>/.exec(asking)!
+    expect(JSON.parse(json)).toEqual({ output, answer: { a: 1 } })
+    expect(asking.indexOf('window.ask = {')).toBeLessThan(asking.indexOf('delete window.ask'))
+    expect(asking).toContain('\nfunction misfit(')
+    const [, line] = /<main data-line="(\d+)">/.exec(asking)!
+    expect(asking.split('\n')[Number(line) - 1]).toContain('<p id="mine">')
+  })
+
   it('takes only a theme it knows', () => {
     expect(frameDocument({ html: '', input: {}, styles: '', theme: '"><script>' })).toContain('data-theme="light">')
   })
@@ -64,6 +76,8 @@ describe('starting a generated UI', () => {
   it('is broken once by an error, by showing nothing or by never starting', () => {
     watchStart(listeners).hear({ type: 'started', empty: true, height: 0 })
     expect(listeners.onBroken).toHaveBeenLastCalledWith('it shows nothing')
+    watchStart(listeners).hear({ ...started, ignored: true })
+    expect(listeners.onBroken).toHaveBeenLastCalledWith('it doesn’t show the answer')
     watchStart(listeners)
     vi.advanceTimersByTime(20_000)
     expect(listeners.onBroken).toHaveBeenLastCalledWith('it didn’t finish starting')
@@ -72,7 +86,7 @@ describe('starting a generated UI', () => {
     watch.hear({ type: 'error', error: 'x is undefined' })
     watch.hear({ type: 'error', error: 'another' })
     expect(listeners.onBroken).toHaveBeenLastCalledWith('x is undefined')
-    expect(listeners.onBroken).toHaveBeenCalledTimes(3)
+    expect(listeners.onBroken).toHaveBeenCalledTimes(4)
   })
 
   it('only passes on errors that come later, and none after it went', () => {

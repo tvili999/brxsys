@@ -1,4 +1,4 @@
-//! The package's UI `show` for the agent's chat (the UI part of `brxsys-tool-api`), and what its page
+//! The package's UIs `show` and `ask` for the agent's chat (the UI part of `brxsys-tool-api`), and what its page
 //! asks for: how far a UI is and its code, only for the user it was made for.
 
 use axum::{
@@ -13,8 +13,9 @@ use serde_json::json;
 
 use crate::{
     error::ApiError,
+    level::Level,
     maker::{Design, Maker, Ui},
-    request::Request,
+    request::{Kind, Request},
     user::{Backend, User},
 };
 
@@ -25,8 +26,8 @@ const MAX_WRONG_CHARS: usize = 2_000;
 pub fn router() -> Router<Maker> {
     Router::new()
         .route(UI_PATH, get(list))
-        .route("/ai/v1/ui/show/check", post(check))
-        .route("/ai/v1/ui/show/prepare", post(prepare))
+        .route("/ai/v1/ui/{name}/check", post(check))
+        .route("/ai/v1/ui/{name}/prepare", post(prepare))
 }
 
 /// The page's API, under `/api`.
@@ -37,38 +38,71 @@ pub fn api() -> Router<Maker> {
         .route("/uis/{reference}/retry", post(retry))
         .route("/uis/{reference}/fix", post(fix))
         .route("/uis/{reference}/back", post(back))
+        .route("/uis/{reference}/answered", post(answered))
 }
 
 async fn list() -> Json<Vec<UiDefinition>> {
-    Json(vec![UiDefinition {
-        name: "show".into(),
-        description: "A UI made to order that shows something, such as a chart, a comparison or \
-                      values to try out: describe it and give its data."
-            .into(),
-        params: json!({
-            "type": "object",
-            "properties": {
-                "description": {
-                    "type": "string",
-                    "description": "What it's for, what's on it and what the user can do. Not the \
-                                    data. At most 4000 characters.",
-                },
-                "input": {
-                    "type": "object",
-                    "description": "The data it shows, at most 15000 bytes as JSON.",
-                },
-            },
-            "required": ["description", "input"],
-            "additionalProperties": false,
-        }),
-        path: "/show".into(),
-        display: vec![Display::Block],
-        answers: false,
-    }])
+    Json(Kind::ALL.map(definition).into())
 }
 
-async fn check(Json(check): Json<UiCheck>) -> Result<StatusCode, ApiError> {
-    Request::read(&check.params).map_err(ApiError::BadRequest)?;
+fn definition(kind: Kind) -> UiDefinition {
+    let mut params = json!({
+        "type": "object",
+        "properties": {
+            "description": {
+                "type": "string",
+                "description": "What it's for, what's on it and what the user can do. Not the \
+                                data. At most 4000 characters.",
+            },
+            "input": {
+                "type": "object",
+                "description": "The data it shows, at most 15000 bytes as JSON.",
+            },
+            "level": {
+                "type": "string",
+                "enum": Level::ALL,
+                "default": Level::default(),
+                "description": "How capable a model writes it. `capable` takes longer and costs \
+                                more: only for a complex UI, such as a visualization with \
+                                several linked parts, a simulation or a drawing of its own kind.",
+            },
+        },
+        "required": ["description", "input"],
+        "additionalProperties": false,
+    });
+    let description = match kind {
+        Kind::Show => {
+            "A UI made to order that shows something, such as a chart, a comparison or values to try \
+             out: describe it and give its data."
+        }
+        Kind::Ask => {
+            params["properties"]["output"] = json!({
+                "type": "object",
+                "description": "JSON Schema of the answer: an object with `properties`. The answer \
+                                fits it. Never ask for a secret.",
+            });
+            params["required"] = json!(["description", "input", "output"]);
+            "A UI made to order that the user answers, such as several decisions on one form, or items \
+             to pick and put in order: describe it, give its data and the shape of the answer."
+        }
+    };
+    UiDefinition {
+        name: kind.as_str().into(),
+        description: description.into(),
+        params,
+        path: format!("/{}", kind.as_str()),
+        display: vec![Display::Block],
+        answers: kind == Kind::Ask,
+    }
+}
+
+fn read(name: &str, check: &UiCheck) -> Result<Request, ApiError> {
+    let kind = Kind::parse(name).ok_or(ApiError::NotFound)?;
+    Request::read(kind, &check.params).map_err(ApiError::BadRequest)
+}
+
+async fn check(Path(name): Path<String>, Json(check): Json<UiCheck>) -> Result<StatusCode, ApiError> {
+    read(&name, &check)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -76,9 +110,10 @@ async fn check(Json(check): Json<UiCheck>) -> Result<StatusCode, ApiError> {
 async fn prepare(
     _: Backend,
     State(maker): State<Maker>,
+    Path(name): Path<String>,
     Json(check): Json<UiCheck>,
 ) -> Result<Json<UiPrepared>, ApiError> {
-    let request = Request::read(&check.params).map_err(ApiError::BadRequest)?;
+    let request = read(&name, &check)?;
     let user = check
         .user
         .ok_or_else(|| ApiError::BadRequest("a UI is made for a user".into()))?;
@@ -105,6 +140,8 @@ enum View {
         /// How many bytes there are of the fix the user asked for, while it's written.
         #[serde(skip_serializing_if = "Option::is_none")]
         fixing: Option<usize>,
+        /// The user answered it, and that's kept here.
+        answered: bool,
         /// Why the last fix failed.
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<String>,
@@ -136,6 +173,7 @@ async fn view(
                 html,
                 can_go_back: before_id.is_some(),
                 fixing: ui.fixing.then(|| maker.written(&ui)),
+                answered: ui.answered,
                 error: ui.error,
             }
         }
@@ -207,9 +245,9 @@ async fn fix(
     Ok(StatusCode::ACCEPTED)
 }
 
+/// Which code the user went back from, or answered.
 #[derive(Deserialize)]
-struct Back {
-    /// The code to go back from.
+struct Shown {
     design: i64,
 }
 
@@ -217,9 +255,21 @@ async fn back(
     user: User,
     State(maker): State<Maker>,
     Path(reference): Path<String>,
-    Json(back): Json<Back>,
+    Json(shown): Json<Shown>,
 ) -> Result<StatusCode, ApiError> {
     let ui = owned(&maker, user, &reference).await?;
-    maker.go_back(&ui, back.design).await?;
+    maker.go_back(&ui, shown.design).await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+/// The chat took the user's answer. The answer itself is only kept there.
+async fn answered(
+    user: User,
+    State(maker): State<Maker>,
+    Path(reference): Path<String>,
+    Json(shown): Json<Shown>,
+) -> Result<StatusCode, ApiError> {
+    let ui = owned(&maker, user, &reference).await?;
+    maker.answered(&ui, shown.design).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

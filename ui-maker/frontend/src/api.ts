@@ -3,9 +3,18 @@ import { session } from './session'
 /** A UI as the backend has it (see `uis.rs`). */
 export type View =
   | { state: 'making'; written: number; fixing: boolean }
-  /** `fixing` is how many bytes there are of the fix the user asked for, while it's written, and
-   * `error` why the last one failed. */
-  | { state: 'ready'; design: number; html: string; can_go_back: boolean; fixing?: number; error?: string }
+  | {
+      state: 'ready'
+      design: number
+      html: string
+      can_go_back: boolean
+      /** How many bytes there are of the fix the user asked for, while it's written. */
+      fixing?: number
+      /** The backend knows that the user answered it. */
+      answered: boolean
+      /** Why the last fix failed. */
+      error?: string
+    }
   /** `design` is the code that failed, if there's any. */
   | { state: 'failed'; error: string; design?: number }
 
@@ -24,6 +33,8 @@ export type Api = {
   fix: (reference: string, complaint: Complaint) => Promise<void>
   /** Shows the one again that `design` replaced. */
   back: (reference: string, design: number) => Promise<void>
+  /** Says that the user answered it while it showed `design`, so it keeps that one. */
+  answered: (reference: string, design: number) => Promise<void>
   /** The UI kit's styles, for the frame. */
   styles: () => Promise<string>
 }
@@ -44,5 +55,6 @@ export const api: Api = {
   retry: async (reference) => void (await call(reference, '/retry')),
   fix: async (reference, complaint) => void (await call(reference, '/fix', complaint)),
   back: async (reference, design) => void (await call(reference, '/back', { design })),
+  answered: async (reference, design) => void (await call(reference, '/answered', { design })),
   styles: async () => (await import('@brxsys/ui-kit/standalone.css?inline')).default,
 }

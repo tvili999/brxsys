@@ -37,6 +37,10 @@ export type Making = {
   fix: (wrong: string) => void
   /** The user wants the UI back as it was before the last fix. */
   goBack: () => void
+  /** The user answered the UI shown here: it stays as it is, whatever goes on with it. */
+  answered: (design: number) => void
+  /** They answered it on another page, which may have shown another design. */
+  answeredElsewhere: () => void
 }
 
 const POLL_MS = 500
@@ -57,7 +61,8 @@ export function fixable(state: State): number | undefined {
   return state.kind === 'ready' && !state.busy ? state.design : undefined
 }
 
-export function createMaking(api: Api, reference: string | undefined): Making {
+/** `isAnswered` says that the user answered the UI before this page was opened. */
+export function createMaking(api: Api, reference: string | undefined, isAnswered = false): Making {
   const listeners = new Set<() => void>()
   let state: State = { kind: 'loading' }
   /** The one that follows now: an older one stops when it sees another. */
@@ -70,6 +75,11 @@ export function createMaking(api: Api, reference: string | undefined): Making {
   const set = (next: State) => {
     state = next
     listeners.forEach((listener) => listener())
+  }
+
+  /** Has the backend keep the design that was answered. When it can't, the next page opened does. */
+  const keep = (design: number) => {
+    if (reference !== undefined) api.answered(reference, design).catch(() => {})
   }
 
   /** Asks until the UI is there or failed, after telling the backend something (`first`). */
@@ -94,6 +104,7 @@ export function createMaking(api: Api, reference: string | undefined): Making {
         if (view.state === 'ready') {
           const { design, html, can_go_back: canGoBack, fixing, error } = view
           const busy = fixing === undefined ? null : { doing: 'fixing' as const, written: fixing }
+          if (isAnswered && !view.answered) keep(design)
           const message = changing && !busy && error !== undefined ? `The UI couldn’t be fixed: ${error}` : null
           set({ kind: 'ready', design, html, styles, canGoBack, busy, message })
           if (!busy) return
@@ -159,6 +170,14 @@ export function createMaking(api: Api, reference: string | undefined): Making {
       const { design } = state
       set({ ...state, busy: { doing: 'going back', written: 0 }, message: null })
       void run(() => api.back(reference, design))
+    },
+    answered(design) {
+      following = null
+      if (state.kind === 'ready') set({ ...state, busy: null, message: null })
+      keep(design)
+    },
+    answeredElsewhere() {
+      void run()
     },
     retry() {
       if (state.kind !== 'failed' || !state.canRetry || reference === undefined) return
