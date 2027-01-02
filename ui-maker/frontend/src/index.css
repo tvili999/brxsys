@@ -31,23 +31,102 @@ body {
   visibility: hidden;
 }
 
+/* Above the UI, never over it. The padding is for the button's focus ring and what it takes of a touch. */
+.ui-bar {
+  padding: 4px;
+}
+
+.ui-bar-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ui-bar-status {
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-menu {
+  display: flex;
+  flex-direction: column;
+  width: fit-content;
+  max-width: 100%;
+  margin: 4px 0 4px auto;
+  padding: 4px;
+  border: 1px solid var(--bx-line);
+  border-radius: var(--bx-radius-control);
+  background: var(--bx-surface);
+}
+
+.ui-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: var(--bx-text-small);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ui-menu-item:hover,
+.ui-menu-item:focus {
+  background: var(--bx-surface-2);
+}
+
+.ui-menu-item .lucide {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--bx-text-2);
+}
+
+.ui-menu-item--disabled {
+  color: var(--bx-text-2);
+  cursor: default;
+}
+
+.ui-menu-hint {
+  display: block;
+  font-size: var(--bx-text-caption);
+}
+
+.ui-wrong {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 4px 0;
+}
+
+.ui-wrong textarea.bx-textarea {
+  min-height: 64px;
+}
+
+.ui-wrong-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .ui-progress {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 48px;
-  padding: 4px;
+  min-height: 32px;
   color: var(--bx-text-2);
   font-variant-numeric: tabular-nums;
 }
 
-/* The margin at the edges is for the button's focus ring, which the frame would cut off. */
 .ui-failure {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  padding: 4px;
+  padding-top: 6px;
 }
 
 .ui-failure p {

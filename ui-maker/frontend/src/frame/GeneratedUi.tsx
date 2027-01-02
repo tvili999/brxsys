@@ -9,6 +9,7 @@ type Props = {
   styles: string
   onStarted: () => void
   onBroken: (error: string) => void
+  onError: (error: string) => void
 }
 
 const theme = () => document.documentElement.dataset.theme ?? 'light'
@@ -17,16 +18,16 @@ const theme = () => document.documentElement.dataset.theme ?? 'light'
  * Runs a generated UI. This page has the user's session, so the code never runs in it, only in the
  * sandboxed frame, which has an origin of its own and no network. Give it a `key` for another UI.
  */
-export function GeneratedUi({ html, input, styles, onStarted, onBroken }: Props) {
+export function GeneratedUi({ html, input, styles, onStarted, onBroken, onError }: Props) {
   const frame = useRef<HTMLIFrameElement>(null)
   // Made once: another document would start the UI again.
   const [content] = useState(() => frameDocument({ html, input, styles, theme: theme() }))
   const [height, setHeight] = useState<number | null>(null)
   const [started, setStarted] = useState(false)
 
-  const latest = useRef({ onStarted, onBroken })
+  const latest = useRef({ onStarted, onBroken, onError })
   useEffect(() => {
-    latest.current = { onStarted, onBroken }
+    latest.current = { onStarted, onBroken, onError }
   })
 
   useEffect(() => {
@@ -40,6 +41,7 @@ export function GeneratedUi({ html, input, styles, onStarted, onBroken }: Props)
       },
       onHeight: setHeight,
       onBroken: (error) => latest.current.onBroken(error),
+      onError: (error) => latest.current.onError(error),
     })
     const onMessage = (event: MessageEvent) => {
       if (event.source !== null && event.source === frame.current?.contentWindow) watch.hear(event.data)

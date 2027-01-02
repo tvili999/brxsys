@@ -40,7 +40,7 @@ describe('the document of a generated UI', () => {
 })
 
 describe('starting a generated UI', () => {
-  const listeners = { onStarted: vi.fn(), onHeight: vi.fn(), onBroken: vi.fn() }
+  const listeners = { onStarted: vi.fn(), onHeight: vi.fn(), onBroken: vi.fn(), onError: vi.fn() }
   const started = { type: 'started', empty: false, height: 99.5 }
 
   beforeEach(() => void vi.useFakeTimers())
@@ -55,7 +55,7 @@ describe('starting a generated UI', () => {
     watch.hear(started)
     expect(listeners.onStarted).toHaveBeenCalledTimes(1)
     for (const height of [0, 5_000, NaN, '9', undefined]) watch.hear({ type: 'size', height })
-    expect(listeners.onHeight.mock.calls).toEqual([[100], [1], [1_190]])
+    expect(listeners.onHeight.mock.calls).toEqual([[100], [1], [1_150]])
     for (const odd of [null, undefined, 'x', 3, {}]) watch.hear(odd)
     vi.advanceTimersByTime(60_000)
     expect(listeners.onBroken).not.toHaveBeenCalled()
@@ -75,15 +75,17 @@ describe('starting a generated UI', () => {
     expect(listeners.onBroken).toHaveBeenCalledTimes(3)
   })
 
-  it('leaves errors alone that come later, or after it went', () => {
+  it('only passes on errors that come later, and none after it went', () => {
     const watch = watchStart(listeners)
     watch.hear(started)
     vi.advanceTimersByTime(1_000)
     watch.hear({ type: 'error', error: 'from a click' })
+    watch.hear({ type: 'error', error: 'x'.repeat(5_000) })
     const gone = watchStart(listeners)
     gone.stop()
     gone.hear({ type: 'error', error: 'x' })
     vi.advanceTimersByTime(60_000)
     expect(listeners.onBroken).not.toHaveBeenCalled()
+    expect(listeners.onError.mock.calls).toEqual([['from a click'], ['x'.repeat(1_000)]])
   })
 })
