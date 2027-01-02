@@ -49,6 +49,7 @@ async fn start_now(agent: &Agent, session: i64, more: Value) -> Result<i64, Stri
     let caller = Caller {
         session,
         user: 1,
+        unattended: false,
         provider: "fake",
         model: "fake-1",
         effort: None,

@@ -17,11 +17,17 @@ use brxsys_tool_api::{SKILL_FILE, SKILLS_PATH, SkillSummary};
 use crate::maker::Maker;
 
 const NAME: &str = "making-uis";
-const DESCRIPTION: &str = "Show the user an interactive UI made to order in a chat reply: a chart to \
-                           explore, a table to filter, a comparison, or values to try out with \
-                           sliders. Or have them answer one: several decisions on one form, or items \
-                           to pick and put in order. You describe it and give its data, and it's made \
-                           in seconds. Read it before making one.";
+const DESCRIPTION: &str = "Show the user an interactive UI made to order in a chat reply. Use it by \
+                           yourself, together with any other skill, whenever you need several decisions \
+                           or answers from the user at once (the open questions of a plan or a feature, \
+                           on one form), when they have to choose, rank or order items, also when they \
+                           ask for help with it (which tasks go into a release: let them pick, starting \
+                           from your suggestion, instead of only listing it), when there's data to \
+                           explore (a chart, a table to filter, options to compare), or values to try \
+                           out with sliders. Not for a single or a yes/no question, plain text, or what \
+                           a Markdown table or a Mermaid diagram shows well, and not to ask in an \
+                           automation or as a subagent, where nobody answers. You describe it and give \
+                           its data, and it's made in seconds. Read it before making one.";
 const BODY: &str = include_str!("skills/making-uis/SKILL.md");
 
 pub fn router() -> Router<Maker> {
@@ -34,7 +40,8 @@ async fn list() -> Json<Vec<SkillSummary>> {
     Json(vec![SkillSummary {
         name: NAME.into(),
         description: DESCRIPTION.into(),
-        pinned: false,
+        // The search misses it when a request is about a topic, such as planning a feature.
+        pinned: true,
         files: Vec::new(),
     }])
 }

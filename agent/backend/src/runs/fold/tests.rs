@@ -124,6 +124,7 @@ async fn subagent(agent: &Agent, parent: i64, prompt: &str) -> i64 {
     let caller = Caller {
         session: parent,
         user: 1,
+        unattended: false,
         provider: "fake",
         model: "fake-1",
         effort: None,

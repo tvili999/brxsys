@@ -419,6 +419,7 @@ impl Voice {
                 let caller = Caller {
                     session: self.session,
                     user: user.0,
+                    unattended: false,
                     provider: &setup.provider,
                     model: &setup.model,
                     effort: request.effort,
